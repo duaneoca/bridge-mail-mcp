@@ -36,8 +36,12 @@ MAX_TEXT_CHARS: Final = 2_000_000
 MAX_RAW_HEADER_CHARS: Final = 16_000
 # The stdlib parser checks every line against every open boundary, so deep
 # nesting is slow on a large message. A message with more multipart
-# boundaries than this gets its headers read but not its body.
+# boundaries than this gets its headers read but not its body. The work grows
+# with boundaries times size, so that product is capped too: a 32 MB message
+# may have 12 boundaries, a 2 MB one the full 100. Either way parsing takes a
+# few seconds at most.
 MAX_BOUNDARIES: Final = 100
+MAX_BOUNDARY_WORK: Final = 400 * 1024 * 1024
 # The longest Message-ID used, brackets included. It matches the longest
 # text imap.py will search for, so every ID kept can be searched.
 MAX_MESSAGE_ID_CHARS: Final = 500
@@ -121,7 +125,8 @@ def parse_message(raw: bytes, received: dt.datetime | None = None) -> Parsed:
 
     Never raises: a message that can't be decoded gets a short note as its body.
     """
-    if len(_BOUNDARY.findall(raw, 0, len(raw))) > MAX_BOUNDARIES:
+    boundaries = len(_BOUNDARY.findall(raw, 0, len(raw)))
+    if boundaries > MAX_BOUNDARIES or boundaries * len(raw) > MAX_BOUNDARY_WORK:
         return Parsed(parse_headers(raw, received), TOO_COMPLEX)
     try:
         message = _message(raw)

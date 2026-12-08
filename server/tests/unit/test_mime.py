@@ -422,3 +422,11 @@ def test_headers_never_raise(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(mime, "_message", explode)
     assert mime.parse_headers(b"Subject: x\r\n\r\n").subject == ""
+
+
+def test_large_and_nested_is_too_complex(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mime, "MAX_BOUNDARY_WORK", 5 * 1000)
+    small = nested(5)
+    assert mime.parse_message(small).body == "deep text"
+    padded = small.replace(b"deep text", b"deep text " + b"x" * 1000)
+    assert mime.parse_message(padded).body == mime.TOO_COMPLEX
