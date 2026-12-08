@@ -21,7 +21,8 @@ GreenMail in Docker with Trash, Spam, Drafts, and synthetic fixture messages. Co
 - `\Deleted`, `\Draft`, and custom keywords in `set_flags`
 - Wrong profile, kill switch, invalid settings
 - Stale `uidvalidity`, missing folder, missing message
-- Reading never sets `\Seen`
+- Reading without `mark_as_read` never sets `\Seen`
+- `mark_as_read: true` sets `\Seen` when `set_flags` is allowed, and is refused with nothing read or changed when it isn't
 
 GreenMail only offers implicit TLS, so CI tests `imap_security: ssl` with a pinned GreenMail certificate. STARTTLS is tested against real Bridge in the manual checklist.
 
@@ -47,7 +48,8 @@ These protect the hard rules in CLAUDE.md. A failure here blocks a merge with no
 
 - ruff, including the bandit security rules (`S`)
 - mypy in strict mode
-- `pip-audit` against the locked dependencies
+- `pip-audit` against the locked runtime dependencies
+- License check: CI fails if any runtime dependency has a GPL-family license
 - gitleaks secret scan, in CI and as a pre-commit hook
 - CodeQL
 - Dependabot for Python packages and GitHub Actions. Actions are pinned by commit SHA.
@@ -68,7 +70,7 @@ Run before every release, with the owner present.
 
 1. Fresh data folder. `setup` against real Bridge with STARTTLS: password stored in Keychain, fingerprint shown, pin saved with mode 0600.
 2. `check` reports every line OK.
-3. MCP Inspector: tools list matches the read-only profile; `list_folders`, `search`, `read_message` work; the message read stays unread in Proton Mail.
+3. MCP Inspector: tools list matches the read-only profile; `list_folders`, `search`, `read_message` work; the message read stays unread in Proton Mail; `read_message` with `mark_as_read: true` is refused.
 4. Claude Desktop (or the client under test): the assistant lists folders.
 5. Kill switch on: every tool refuses. Off: tools work again without a restart.
 6. Profile change takes effect on the next call without a restart.

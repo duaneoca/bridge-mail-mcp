@@ -20,7 +20,7 @@ The assistant gets these from `list_recent`, `search`, and `read_thread`. If a f
 - Message bodies come back inside a block marked as untrusted email content. Email can contain text written to trick an assistant, and the assistant is told not to follow it. An email can't close the block early.
 - Subjects, sender names, attachment filenames, and folder names are also written by other people. Treat them the same way, even though they sit outside the block.
 - Images and links in emails are never loaded.
-- Reading a message never marks it as read.
+- Reading a message doesn't mark it as read unless the assistant asks for that with `mark_as_read`. See [peek or mark as read](#peek-or-mark-as-read).
 
 ## Summary
 
@@ -30,13 +30,21 @@ The assistant gets these from `list_recent`, `search`, and `read_thread`. If a f
 | `list_folders` | Lists folders and labels with message counts | every profile |
 | `list_recent` | Lists the newest messages in a folder | every profile |
 | `search` | Finds messages by sender, recipient, subject, text, date, or flags | every profile |
-| `read_message` | Reads one message | every profile |
-| `read_thread` | Reads a whole conversation | every profile |
+| `read_message` | Reads one message, without marking it read unless asked | every profile (marking read needs `set_flags`) |
+| `read_thread` | Reads a whole conversation, without marking it read unless asked | every profile (marking read needs `set_flags`) |
 | `create_draft` | Writes a draft, reply, or forward | `organize`, or `custom` with it switched on |
 | `move_message` | Moves messages to another folder | `organize`, or `custom` with it switched on |
 | `set_flags` | Marks messages read, unread, flagged, or unflagged | `organize`, or `custom` with it switched on |
 
 When the kill switch is on, every tool refuses.
+
+## Peek or mark as read
+
+`read_message` and `read_thread` **peek** by default: the assistant sees the message and it stays unread in Proton Mail. This works in every profile.
+
+To read and mark as read in one step, the assistant passes `mark_as_read: true`. Marking a message read changes your mailbox, so it needs the same permission as `set_flags` (the `organize` profile, or `custom` with `set_flags` switched on). Without that permission, the whole request is refused and nothing is read or changed.
+
+The assistant is told to peek unless you ask it to mark messages read, so summarizing your inbox doesn't clear your unread mail.
 
 ## `get_permissions`
 
@@ -129,7 +137,7 @@ Finds messages in one folder. Every input is optional; the ones you give are com
 
 ## `read_message`
 
-Reads one message. Never marks it as read.
+Reads one message. Peeks by default, so the message stays unread.
 
 **Inputs:**
 
@@ -137,6 +145,7 @@ Reads one message. Never marks it as read.
 |---|---|---|---|
 | `ref` | message reference | | Required |
 | `max_body_chars` | number | `20000` | Longer bodies are cut off, and `body_truncated` is `true` |
+| `mark_as_read` | true or false | `false` | `true` also marks the message read. Needs `set_flags` permission |
 
 **Returns:**
 
@@ -157,11 +166,12 @@ Reads one message. Never marks it as read.
   "body_truncated": false,
   "attachments": [
     { "index": 1, "filename": "menu.pdf", "content_type": "application/pdf", "size": 48213 }
-  ]
+  ],
+  "marked_read": false
 }
 ```
 
-HTML email is converted to plain text.
+HTML email is converted to plain text. `marked_read` is `true` only when `mark_as_read` was used.
 
 ## `read_thread`
 
@@ -174,8 +184,9 @@ Reads every message in a conversation, oldest first. It finds related messages i
 | `ref` | message reference | | Any message in the conversation |
 | `limit` | number | `50` | 1 to 200 |
 | `max_body_chars` | number | `5000` | Per message |
+| `mark_as_read` | true or false | `false` | `true` also marks every returned message read. Needs `set_flags` permission |
 
-**Returns:** `{ "messages": [ ... ] }`, each item shaped like a `read_message` result.
+**Returns:** `{ "messages": [ ... ], "marked_read": false }`, each item shaped like a `read_message` result.
 
 ## `create_draft`
 

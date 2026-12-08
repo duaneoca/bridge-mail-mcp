@@ -38,6 +38,21 @@ To run the server against a test data folder instead of your real one, set `BRID
 BRIDGE_MAIL_MCP_HOME=/tmp/bmm-dev uv run bridge-mail-mcp check
 ```
 
+## Continuous integration
+
+Every PR and every push to `main` runs:
+
+| Workflow | Jobs | What it checks |
+|---|---|---|
+| `python` | `lint`, `test`, `audit` | ruff, ruff format, mypy strict; unit tests with coverage gates on macOS; known vulnerabilities and GPL-family licenses in runtime dependencies |
+| `docs` | `markdown-lint`, `style`, `links`, `changelog` | Markdown lint; no em or en dashes; local links and anchors (external links weekly); `CHANGELOG.md` updated unless the PR is labeled `no-changelog` |
+| `codeql` | `analyze` | CodeQL security queries for Python and GitHub Actions |
+| `secrets` | `gitleaks` | Secret scan of the full history |
+
+These workflows are not filtered by path, because they are required checks on `main` and a required check that doesn't run blocks the PR. Actions are pinned by commit SHA; Dependabot proposes updates weekly.
+
+The integration job (GreenMail) is added in M1 step 8.
+
 ## Rules for working on this repo
 
 - Never point the server at a real mailbox with any profile other than `read_only`. Use GreenMail for anything that writes.

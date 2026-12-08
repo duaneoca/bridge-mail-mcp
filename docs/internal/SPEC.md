@@ -145,8 +145,8 @@ All tools take and return JSON. Messages are identified by `folder`, `uid`, and 
 | `list_folders` | Folders and labels with message counts | read_only |
 | `list_recent` | Newest N messages in a folder, headers only | read_only |
 | `search` | IMAP SEARCH by from, recipient (To, Cc, or Bcc), subject, body, date range, flags; headers only | read_only |
-| `read_message` | Headers, plain-text body (HTML converted to text), attachment list. Never marks as read | read_only |
-| `read_thread` | All messages in a thread, built from Message-ID / In-Reply-To / References | read_only |
+| `read_message` | Headers, plain-text body (HTML converted to text), attachment list. Peeks by default; `mark_as_read: true` also marks it read, which needs `set_flags` permission | read_only |
+| `read_thread` | All messages in a thread, built from Message-ID / In-Reply-To / References. Same `mark_as_read` option | read_only |
 | `create_draft` | Saves a draft in the Drafts folder. Supports reply and forward to an existing message (sets threading headers, quotes the original) | organize |
 | `move_message` | Moves messages between folders. Rejects blocked destinations | organize |
 | `set_flags` | Marks read/unread, flagged/unflagged. Accepts `\Seen` and `\Flagged` only | organize |
@@ -161,7 +161,9 @@ There is no delete tool and no general send tool. These are not disabled; they d
 - The server neutralizes any occurrence of the block's opening or closing marker inside the body, so an email can't end the block early.
 - Subjects, sender names, attachment filenames, and folder names are also written by outside parties. Tool descriptions say so, even though those fields sit outside the block.
 - Remote images and external links in HTML are never fetched.
-- `read_message` and `read_thread` fetch with `BODY.PEEK`, so reading never marks a message as read.
+- `read_message` and `read_thread` fetch with `BODY.PEEK`, so reading alone never marks a message as read (a peek).
+- Both take `mark_as_read` (default `false`). When `true`, the server marks the returned messages `\Seen` after reading them. Marking is a write, so the call is checked against the same permission as `set_flags`. If `set_flags` isn't allowed, the whole call is refused before anything is read, with "Marking as read isn't allowed by the current profile. Read without mark_as_read to peek." Nothing is half done.
+- Tool descriptions tell the assistant to peek by default and use `mark_as_read` only when the user asks.
 - `create_draft` accepts any recipient, because a draft does nothing until a person sends it. The result tells the assistant to tell the user where the draft is. Forwarding quotes the original inline; forwarding attachments is deferred past M1.
 - `move_message` uses IMAP `UID MOVE` only. If the server does not advertise the MOVE capability, the tool refuses. It never falls back to copy plus delete.
 - `move_message` resolves the destination by IMAP special-use attribute (`\Trash`, `\Junk`) and by name, case-insensitively. A match against either is rejected. The user can add folders to `blocked_folders` but cannot remove Trash or Spam.
@@ -244,7 +246,7 @@ The log never stores message bodies or attachment contents. Subjects are off by 
 - **Unit (Python):** settings parsing and fail-closed behavior, profile resolution, move blocking, flag filtering, MIME and header decoding, HTML to text, threading, draft building
 - **Integration (Python, CI):** GreenMail in Docker with Trash, Spam, and Drafts folders. Covers every tool, every rejection path, and draft creation
 - **Security invariants (Python, CI):** every tool passes through the guard; no delete or expunge route exists; random and corrupt settings are never more permissive than read-only; a canary password and body never reach logs, the activity log, or error text; prompt-injection fixtures always come back inside the untrusted block; hostile MIME never crashes or hangs the server
-- **Static checks (CI):** ruff with security rules, mypy strict, dependency audit, secret scanning, CodeQL
+- **Static checks (CI):** ruff with security rules, mypy strict, dependency audit, runtime license check (no GPL family), secret scanning, CodeQL
 - **Unit (Swift):** settings read/write and schema validation, config merge (including a config with other servers and odd formatting), status derivation from heartbeat
 - **Docs (CI):** markdown lint, link check, tool list in `docs/tools.md` matches registered tools, changelog updated
 - **Manual pre-release checklist:** real Bridge, read-only then organize, cert re-pin, kill switch, client restart, a clean macOS user account following the README with no outside help
@@ -265,6 +267,7 @@ CI cannot run Bridge. The docs state what CI covers and what the manual checklis
 | Moving mail | UID MOVE only, never copy plus delete | `decisions/0005-move-only.md` |
 | Remote access | M3: HTTP on loopback, tunnel, OAuth resource server, any OIDC provider | `decisions/0006-remote-access.md` |
 | Subjects in activity log | Off by default | this section |
+| HTML to text and dependency licenses | Python's built-in HTML parser; runtime dependencies permissive or MPL-2.0 only | `decisions/0007-html-to-text-and-licenses.md` |
 
 ### Open
 

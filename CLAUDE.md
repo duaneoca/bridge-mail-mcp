@@ -46,7 +46,8 @@ Docs are a release requirement with the same weight as tests.
 - For each milestone, draft the user-facing doc first (install guide, configuration reference), then build to match it. If the steps are hard to explain, simplify the steps.
 - Write for a reader who has never seen the project and is not a Python or Swift developer. Every command must be copy-pasteable. Every error a user can hit should appear in troubleshooting with its fix.
 - Style: plain, direct sentences. Sentence-case headings. No em dashes or en dashes in prose. No marketing language.
-- CI checks markdown lint, links, that `CHANGELOG.md` was updated, and that the tool list in `docs/tools.md` matches what the server actually registers.
+- CI checks markdown lint, links and anchors, no em or en dashes, that `CHANGELOG.md` was updated, and (from step 8 of M1) that the tool list in `docs/tools.md` matches what the server actually registers.
+- Required CI checks are never filtered by path, because a required check that doesn't run blocks the PR.
 
 ## Release notes and versions
 
@@ -63,7 +64,7 @@ shared/              JSON schema for settings.json and SQL for activity.db, shar
 docs/                user-facing: install, configuration, tools, threat model, troubleshooting
 docs/internal/       SPEC, architecture, development, testing, security review, releasing, decisions/
 scripts/             build, sign, notarize, release
-.github/             workflows (separate Python, Swift, and docs jobs, filtered by path), PR template
+.github/             workflows (python, docs, codeql, secrets; Swift added in M2), Dependabot, PR template
 ```
 
 Do not commit a generated `.xcodeproj`. Generate it from `app/project.yml` with XcodeGen.
@@ -92,6 +93,7 @@ cd app && xcodegen generate && xcodebuild -scheme BridgeMailMCP -destination 'pl
 - Commit in small, working steps with clear messages: a short imperative subject and a body that says why.
 - Before asking the owner to review a PR, run a fresh `/code-review` on it and fix or answer every finding in the PR.
 - If a PR touches a sensitive path (listed in `docs/internal/security-review.md`), also run the security review described there: a separate agent on **Fable 5.2** (`claude-fable-5-2`), given only the diff, the hard rules, and the checklist. Post its findings in the PR. The PR description states which hard rules the change could affect and which tests prove they still hold.
+- Runtime dependencies must use permissive licenses (MIT, BSD, Apache, ISC, PSF) or MPL-2.0. No GPL-family licenses; CI enforces this. See `docs/internal/decisions/0007-html-to-text-and-licenses.md`.
 - The repo is public. Test data is synthetic. Never commit a real email address other than the owner's GitHub identity, real mail, or anything from the owner's mailbox.
 - Never run tools against the owner's real mailbox with anything other than the read-only profile unless the owner asks at that moment. Use GreenMail for anything that writes.
 - The owner's machine runs Claude Desktop, Bridge, and other MCP servers. Back up any MCP client config before touching it, and preserve every other server entry.
