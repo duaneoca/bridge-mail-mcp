@@ -4,29 +4,22 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-08
+
 ### Added
 
-- Install guide: after changing the profile, restart your AI app if it doesn't show the new tools (the Claude Desktop section says how). `tools.md` records that moving into a `Labels/` folder adds a label on real Bridge 3.27.2.
-- `docs/threat-model.md`: what bridge-mail-mcp protects against, where its limits stop, what is stored on your Mac and what leaves it, and what you are trusting.
 - `serve`: runs the MCP server over stdio, the command MCP apps start. It works with clients using either the 2025-11-25 handshake protocol or 2026-07-28. Every call goes through one guard that reads the settings again, checks the profile and arguments, writes the call to the activity log before the tool runs (refusing if it can't), and turns errors into plain sentences. Unexpected errors are described only in `server.log`.
-- A call that a rule stops inside a tool, such as a move into Trash or Spam, a blocked folder, or a flag other than read and flagged, is recorded in the activity log as `refused` with the rule's code, not as an error.
-- Install guide: check the Claude Desktop backup exists before editing, and note that the Claude app may start more than one copy of the server. Troubleshooting covers running `uv sync` outside the `server` folder.
-- The tool list shows `get_permissions` and the tools the profile allows, and MCP apps are told within about 2 seconds when that changes. The activity log records the folder (only one the mail server listed or opened), the message count, and a count-only summary for each call.
 - `setup`: asks for the Bridge account details, stores the Bridge password in the macOS Keychain (macOS prompts for it, so it never appears on a command line or in a file), and pins Bridge's certificate only after you compare its fingerprint with the copy Bridge exports and type the whole word `yes`. Each part is saved as soon as it's done. `setup --repin` trusts Bridge's new certificate after it changes.
 - `check`: one `OK` or `FIX` line each for settings, Keychain password, pinned certificate, Bridge reachable, and certificate matches the pin.
+- `check` now logs in to Bridge once and logs out, and shows `OK    Bridge accepts the login`. The password is sent only after Bridge's certificate matches the pin.
 - `client-config`: prints the block to add to your MCP app's settings, with this install's command path.
 - Read tools: `get_permissions`, `list_folders`, `list_recent`, `search`, `read_message`, and `read_thread`. Reading never marks mail read; HTML is converted to text without loading anything; message bodies come back inside an untrusted-content block that an email can't close. A damaged or hostile message gets a short note in place of its body, and one unreadable message doesn't fail a whole thread.
-- `check` now logs in to Bridge once and logs out, and shows `OK    Bridge accepts the login`. The password is sent only after Bridge's certificate matches the pin.
-- Write tools for the `organize` profile: `create_draft` (new, reply, and forward drafts saved in Drafts, never sent), `move_message` (one IMAP MOVE; Trash, Spam, and blocked folders refused), and `set_flags` (read, unread, flagged, unflagged only).
+- `mark_as_read` option for `read_message` and `read_thread`. Reading still peeks by default; marking read needs the same permission as `set_flags`.
 - `mark_as_read` on `read_message` and `read_thread` now marks messages read when `set_flags` is allowed. The settings are checked again just before marking, so pausing in between marks nothing.
+- Write tools for the `organize` profile: `create_draft` (new, reply, and forward drafts saved in Drafts, never sent), `move_message` (one IMAP MOVE; Trash, Spam, and blocked folders refused), and `set_flags` (read, unread, flagged, unflagged only).
 - The settings are also checked again just before a draft is saved, a message is moved, or flags change, so pausing mid-request changes nothing. `create_draft` returns the recipients it wrote and notes when a reply goes to a Reply-To address that differs from the sender. Reply recipients are bare addresses; display names can't contain `@`, `<`, or `>`; address domains must be ASCII. Long Message-IDs from other mail systems are written intact so replies thread.
-
-- Project specification, contributor brief, and decision records.
-- User-facing drafts of the install guide, configuration reference, tools reference, and troubleshooting guide for milestone 1.
-- Release process, testing strategy, and security review process.
-- MIT license, security policy, and pull request template.
-- Python package skeleton with the `bridge-mail-mcp` command (`--version` only so far).
-- Continuous integration: lint, type checks, tests with coverage gates, dependency vulnerability and license checks, docs checks, CodeQL, and secret scanning.
+- The tool list shows `get_permissions` and the tools the profile allows, and MCP apps are told within about 2 seconds when that changes. The activity log records the folder (only one the mail server listed or opened), the message count, and a count-only summary for each call.
+- A call that a rule stops inside a tool, such as a move into Trash or Spam, a blocked folder, or a flag other than read and flagged, is recorded in the activity log as `refused` with the rule's code, not as an error.
 - Settings file loading that fails closed: if the file is missing, unreadable, or invalid, every tool refuses. `settings show` lists every problem in plain language, with the line or setting name for each.
 - Ports and other numbers in the settings file must be whole numbers without a decimal point, and `imap_host` must be `127.0.0.1` or `::1`.
 - An `_about` note at the top of the settings file that points to the configuration docs, since JSON doesn't allow comments.
@@ -35,4 +28,11 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Activity log (`activity.db`): one row per tool call with the transport and caller, written before the tool runs, with refusals stored as codes and subjects only when turned on. Rows older than 30 days are removed at startup and daily, and only the newest 100,000 are kept. A damaged log, including one damaged behind a valid header, is set aside and a new one started; the three newest damaged copies are kept. The log refuses to open through a symlink, folder, hard link, or another user's file, and every opening problem makes tools refuse with "the activity log can't be opened". Several servers can start at once safely, a server follows a log that another server replaced, and a log that couldn't be opened is tried again on the next call.
 - Heartbeat: each running server updates its own row every 2 seconds with its settings state and, every 10 seconds, whether Bridge's port answers.
 - Diagnostic log at `logs/server.log`, readable only by you, rotated at 1 MB with 3 old copies kept. It records when the settings file becomes invalid, paused, or valid again, with the reason. The reason stays in `server.log`; your MCP client's log gets a fixed line. Several servers can share the log safely. If `server.log` can't be used, the server still starts and logs to your MCP client's log only.
-- `mark_as_read` option for `read_message` and `read_thread`. Reading still peeks by default; marking read needs the same permission as `set_flags`.
+- `docs/threat-model.md`: what bridge-mail-mcp protects against, where its limits stop, what is stored on your Mac and what leaves it, and what you are trusting.
+- Install guide: check the Claude Desktop backup exists before editing, and note that the Claude app may start more than one copy of the server. Troubleshooting covers running `uv sync` outside the `server` folder.
+- Install guide: after changing the profile, restart your AI app if it doesn't show the new tools (the Claude Desktop section says how). `tools.md` records that moving into a `Labels/` folder adds a label on real Bridge 3.27.2.
+- Continuous integration: lint, type checks, tests with coverage gates, dependency vulnerability and license checks, docs checks, CodeQL, and secret scanning.
+- Project specification, contributor brief, and decision records.
+- Release process, testing strategy, and security review process.
+- MIT license, security policy, and pull request template.
+- Install guide, configuration reference, tools reference, and troubleshooting guide.
