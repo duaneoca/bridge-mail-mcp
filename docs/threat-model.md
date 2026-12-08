@@ -19,7 +19,7 @@ At worst, under the `organize` profile, the assistant can:
 - Move messages to the wrong folder
 - Mark messages read, unread, flagged, or unflagged
 
-Every one of these is visible in Proton Mail and can be undone. Under the default `read_only` profile, the assistant can only read.
+Every change is visible in Proton Mail and can be undone. Reading can't be undone: what the assistant reads goes to your AI provider, and reading without marking leaves no trace in Proton Mail. Under the default `read_only` profile, the assistant can only read.
 
 ## What the assistant can't do
 
@@ -38,6 +38,7 @@ The limits above apply only to what the assistant does through bridge-mail-mcp. 
 - **A terminal, file access, or control of your screen.** An AI with any of these on the same Mac account can edit the settings file, run `bridge-mail-mcp` commands, or read the Bridge password and talk to Bridge directly. Bridge itself allows sending and deleting, so that AI could do both. Don't give an AI these on the same Mac account, unless you accept that risk. In particular, never connect `~/Library/Application Support/BridgeMailMCP` to an AI as a working folder.
 - **Your assistant's other tools.** If your assistant can also browse the web, post messages, or use another mail account, an email can trick it into passing your mail on. bridge-mail-mcp can't see or stop what other tools do.
 - **Other programs running as you.** Any program running under your Mac account can change the settings file, and the server can't tell who wrote it.
+- **Bridge's copy of your mail.** Bridge keeps a decrypted copy of your mail on disk. An AI with file access can read it without going through this server. Pointing an AI at your mail is a trade you should make knowingly.
 
 ## Email can contain instructions
 
@@ -51,12 +52,12 @@ The server doesn't try to detect these emails. It limits what they can lead to.
 
 ### Threads built from forged headers
 
-An email can claim to belong to other conversations by listing their message IDs. That makes `read_thread` return those other messages too, and with mark-as-read on, mark them read. The result lists every message returned and whether it was marked, so you can see it happened. This stays within the reversible worst case.
+An email can claim to belong to other conversations by listing their message IDs. That makes `read_thread` return those other messages too, and with mark-as-read on, mark them read. The result lists every message returned and whether it was marked, so you can see it happened. This stays within the reversible worst case. Copying another message's ID can't make an email stand in for that message, because the server also checks size and date.
 
 ## Your Bridge password
 
-- `bridge-mail-mcp setup` stores the password in your macOS Keychain. macOS asks you for it directly, so it never appears on a command line, in a file, in a log, in a tool result, or in your AI app's settings.
-- The server reads it from the Keychain only to log in to Bridge, and only after Bridge's certificate matches the one you trusted.
+- `bridge-mail-mcp setup` stores the password in your macOS Keychain. macOS's `security` tool asks you for it in Terminal, so it never appears on a command line, in a file, in a log, in a tool result, or in your AI app's settings.
+- The server reads it from the Keychain only to log in to Bridge, and sends it to Bridge only after Bridge's certificate matches the one you trusted.
 - The Keychain item can be read without a prompt by any program running as you, through macOS's `security` tool. Storing it there keeps it off disk and out of config files. It is not a lock against other programs on your Mac account.
 
 ## The connection to Bridge
@@ -65,7 +66,7 @@ Bridge runs on your Mac and listens only on this computer. bridge-mail-mcp conne
 
 - The connection is encrypted with TLS, and the server trusts only the certificate you confirmed during setup. It never trusts a certificate on its own.
 - Setup shows the certificate's fingerprint and asks you to compare it with the copy Bridge exports. This protects against another program on your Mac pretending to be Bridge to collect your Bridge password.
-- If the certificate changes, the server stops and says so, without sending the password. Bridge changes its certificate on some updates. [Troubleshooting](troubleshooting.md#bridges-certificate-changed) explains how to check and trust the new one.
+- If the certificate changes, every tool call fails with a message saying so, and the password isn't sent. Bridge changes its certificate on some updates. [Troubleshooting](troubleshooting.md#bridges-certificate-changed) explains how to check and trust the new one.
 
 ## What is stored on your Mac
 
@@ -73,7 +74,8 @@ Everything is in `~/Library/Application Support/BridgeMailMCP`, readable only by
 
 - `settings.json`: your profile and options. No password.
 - `bridge-cert.pem`: the Bridge certificate you trusted.
-- `activity.db`: one row per tool call, with the tool, whether it was allowed, the folder, how many messages, a count-only summary, and how long it took. No message text, no addresses, and no subjects unless you turn them on. Rows older than 30 days are removed.
+- `activity.db`: one row per tool call, with the app that called, the tool, whether it was allowed and the refusal code if not, the folder, how many messages, a count-only summary, and how long it took. No message text, no addresses, and no subjects unless you turn them on. Rows older than 30 days are removed, and at most 100,000 calls are kept.
+- Lock files, and backups of a settings file or activity log that was damaged.
 - `logs/server.log`: diagnostic messages. No passwords, message text, or subjects.
 
 Any program running as you can read these files.

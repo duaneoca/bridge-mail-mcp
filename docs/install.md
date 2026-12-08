@@ -142,6 +142,8 @@ It prints something like this, with your own home folder in the path:
    - If the file already has an `"mcpServers"` section, add the `"bridge-mail-mcp": { ... }` block inside it, with a comma between it and the entry before it. Don't remove the other entries.
 4. Save the file, then quit Claude Desktop completely (Claude menu, **Quit**) and open it again.
 
+Claude Desktop reads the list of tools when it starts. After you change the profile, quit and reopen it so the assistant sees the new tools.
+
 The Claude app may start bridge-mail-mcp more than once, for example once for chat and once for its Code tab. That's normal: every copy uses the same settings and writes to the same activity log.
 
 If Claude Desktop shows an error about the settings file after restarting, restore the backup:

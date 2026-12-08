@@ -107,5 +107,5 @@ Run before every release, with the owner present.
 7. Only with the owner's go-ahead at that moment: `organize` profile, create one draft, confirm it appears in Proton Mail's Drafts and was not sent.
 8. Only with the owner's go-ahead: move one message into a `Labels/` folder and confirm Bridge adds a label rather than moving it. Record the result in `docs/tools.md`.
 9. Re-pin: replace the pin file with a different certificate, confirm the server refuses, run `setup --repin`, confirm it recovers.
-10. Install docs: confirm the Bridge and Claude Desktop screens named in `install.md` match current versions, add or update screenshots (SPEC section 12 requires them), and record whether Bridge can export its certificate so users can compare fingerprints.
+10. Install docs: confirm the Bridge and Claude Desktop screens named in `install.md` match current versions, and that Bridge can still export its certificate so users can compare fingerprints. From M4, add or update screenshots (SPEC section 12; see `decisions/0010-screenshots-from-m4.md`).
 11. `activity.db` shows the calls with `transport = stdio` and a fresh heartbeat; no subjects unless enabled.

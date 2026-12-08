@@ -278,7 +278,7 @@ The destination must be written exactly as `list_folders` shows it; only `INBOX`
 
 Nothing is ever copied and then deleted: the move is one IMAP `MOVE` command.
 
-**Labels:** in Proton Mail Bridge, moving a message into a folder under `Labels/` adds that label. The message stays where it was.
+**Labels:** in Proton Mail Bridge, moving a message into a folder under `Labels/` adds that label. The message stays where it was. (Checked on real Bridge 3.27.2: the message kept its folder and its ID there, and also appeared under the label.)
 
 ## `set_flags`
 

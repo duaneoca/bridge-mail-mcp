@@ -13,3 +13,4 @@ One short record per product or architecture decision. Each says what was decide
 | [0007](0007-html-to-text-and-licenses.md) | Convert HTML with the standard library; no GPL-family dependencies | Accepted |
 | [0008](0008-lock-on-bad-settings.md) | Refuse every tool when settings are missing or bad | Accepted |
 | [0009](0009-log-before-acting.md) | Log each call before it runs, and refuse if that fails | Accepted |
+| [0010](0010-screenshots-from-m4.md) | Add install screenshots in M4, not M1 | Accepted |

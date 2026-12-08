@@ -6,6 +6,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- Install guide: after changing the profile, quit and reopen Claude Desktop so it sees the new tools. `tools.md` records that moving into a `Labels/` folder adds a label on real Bridge 3.27.2.
 - `docs/threat-model.md`: what bridge-mail-mcp protects against, where its limits stop, what is stored on your Mac and what leaves it, and what you are trusting.
 - `serve`: runs the MCP server over stdio, the command MCP apps start. It works with clients using either the 2025-11-25 handshake protocol or 2026-07-28. Every call goes through one guard that reads the settings again, checks the profile and arguments, writes the call to the activity log before the tool runs (refusing if it can't), and turns errors into plain sentences. Unexpected errors are described only in `server.log`.
 - A call that a rule stops inside a tool, such as a move into Trash or Spam, a blocked folder, or a flag other than read and flagged, is recorded in the activity log as `refused` with the rule's code, not as an error.
