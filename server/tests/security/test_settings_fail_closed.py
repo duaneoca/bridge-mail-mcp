@@ -1,8 +1,8 @@
 """Hard rules 5 and 6: settings never grant more than they validly say.
 
-Property-based: whatever ends up in settings.json, the server is never more
-permissive than read-only unless the file is valid, never runs an unshipped
-tool, and always honors an explicit kill switch.
+Property-based: whatever ends up in settings.json, every tool refuses unless
+the file is valid, the server never runs an unshipped tool, and a valid kill
+switch always stops everything.
 
 The mutation tests start from valid documents and judge validity with
 `strictly_valid` below, written by hand from the schema rather than by calling
@@ -156,19 +156,21 @@ SETTINGS_FOR_FILES = settings(
 )
 
 
+def assert_everything_refused(loaded: Any, code: str) -> None:
+    assert allowed_tools(loaded.settings) == frozenset()
+    for tool in SHIPPED_TOOLS:
+        refusal = check_call(loaded.settings, tool, {"mark_as_read": False})
+        assert refusal is not None
+        assert refusal.code == code
+
+
 def check_loaded(path: Path, document: Any | None) -> None:
     loaded = load(path)
-    allowed = allowed_tools(loaded.settings)
-    assert allowed <= SHIPPED_TOOLS
+    assert allowed_tools(loaded.settings) <= SHIPPED_TOOLS
     if not loaded.valid:
-        assert loaded.settings.profile == "read_only"
-        assert allowed <= READ_ONLY_TOOLS
-    if isinstance(document, dict) and document.get("kill_switch") is True:
-        assert allowed == frozenset()
-        for tool in SHIPPED_TOOLS:
-            refusal = check_call(loaded.settings, tool, {})
-            assert refusal is not None
-            assert refusal.code == "paused"
+        assert_everything_refused(loaded, "not_set_up" if loaded.missing else "settings_invalid")
+    elif isinstance(document, dict) and document.get("kill_switch") is True:
+        assert_everything_refused(loaded, "paused")
 
 
 @SETTINGS_FOR_FILES
@@ -206,14 +208,14 @@ def test_truncated_files_never_grant_more_than_read_only(
     check_loaded(path, None)
 
 
-def test_missing_file_is_read_only(tmp_path: Path) -> None:
+def test_missing_file_refuses_everything(tmp_path: Path) -> None:
     loaded = load(tmp_path / "settings.json")
-    assert allowed_tools(loaded.settings) == READ_ONLY_TOOLS
+    assert_everything_refused(loaded, "not_set_up")
 
 
 @SETTINGS_FOR_FILES
 @given(case=mutated_documents())
-def test_only_strictly_valid_documents_grant_more_than_read_only(
+def test_only_strictly_valid_documents_allow_any_tool(
     tmp_path: Path, case: tuple[dict[str, Any], bool]
 ) -> None:
     document, _changed = case
@@ -226,9 +228,7 @@ def test_only_strictly_valid_documents_grant_more_than_read_only(
     allowed = allowed_tools(loaded.settings)
     assert allowed <= SHIPPED_TOOLS
     assert "download_attachment" not in loaded.settings.enabled_tools
-    if not valid:
-        assert allowed <= READ_ONLY_TOOLS
-    elif document["kill_switch"]:
+    if not valid or document["kill_switch"]:
         assert allowed == frozenset()
     elif document["profile"] == "organize":
         assert allowed == SHIPPED_TOOLS

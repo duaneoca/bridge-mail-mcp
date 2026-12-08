@@ -42,6 +42,14 @@ ALWAYS_BLOCKED_NAMES: Final = frozenset(
 )
 
 PAUSED: Final = "bridge-mail-mcp is paused by the user."
+NOT_SET_UP: Final = (
+    "bridge-mail-mcp isn't set up yet, so every tool refuses. "
+    "The user can run: bridge-mail-mcp setup"
+)
+SETTINGS_INVALID: Final = (
+    "bridge-mail-mcp's settings file has a problem, so every tool refuses until it's fixed. "
+    "The user can see why with: bridge-mail-mcp settings show"
+)
 MARK_AS_READ_NOT_ALLOWED: Final = (
     "Marking as read isn't allowed by the current profile. Read without mark_as_read to peek."
 )
@@ -74,8 +82,8 @@ def not_allowed_message(profile: str) -> str:
 
 
 def allowed_tools(settings: Settings) -> frozenset[str]:
-    """Tools the settings allow. Empty when paused. Never includes unshipped tools."""
-    if settings.kill_switch:
+    """Tools the settings allow. Empty when locked or paused. Never includes unshipped tools."""
+    if settings.locked is not None or settings.kill_switch:
         return frozenset()
     if settings.profile == "organize":
         return SHIPPED_TOOLS
@@ -126,10 +134,24 @@ def _needed_or_refusal(tool: str, args: Any) -> frozenset[str] | Refusal:
         return Refusal("bad_argument", MARK_AS_READ_NOT_BOOLEAN)
 
 
-def check_call(settings: Settings, tool: str, args: Mapping[str, Any]) -> Refusal | None:
-    """Decide whether a call may run. Called by the guard before every handler."""
+def _stopped(settings: Settings) -> Refusal | None:
+    if settings.locked == "missing":
+        return Refusal("not_set_up", NOT_SET_UP)
+    if settings.locked is not None:
+        return Refusal("settings_invalid", SETTINGS_INVALID)
     if settings.kill_switch:
         return Refusal("paused", PAUSED)
+    return None
+
+
+def check_call(settings: Settings, tool: str, args: Mapping[str, Any]) -> Refusal | None:
+    """Decide whether a call may run. Called by the guard before every handler.
+
+    Locked settings (missing or bad file) refuse first, then the kill switch.
+    """
+    stopped = _stopped(settings)
+    if stopped is not None:
+        return stopped
     if tool not in SHIPPED_TOOLS:
         return Refusal("unknown_tool", f"There is no tool named {tool!r}.")
     needed = _needed_or_refusal(tool, args)

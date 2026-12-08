@@ -72,7 +72,8 @@ def build_parser() -> argparse.ArgumentParser:
 def _load_for_edit(path: Path) -> Settings:
     loaded = load(path)
     if loaded.missing:
-        return loaded.settings
+        # Editing creates the file, starting from the read-only defaults.
+        return replace(loaded.settings, locked=None)
     if loaded.problem is not None:
         raise CommandError(
             f"Settings file is invalid, so it wasn't changed: {loaded.problem}. "
@@ -107,15 +108,20 @@ def _edit(path: Path, change: Callable[[Settings], Settings]) -> Settings:
 def _show(loaded: LoadedSettings, path: Path, out: TextIO) -> None:
     print(f"Settings file: {path}", file=out)
     if loaded.missing:
-        print("No settings file yet. Running read-only. Run: bridge-mail-mcp setup", file=out)
-    elif loaded.problem is not None:
+        print("No settings file yet, so every tool refuses. Run: bridge-mail-mcp setup", file=out)
+        return
+    if loaded.problem is not None:
         print(
-            f"Settings file is invalid, so bridge-mail-mcp is running read-only. "
+            f"Settings file is invalid, so every tool refuses until it's fixed. "
             f"Reason: {loaded.problem}",
             file=out,
         )
-    else:
-        print("Settings are valid.", file=out)
+        print(
+            "Fix the file, or run bridge-mail-mcp pause to replace it with a clean, paused one.",
+            file=out,
+        )
+        return
+    print("Settings are valid.", file=out)
     allowed = sorted(policy.allowed_tools(loaded.settings))
     if loaded.settings.kill_switch:
         print("Paused: every tool refuses.", file=out)
@@ -199,12 +205,11 @@ def _pause(path: Path, out: TextIO) -> None:
             except OSError as exc:
                 raise CommandError(
                     f"The settings file is invalid and couldn't be backed up "
-                    f"({exc.strerror or exc}), so it wasn't changed. bridge-mail-mcp is "
-                    f"running read-only. To stop it completely, quit your MCP client. "
-                    f"File: {path}"
+                    f"({exc.strerror or exc}), so it wasn't changed. Every tool refuses "
+                    f"while the file is invalid. File: {path}"
                 ) from exc
             print(f"The settings file was invalid. A copy was saved as {backup}", file=out)
-        _save(path, replace(loaded.settings, kill_switch=True))
+        _save(path, replace(loaded.settings, kill_switch=True, locked=None))
     print("Paused. Every tool now refuses. To undo: bridge-mail-mcp resume", file=out)
 
 

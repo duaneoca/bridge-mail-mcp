@@ -68,14 +68,22 @@ The `account.imap_host` setting points somewhere other than this Mac. bridge-mai
 
 ## Settings
 
-### Settings file is invalid, so bridge-mail-mcp is running read-only
+### bridge-mail-mcp's settings file has a problem, so every tool refuses until it's fixed
 
-The settings file has a mistake. The server keeps working, read-only, until it's fixed. The message includes the reason, and `check` shows it too.
+The settings file has a mistake, so the server refuses every tool and the assistant gets no mail until it's fixed. `uv run bridge-mail-mcp settings show` prints the reason, and `check` shows it too.
 
 - If you edited the file by hand, open it in a plain text editor and look for curly quotes, a missing or extra comma, a number written with quotes or a decimal point, or a misspelled setting name. See [configuration](configuration.md).
-- If the problem is in the `account` section, the assistant can't read mail either. Run `uv run bridge-mail-mcp setup` again to rewrite it.
-- The `settings` commands can't repair a broken file. They refuse to change it, so they can't make it worse. `settings show` prints the reason and the read-only settings the server is using, not what's in the file.
+- If the problem is in the `account` section, run `uv run bridge-mail-mcp setup` again to rewrite it.
+- The `settings` commands can't repair a broken file. They refuse to change it, so they can't make it worse.
 - To start over from a clean file, run `uv run bridge-mail-mcp pause`. It saves a copy of the broken file and writes a new, paused, read-only file that keeps a correct `account` section. Then set your profile again and run `uv run bridge-mail-mcp resume`.
+
+### bridge-mail-mcp isn't set up yet
+
+There's no settings file, so every tool refuses. Run setup, which creates a read-only settings file:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
+```
 
 ### Settings file is invalid, so it wasn't changed
 
@@ -101,7 +109,7 @@ The same as above, but bridge-mail-mcp couldn't even open the settings folder to
 
 ### The settings file is invalid and couldn't be backed up
 
-`pause` found a broken settings file and couldn't save a copy of it, so it left the file alone rather than lose it. While the file is broken, bridge-mail-mcp runs read-only. To stop it completely, quit your MCP client. Then fix the cause in the message (usually a full disk) and run `pause` again.
+`pause` found a broken settings file and couldn't save a copy of it, so it left the file alone rather than lose it. While the file is broken, every tool refuses anyway. Fix the cause in the message (usually a full disk) and run `pause` again.
 
 ### Unknown tool
 

@@ -32,8 +32,8 @@ def run(*argv: str) -> tuple[int, str]:
 def test_show_without_file() -> None:
     code, out = run("settings", "show")
     assert code == EXIT_OK
-    assert "No settings file yet" in out
-    assert "Allowed tools: get_permissions" in out
+    assert "No settings file yet, so every tool refuses" in out
+    assert "Allowed tools" not in out
 
 
 @pytest.mark.usefixtures("data_home")
@@ -45,12 +45,23 @@ def test_show_valid_and_paused() -> None:
     assert "Paused: every tool refuses." in out
 
 
+@pytest.mark.usefixtures("data_home")
+def test_show_valid_lists_allowed_tools() -> None:
+    save(paths.settings_path(), DEFAULT_SETTINGS)
+    code, out = run("settings", "show")
+    assert code == EXIT_OK
+    assert "Allowed tools: get_permissions" in out
+    assert '"profile": "read_only"' in out
+
+
 def test_show_invalid(data_home: Path) -> None:
     data_home.mkdir(parents=True)
     paths.settings_path().write_text("{nope", encoding="utf-8")
     code, out = run("settings", "show")
     assert code == EXIT_OK
-    assert "running read-only" in out
+    assert "every tool refuses until it's fixed" in out
+    assert "bridge-mail-mcp pause" in out
+    assert "Allowed tools" not in out
 
 
 @pytest.mark.usefixtures("data_home")
@@ -249,7 +260,7 @@ def test_pause_refuses_when_backup_fails_and_leaves_file(
     assert code == EXIT_REFUSED
     err = capsys.readouterr().err
     assert "couldn't be backed up (No space left on device)" in err
-    assert "running read-only" in err
+    assert "Every tool refuses while the file is invalid" in err
     assert paths.settings_path().read_text(encoding="utf-8") == "{broken"
 
 

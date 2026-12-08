@@ -81,10 +81,11 @@ Rules:
 - Every writer writes `settings.json` atomically (write to a temp file in the same folder, then rename).
 - Every writer holds an exclusive `flock` on `.settings.lock` in the data folder around its read, change, and save, so two writers can't overwrite each other's edits. The server only reads and takes no lock.
 - At the start of every tool call the server reads the file (64 KB at most) and re-parses it when the bytes differ from the last read. It doesn't rely on modification times, which can miss an edit.
-- Both sides validate against `shared/settings.schema.json`. The server treats a validation failure as read-only and logs why. Writers refuse to save an invalid file. The Python package carries a copy of the schema, and a test fails if the two differ.
+- Both sides validate against `shared/settings.schema.json`. The server treats a validation failure as locked (every tool refuses) and logs why. Writers refuse to save an invalid file. The Python package carries a copy of the schema, and a test fails if the two differ.
 - Parsing is strict: files over 64 KB, non-UTF-8 text, duplicate keys, `NaN` or `Infinity`, nesting deeper than 8 levels, unknown keys, and wrong types (`1` for `true`, `"1143"` or `1143.0` for a port) all make the file invalid. Integers must be written without a decimal point or exponent. `bridge_user` may not contain control characters, and `keychain_service` must match its pattern exactly, with no trailing newline.
-- From an invalid file, the server keeps only what can't grant anything: `kill_switch: true` (if the file parses as a JSON object containing it) and the `account` block (if that block on its own is valid). Everything else falls back to the read-only defaults. Loading never raises; any unexpected error while checking the file also means read-only.
-- Settings commands refuse to edit an invalid file, except `pause`. It copies the invalid file to a new `settings.json.invalid-<time>` (mode 0600, never overwriting an earlier copy), then atomically replaces the original with a valid, paused, read-only file that keeps the account. If the copy fails, it changes nothing and says so. Every command reports write failures as a plain message, never a traceback.
+- A missing, unreadable, or invalid file locks the server: every tool refuses, including `get_permissions`, and nothing from the file is trusted. A missing file refuses with "bridge-mail-mcp isn't set up yet, so every tool refuses. The user can run: bridge-mail-mcp setup". A bad file refuses with "bridge-mail-mcp's settings file has a problem, so every tool refuses until it's fixed. The user can see why with: bridge-mail-mcp settings show". The lock is checked before the kill switch. The guard logs the reason to `server.log` and records each refusal in `activity.db`. Loading never raises; any unexpected error while checking the file also locks. See `decisions/0008-lock-on-bad-settings.md`.
+- The only thing read from an invalid file is the `account` block, if that block on its own is valid, so `pause` can write a clean file without losing the connection details. It grants nothing, because a locked server runs no tool.
+- Settings commands refuse to edit an invalid file, except `pause`. It copies the invalid file to a new `settings.json.invalid-<time>` (mode 0600, never overwriting an earlier copy), then atomically replaces the original with a valid, paused, read-only file that keeps a valid account block. If the copy fails, it changes nothing and says so. Every command reports write failures as a plain message, never a traceback.
 - The data folder must never be one the user connects to an AI as a working folder. The install guide and threat model say so.
 
 ### Command line
@@ -98,7 +99,7 @@ The `bridge-mail-mcp` command is the M1 user interface and stays available after
 | `setup --repin` | Replaces the pinned certificate after the user confirms the new fingerprint |
 | `check` | Reports settings, Keychain, pin, and Bridge reachability in plain language, one `OK` or fix per line |
 | `client-config` | Prints the MCP client config snippet with this install's absolute command path |
-| `settings show` | Prints the effective settings, and why if they resolved to read-only |
+| `settings show` | Prints the effective settings, or why every tool is refusing if the file is missing or invalid |
 | `settings profile <read_only\|organize\|custom>` | Sets the profile |
 | `settings tool <name> <on\|off>` | Sets a per-tool toggle for the custom profile. Refuses tools that don't exist or haven't shipped |
 | `settings block-folder <name>` / `settings unblock-folder <name>` | Edits `move.blocked_folders`. Trash and Spam can't be unblocked |
@@ -191,6 +192,8 @@ There is no delete tool and no general send tool. These are not disabled; they d
 
 Kill switch on: every tool, including `get_permissions`, returns "bridge-mail-mcp is paused by the user."
 
+Settings missing, unreadable, or invalid: every tool, including `get_permissions`, refuses with the messages in section 3. No profile applies.
+
 The heartbeat loop reads the settings file every 2 seconds. When the set of allowed tools changes, the server sends an MCP `tools/list_changed` notification. Clients may not refresh mid-session, so call-time checks are the real enforcement.
 
 ## 6. Security model
@@ -279,6 +282,7 @@ CI cannot run Bridge. The docs state what CI covers and what the manual checklis
 | Remote access | M3: HTTP on loopback, tunnel, OAuth resource server, any OIDC provider | `decisions/0006-remote-access.md` |
 | Subjects in activity log | Off by default | this section |
 | HTML to text and dependency licenses | Python's built-in HTML parser; runtime dependencies permissive or MPL-2.0 only | `decisions/0007-html-to-text-and-licenses.md` |
+| Bad or missing settings | Every tool refuses, rather than falling back to read-only | `decisions/0008-lock-on-bad-settings.md` |
 
 ### Open
 
@@ -287,7 +291,7 @@ CI cannot run Bridge. The docs state what CI covers and what the manual checklis
 | Send to self | Build or skip | Allowlist of the user's own addresses, enforced in Python, off by default. Lets the assistant email the user a summary |
 | Minimum macOS | 14 or 15 | Affects SwiftUI APIs available. Decide in M2 |
 | Remote OAuth client registration | Pre-registered client or dynamic client registration | Decide in M3. Pre-registered is a smaller surface; some clients require dynamic registration |
-| Optional high-risk tools | Never, or later behind a hardware-gated tier | Not for v1. Some users may want delete or send. If built: enabling them requires settings signed by the app with a Secure Enclave key that needs Touch ID, and the server falls back to read-only on a missing or bad signature, so a hand-edited file or a computer-use click cannot turn them on. Delete would mean move to Trash, never EXPUNGE; send would have an allowlist, a daily cap, and a delayed send the user can cancel. Possibly a separate install option so default installs never contain the code. Does not address the Bridge password exposure in section 6 |
+| Optional high-risk tools | Never, or later behind a hardware-gated tier | Not for v1. Some users may want delete or send. If built: enabling them requires settings signed by the app with a Secure Enclave key that needs Touch ID, and the server refuses every tool on a missing or bad signature, so a hand-edited file or a computer-use click cannot turn them on. Delete would mean move to Trash, never EXPUNGE; send would have an allowlist, a daily cap, and a delayed send the user can cancel. Possibly a separate install option so default installs never contain the code. Does not address the Bridge password exposure in section 6 |
 
 ## 12. Documentation set
 

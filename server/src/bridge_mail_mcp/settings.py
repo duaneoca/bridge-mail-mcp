@@ -1,12 +1,10 @@
 """Load, validate, and save settings.json.
 
-Fail closed (hard rule 5): anything wrong with the file means read-only.
-Two things are kept from an invalid file, because keeping them can only make
-the server more restrictive or more useful without granting anything:
-
-- `kill_switch: true`, if the file parses as a JSON object containing it.
-- The `account` block, if that block on its own is valid. Account details are
-  connection settings, not permissions.
+Fail closed (hard rule 5): if the file is missing, unreadable, or invalid,
+the settings come back locked and every tool refuses. Nothing from a bad
+file is trusted to grant access. The `account` block is kept when that block
+on its own is valid, only so `pause` can write a clean file that keeps the
+connection details. It grants nothing, because a locked server runs no tool.
 
 Every writer validates before saving, holds the settings lock while it reads
 and writes, and writes atomically.
@@ -29,6 +27,7 @@ from jsonschema import Draft202012Validator, validators
 
 Profile = Literal["read_only", "organize", "custom"]
 ImapSecurity = Literal["starttls", "ssl"]
+LockReason = Literal["missing", "invalid"]
 
 SCHEMA_VERSION: Final = 1
 MAX_SETTINGS_BYTES: Final = 64 * 1024
@@ -62,6 +61,9 @@ class Settings:
     blocked_folders: tuple[str, ...] = ()
     include_subjects: bool = False
     download_dir: str = DEFAULT_DOWNLOAD_DIR
+    # Set only by load() when the file is missing or bad. Never read from or
+    # written to the file. A locked server refuses every tool.
+    locked: LockReason | None = None
 
 
 DEFAULT_SETTINGS: Final = Settings()
@@ -239,12 +241,11 @@ def to_document(settings: Settings) -> dict[str, Any]:
 
 
 def _fail_closed(problem: str, document: Any = None) -> LoadedSettings:
-    kill_switch = isinstance(document, Mapping) and document.get("kill_switch") is True
     try:
         account = _account_from(document)
     except Exception:  # noqa: BLE001 - an account we can't check is no account
         account = None
-    fallback = replace(DEFAULT_SETTINGS, kill_switch=kill_switch, account=account)
+    fallback = replace(DEFAULT_SETTINGS, account=account, locked="invalid")
     return LoadedSettings(settings=fallback, problem=problem)
 
 
@@ -255,7 +256,7 @@ def _read(path: Path) -> bytes | LoadedSettings:
             return handle.read(MAX_SETTINGS_BYTES + 1)
     except FileNotFoundError:
         return LoadedSettings(
-            settings=DEFAULT_SETTINGS,
+            settings=replace(DEFAULT_SETTINGS, locked="missing"),
             problem="the settings file doesn't exist yet. Run: bridge-mail-mcp setup",
             missing=True,
         )

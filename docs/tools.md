@@ -64,7 +64,7 @@ Returns what the assistant may do right now, so it can explain its limits to you
 }
 ```
 
-`blocked_folders` lists Trash and Spam plus any folders in your `move.blocked_folders` setting. When paused, this tool refuses like every other tool.
+`blocked_folders` lists Trash and Spam plus any folders in your `move.blocked_folders` setting. When paused, or when the settings file is missing or has a problem, this tool refuses like every other tool.
 
 ## `list_folders`
 

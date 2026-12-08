@@ -25,6 +25,9 @@ from bridge_mail_mcp.settings import (
     validation_problem,
 )
 
+LOCKED_MISSING = replace(DEFAULT_SETTINGS, locked="missing")
+LOCKED_INVALID = replace(DEFAULT_SETTINGS, locked="invalid")
+
 ACCOUNT: dict[str, Any] = {
     "bridge_user": "user@example.test",
     "imap_host": "127.0.0.1",
@@ -171,77 +174,73 @@ def test_to_document_without_account_omits_it() -> None:
 # load: fail closed
 
 
-def test_missing_file_is_read_only_and_marked_missing(tmp_path: Path) -> None:
+def test_missing_file_is_locked_and_marked_missing(tmp_path: Path) -> None:
     loaded = load(tmp_path / "settings.json")
-    assert loaded.settings == DEFAULT_SETTINGS
+    assert loaded.settings == LOCKED_MISSING
     assert loaded.missing
     assert not loaded.valid
     assert loaded.problem is not None
     assert "setup" in loaded.problem
 
 
-def test_unreadable_path_is_read_only(tmp_path: Path) -> None:
+def test_unreadable_path_is_locked(tmp_path: Path) -> None:
     folder = tmp_path / "settings.json"
     folder.mkdir()
     loaded = load(folder)
-    assert loaded.settings == DEFAULT_SETTINGS
+    assert loaded.settings == LOCKED_INVALID
     assert loaded.problem is not None
     assert "can't be read" in loaded.problem
 
 
-def test_oversized_file_is_read_only(tmp_path: Path) -> None:
+def test_oversized_file_is_locked(tmp_path: Path) -> None:
     path = write(tmp_path / "settings.json", " " * (MAX_SETTINGS_BYTES + 1))
     loaded = load(path)
-    assert loaded.settings == DEFAULT_SETTINGS
+    assert loaded.settings == LOCKED_INVALID
     assert loaded.problem is not None
     assert "larger than" in loaded.problem
 
 
-def test_non_utf8_file_is_read_only(tmp_path: Path) -> None:
+def test_non_utf8_file_is_locked(tmp_path: Path) -> None:
     loaded = load(write(tmp_path / "settings.json", b"\xff\xfe{}"))
     assert loaded.problem == "the settings file isn't UTF-8 text"
 
 
-def test_deeply_nested_file_is_read_only(tmp_path: Path) -> None:
+def test_deeply_nested_file_is_locked(tmp_path: Path) -> None:
     depth = 20000
     loaded = load(write(tmp_path / "settings.json", "[" * depth + "]" * depth))
-    assert loaded.settings == DEFAULT_SETTINGS
+    assert loaded.settings == LOCKED_INVALID
     assert loaded.problem is not None
     assert "nested too deeply" in loaded.problem
 
 
-def test_invalid_json_is_read_only(tmp_path: Path) -> None:
+def test_invalid_json_is_locked(tmp_path: Path) -> None:
     loaded = load(write(tmp_path / "settings.json", '{"profile": "organize",'))
-    assert loaded.settings == DEFAULT_SETTINGS
+    assert loaded.settings == LOCKED_INVALID
     assert loaded.problem is not None
     assert "isn't valid JSON" in loaded.problem
 
 
-def test_invalid_document_is_read_only_even_if_it_asks_for_more(tmp_path: Path) -> None:
+def test_invalid_document_is_locked_even_if_it_asks_for_more(tmp_path: Path) -> None:
     document = full_document(profile="organize", extra=True)
     loaded = load(write_json(tmp_path / "settings.json", document))
+    assert loaded.settings.locked == "invalid"
     assert loaded.settings.profile == "read_only"
     assert loaded.settings.enabled_tools == frozenset()
     assert loaded.problem is not None
 
 
-def test_invalid_document_keeps_kill_switch(tmp_path: Path) -> None:
-    document = full_document(kill_switch=True, extra=True)
-    loaded = load(write_json(tmp_path / "settings.json", document))
-    assert loaded.settings.kill_switch is True
-    assert loaded.settings.profile == "read_only"
-
-
-def test_invalid_document_ignores_truthy_non_boolean_kill_switch(tmp_path: Path) -> None:
-    loaded = load(write_json(tmp_path / "settings.json", full_document(kill_switch="yes")))
-    assert loaded.settings.kill_switch is False
-    assert loaded.settings.profile == "read_only"
+def test_invalid_document_is_locked_whatever_its_kill_switch_says(tmp_path: Path) -> None:
+    for kill_switch in (True, False, "yes"):
+        document = full_document(kill_switch=kill_switch, extra=True)
+        loaded = load(write_json(tmp_path / "settings.json", document))
+        assert loaded.settings.locked == "invalid"
+        assert loaded.settings.kill_switch is False
 
 
 def test_invalid_document_keeps_valid_account(tmp_path: Path) -> None:
     loaded = load(write_json(tmp_path / "settings.json", full_document(profile="bogus")))
     assert loaded.settings.account == Account(**ACCOUNT)
-    assert loaded.settings.profile == "read_only"
+    assert loaded.settings.locked == "invalid"
 
 
 def test_invalid_document_drops_invalid_account(tmp_path: Path) -> None:
@@ -250,9 +249,9 @@ def test_invalid_document_drops_invalid_account(tmp_path: Path) -> None:
     assert loaded.settings.account is None
 
 
-def test_non_object_document_is_read_only(tmp_path: Path) -> None:
+def test_non_object_document_is_locked(tmp_path: Path) -> None:
     loaded = load(write_json(tmp_path / "settings.json", ["kill_switch", True]))
-    assert loaded.settings == DEFAULT_SETTINGS
+    assert loaded.settings == LOCKED_INVALID
     assert loaded.problem is not None
 
 
@@ -344,10 +343,10 @@ def test_store_drops_cache_when_file_goes_missing_between_reads(tmp_path: Path) 
     assert store.current().settings.profile == "organize"
     path.unlink()
     assert store.current().missing
-    assert store.current().settings.profile == "read_only"
+    assert store.current().settings.locked == "missing"
 
 
-def test_store_goes_read_only_when_valid_file_turns_invalid(tmp_path: Path) -> None:
+def test_store_locks_when_valid_file_turns_invalid(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     store = SettingsStore(path)
     save(path, replace(DEFAULT_SETTINGS, profile="organize"))
@@ -355,7 +354,7 @@ def test_store_goes_read_only_when_valid_file_turns_invalid(tmp_path: Path) -> N
     write(path, '{"profile": "organize",}')
     loaded = store.current()
     assert not loaded.valid
-    assert loaded.settings.profile == "read_only"
+    assert loaded.settings.locked == "invalid"
 
 
 def test_store_notices_in_place_edit_with_new_mtime(tmp_path: Path) -> None:
@@ -379,14 +378,13 @@ def deeply_nested_blocked_folders(depth: int) -> str:
     )
 
 
-def test_deep_nesting_inside_valid_json_fails_closed_and_keeps_kill_switch(tmp_path: Path) -> None:
+def test_deep_nesting_inside_valid_json_is_locked(tmp_path: Path) -> None:
     path = write(tmp_path / "settings.json", deeply_nested_blocked_folders(340))
     loaded = load(path)
     assert not loaded.valid
     assert "nested too deeply" in (loaded.problem or "")
-    assert loaded.settings.kill_switch is True
-    assert loaded.settings.profile == "read_only"
-    assert SettingsStore(path).current().settings.kill_switch is True
+    assert loaded.settings.locked == "invalid"
+    assert SettingsStore(path).current().settings.locked == "invalid"
 
 
 def test_deep_account_is_dropped_not_raised(tmp_path: Path) -> None:
@@ -417,8 +415,7 @@ def test_unexpected_error_while_checking_fails_closed(
     )
     loaded = load(path)
     assert loaded.problem == "the settings file couldn't be checked (RuntimeError)"
-    assert loaded.settings.kill_switch is True
-    assert loaded.settings.profile == "read_only"
+    assert loaded.settings.locked == "invalid"
 
 
 def test_fail_closed_drops_account_that_cant_be_checked(

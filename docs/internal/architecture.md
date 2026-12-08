@@ -27,7 +27,7 @@ The menu bar app is never in the request path. It writes settings, reads the act
 ## Request flow
 
 1. The transport receives a tool call and builds a `CallContext` (transport, caller).
-2. The guard reads `settings.json` and re-parses it if its bytes changed. Invalid or missing settings resolve to read-only.
+2. The guard reads `settings.json` and re-parses it if its bytes changed. Invalid or missing settings lock the server: every tool refuses.
 3. The guard asks `policy.required_permissions(tool, args)`, because some arguments need extra permission (`mark_as_read` needs `set_flags`). It refuses the call if the kill switch is on or any required permission is missing, before the handler runs.
 4. The tool runs. Any rule specific to the tool (blocked folders, allowed flags, stale references) is checked inside the tool, through `policy.py`.
 5. The guard writes one row to `calls` with the outcome and duration, and turns any exception into a plain-language error.

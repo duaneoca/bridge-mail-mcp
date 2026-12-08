@@ -31,11 +31,9 @@ You can also edit the file in a plain text editor. If you use TextEdit, turn off
 
 ## If the file is missing or broken
 
-bridge-mail-mcp **fails closed**. If the settings file is missing, can't be read, or has a mistake in it, the server runs **read-only** and logs the reason. `uv run bridge-mail-mcp settings show` shows what's wrong.
+bridge-mail-mcp **fails closed**. If the settings file is missing, can't be read, or has any mistake in it, **every tool refuses**, so the assistant gets no mail at all, and the server logs the reason. Nothing in a broken file is trusted, not even settings that look correct. The assistant is told the settings have a problem, and `uv run bridge-mail-mcp settings show` shows what's wrong.
 
-Two things can still count from a broken file, because they can only make things safer or keep your connection working: a kill switch set to `true`, and a correct `account` section. They count only if the file still reads as JSON. If the mistake stops the file from reading as JSON at all (a stray comma, a missing bracket, a setting listed twice, or a file over 64 KB), the server runs read-only but not paused.
-
-The settings commands won't edit a broken file, so they can't make it worse. The exception is `pause`: it saves a copy of the broken file (named `settings.json.invalid-` plus the date and time) and then replaces it with a new, paused, read-only file that keeps your account details. `pause` works with a broken file as long as the settings folder can be written to. If it can't save the copy, it changes nothing and tells you why.
+The settings commands won't edit a broken file, so they can't make it worse. The exception is `pause`: it saves a copy of the broken file (named `settings.json.invalid-` plus the date and time) and then replaces it with a new, paused, read-only file. It keeps your `account` section if that section on its own is correct, so you don't have to run setup again. From there, set your profile and run `resume`. `pause` works with a broken file as long as the settings folder can be written to. If it can't save the copy, it changes nothing and tells you why.
 
 The file must be strict JSON: no duplicate settings, `true` and `false` rather than `1` and `0`, whole numbers without quotes or a decimal point (`1143`, not `"1143"` or `1143.0`), and no settings that aren't listed on this page.
 

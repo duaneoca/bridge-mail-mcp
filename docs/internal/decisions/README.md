@@ -11,3 +11,4 @@ One short record per product or architecture decision. Each says what was decide
 | [0005](0005-move-only.md) | Move with UID MOVE only, never copy plus delete | Accepted |
 | [0006](0006-remote-access.md) | Remote access through HTTP, a tunnel, and OAuth | Accepted, built in M3 |
 | [0007](0007-html-to-text-and-licenses.md) | Convert HTML with the standard library; no GPL-family dependencies | Accepted |
+| [0008](0008-lock-on-bad-settings.md) | Refuse every tool when settings are missing or bad | Accepted |
