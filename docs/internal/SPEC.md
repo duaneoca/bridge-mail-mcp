@@ -217,23 +217,47 @@ Full write-up goes in `docs/threat-model.md`. The short version:
 
 ## 7. Activity log
 
-`activity.db` tables (schema in `shared/activity.sql`):
+`activity.db` tables (schema in `shared/activity.sql`, with a packaged copy and a test that they match; `PRAGMA user_version` is the format version, now 1):
 
-- `calls`: id, timestamp, transport, caller, tool, allowed (bool), reason (if rejected), folder, uid count, subject (only when enabled), result summary, duration_ms
-- `heartbeat`: single row, last_seen timestamp, server version, pid, transport, Bridge reachable (bool)
+- `calls`: id, started_at, transport, caller, tool, allowed, reason, is_write, folder, message_count, subject (only when enabled), outcome (`ok`, `refused`, `error`, or empty while running), summary, duration_ms
+- `heartbeat`: one row per running server process, keyed by pid: started_at, last_seen, version, transport, settings_state (`ok`, `paused`, `missing`, `invalid`), profile, bridge_reachable, bridge_checked_at
 
-The heartbeat is updated every 2 seconds by a background thread, so an idle server still shows as alive. Bridge reachability is a TCP connect to the IMAP port, not a login.
+Times are UTC text such as `2026-12-07T14:03:22.125Z`, so they sort as text.
 
-The log never stores message bodies or attachment contents. Subjects are off by default (`activity.include_subjects`), because the activity log is readable by any local process. Rows older than 30 days are pruned at startup.
+Writing calls (see `decisions/0009-log-before-acting.md`):
+
+- The guard writes the call's row before the tool runs. If that write fails, the call is refused, so nothing happens that isn't logged. The row is completed afterwards with the outcome, a short count-style summary, and the duration; a failure there is logged to `server.log`, because the tool has already run.
+- A refused call is written complete, with outcome `refused`.
+- `reason` holds a refusal code such as `trash_or_spam`, never free text: lowercase letters and underscores, starting with a letter, at most 40 characters. Text from outside the server (caller, tool name, folder, subject, summary) is escaped and capped at 200, 100, 512, 200, and 200 characters, including the "..." that marks a cut.
+- `is_write` is 1 for `create_draft`, `move_message`, `set_flags`, and reads with `mark_as_read: true`.
+- Escaping covers backslashes too, so stored text can't imitate an escape, and text is cut between escapes, never inside one. Counts and durations are clamped to 0 through 2^63 - 1, so a huge number can't break a write. Any error while writing a call's row, including a wrong argument type, refuses the call; completing a row never raises.
+- `folder` is stored only after it matches a folder the server listed from IMAP, and `summary` is built from counts only, never from message text (both enforced by the guard in step 8 and covered by the canary test).
+
+The heartbeat thread runs every 2 seconds, so an idle server still shows as alive. Each tick it re-reads the settings, writes its row, sends `tools/list_changed` when the allowed tools change (the callback runs on the heartbeat thread, so the server hands it to its event loop), and logs to `server.log` when the settings become invalid, paused, or valid again. Bridge reachability is a TCP connect to the IMAP port, not a login, at most every 10 seconds by the monotonic clock, only to a loopback address, and only when an account is set up and the settings are usable. A server removes its row when it stops cleanly and never writes it again after that; a reused pid gets the new start time. At startup, rows whose process is gone are removed. Two MCP clients each run their own server, so each has its own row. A failing tick is logged with its traceback once per kind of error, in `server.log` only (stderr gets a fixed line naming the error type), then at most every 5 minutes without one, and recovery is logged. A failed daily prune is logged and retried after 5 minutes, and the beat is still written.
+
+The database is created with mode 0600 in the 0700 data folder, in WAL mode so the app can read while the server writes. The data folder must be a real folder, not a symlink, owned by the user. The database, `-wal`, and `-shm` files must be regular files owned by the user with no second name: a symlink, folder, FIFO, hard link, or another user's file is refused, never followed, and loose modes are tightened. These checks use `lstat` and `chmod` without following links and never open an existing file, because closing any descriptor on a file drops the process's SQLite locks on it. SQLite itself follows symlinks and Python can't tell it not to, so the server checks that the file's device and inode are the same just before and just after SQLite opens it. A same-user process that swaps the file in that instant isn't caught; it could equally edit the database directly, so this is hygiene rather than a boundary.
+
+Opening runs under an exclusive lock on `.activity.db.lock` in the data folder, held for at most 10 seconds of waiting, so only one server at a time checks, sets aside, or creates the database. The schema is applied in one `BEGIN IMMEDIATE` transaction with `user_version` set last, so a crash leaves an empty database rather than a half-made one. The switch to WAL is retried while another process holds the database. Before each write, the server checks that `activity.db` is still the file it opened; if another server set it aside and started a new one, it opens the new one, so its calls stay where the app reads them. If an open fails, the log stays wanted and the next write tries again, so a passing problem doesn't refuse calls until restart. A row begun before a reopen is never completed afterwards, because in the new file its id belongs to another call; the server logs that instead. Calls begun but never finished are forgotten after 10,000.
+
+A database is damaged when SQLite reports it corrupt or not a database, when `PRAGMA quick_check` fails at open, or when it says format 1 but its tables aren't the expected ones. A damaged database is renamed to `activity.db.damaged-<time>` (with its `-wal` and `-shm`) and a new one is started; only the newest 3 damaged copies are kept. A database with a different format version is not touched, and the server can't log calls, so it refuses them. Every failure while opening becomes one error, "the activity log can't be opened (cause)", and the server refuses calls. Damaged copies are recognized only by the time stamp the server gives them, so a file the user renamed is never deleted.
+
+The log never stores message bodies, attachment contents, passwords, or the text of settings problems. Subjects are off by default (`activity.include_subjects`), because the activity log is readable by any process running as the user. Rows older than 30 days are pruned at startup and once a day, and only the newest 100,000 calls are kept.
+
+The menu bar app (M2) treats `activity.db` as untrusted input, because any process running as the user can write it: it opens the file read-only, escapes text again before showing it, and keeps no long read transactions, which would stop WAL checkpoints.
+
+`logs/server.log` is mode 0600, rotated at 1 MB with 3 old copies. It's opened with `O_NOFOLLOW` and checked on the open descriptor, and `logs/` must be a real folder. Several servers can share it: each write takes a lock on `logs/.server.log.lock`, reopens the file if another process rotated it, and checks its size at the end of the file, so rotation happens once and no lines are lost. A write waits at most half a second for the lock; after that it writes without rotating, so a stuck process can't stall tool calls. If `server.log` can't be used safely, the server still starts and logs only to stderr, saying why.
+
+A failed reopen of `server.log` is retried on the next write. Until `setup_logging` runs, the package logger has a null handler, so Python's last-resort handler never prints its records to stderr; setting up logging adds the new handlers before removing the old ones for the same reason.
+
+Nothing is ever written to stdout except the MCP protocol. Warnings also go to stderr, which MCP clients keep in their own logs, except detail that can quote a local file: the text of a settings problem and heartbeat tracebacks go only to `server.log`, and stderr gets a fixed line such as "Every tool refuses: the settings file is invalid. Run: bridge-mail-mcp settings show" (or `setup` when the file is missing). A failed write to `server.log` puts one fixed line on stderr, never the record itself.
 
 ## 8. Menu bar app
 
 ### Status icon
 
 - Green: heartbeat fresh, Bridge reachable, cert valid
-- Yellow: read-only or paused, or a call was rejected in the last few minutes
-- Red also covers a locked server: settings missing (not set up) or invalid, so every tool refuses
-- Red: no heartbeat (MCP client closed or server crashed), Bridge unreachable, or cert mismatch
+- Yellow: read-only or paused (`settings_state` is `paused`), or a call was rejected in the last few minutes
+- Red: no fresh heartbeat row (MCP client closed or server crashed), Bridge unreachable, cert mismatch, or a locked server (`settings_state` is `missing` or `invalid`, so every tool refuses)
 
 ### Window
 
@@ -287,6 +311,7 @@ CI cannot run Bridge. The docs state what CI covers and what the manual checklis
 | Subjects in activity log | Off by default | this section |
 | HTML to text and dependency licenses | Python's built-in HTML parser; runtime dependencies permissive or MPL-2.0 only | `decisions/0007-html-to-text-and-licenses.md` |
 | Bad or missing settings | Every tool refuses, rather than falling back to read-only | `decisions/0008-lock-on-bad-settings.md` |
+| Activity log writes | Written before the tool runs; refuse the call if it can't be written. One heartbeat row per server process | `decisions/0009-log-before-acting.md` |
 
 ### Open
 
