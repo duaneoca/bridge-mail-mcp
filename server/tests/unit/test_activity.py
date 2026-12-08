@@ -519,7 +519,7 @@ def test_refused_call_is_recorded_complete(log: ActivityLog) -> None:
 
 
 @pytest.mark.parametrize(
-    "reason", ["Moving to Trash is disabled", "x" * 41, "trash-or-spam", "", "Trash", "_", "_x"]
+    "reason", [42, "Moving to Trash is disabled", "x" * 41, "trash-or-spam", "", "Trash", "_", "_x"]
 )
 def test_reason_must_be_a_code(log: ActivityLog, reason: str) -> None:
     with pytest.raises(ValueError, match="refusal code"):
@@ -1057,8 +1057,12 @@ def test_changing_error_text_still_logs_one_traceback(
     assert sum(record.exc_info is not None for record in caplog.records) == 1
 
 
-def test_failed_daily_prune_is_retried_next_beat(
-    log: ActivityLog, clock: FakeClock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_failed_daily_prune_still_beats_and_retries_later(
+    log: ActivityLog,
+    clock: FakeClock,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     settings_file = tmp_path / "settings.json"
     save(settings_file, DEFAULT_SETTINGS)
@@ -1075,7 +1079,14 @@ def test_failed_daily_prune_is_retried_next_beat(
 
     monkeypatch.setattr(log, "prune", flaky_prune)
     clock.advance(activity.PRUNE_SECONDS)
+    with caplog.at_level(logging.ERROR, logger="bridge_mail_mcp"):
+        heartbeat.tick()
+    assert "Couldn't remove old activity log rows (OperationalError)" in caplog.text
+    [row] = rows(log, "heartbeat")
+    assert row["last_seen"] == timestamp(clock.now)  # the beat was still written
     heartbeat.tick()
+    assert len(attempts) == 1  # not retried every beat
+    clock.advance(activity.PRUNE_RETRY_SECONDS)
     heartbeat.tick()
     heartbeat.tick()
     assert len(attempts) == 2
@@ -1178,3 +1189,86 @@ def test_replacement_already_followed_by_another_thread(
     connection = log._connection
     log._follow_replacement()
     assert log._connection is connection
+
+
+def test_row_from_before_a_replacement_isnt_completed_in_the_new_log(
+    tmp_path: Path, clock: FakeClock, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "activity.db"
+    running = ActivityLog(path, clock=clock)
+    running.open()
+    begun = running.begin_call(LOCAL_STDIO, "move_message", allowed=True, is_write=True)
+    for item in (path, *activity._companions(path)):
+        if item.exists():
+            item.rename(item.with_name(item.name + ".damaged-20261207T000000000000Z"))
+    other = ActivityLog(path, clock=clock)
+    other.open()
+    theirs = other.begin_call(LOCAL_STDIO, "search", allowed=True, is_write=False)
+    assert theirs == begun  # same id, different call
+    running.write_heartbeat(beat(os.getpid()))  # follows the replacement
+    with caplog.at_level(logging.WARNING, logger="bridge_mail_mcp"):
+        running.finish_call(begun, outcome="error", duration_ms=5, include_subjects=False)
+    assert "can't be completed" in caplog.text
+    [row] = rows(other)
+    assert (row["tool"], row["outcome"]) == ("search", None)
+    running.close()
+    other.close()
+
+
+def test_unknown_call_id_isnt_completed(log: ActivityLog, caplog: pytest.LogCaptureFixture) -> None:
+    log.begin_call(
+        LOCAL_STDIO, "move_message", allowed=False, is_write=True, reason="trash_or_spam"
+    )
+    with caplog.at_level(logging.WARNING, logger="bridge_mail_mcp"):
+        log.finish_call(1, outcome="ok", duration_ms=1, include_subjects=False)
+    assert "can't be completed" in caplog.text
+    [row] = rows(log)
+    assert row["outcome"] == "refused"
+
+
+def test_calls_that_never_finish_are_forgotten(
+    log: ActivityLog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(activity, "MAX_PENDING_CALLS", 2)
+    first = log.begin_call(LOCAL_STDIO, "search", allowed=True, is_write=False)
+    for _ in range(2):
+        log.begin_call(LOCAL_STDIO, "search", allowed=True, is_write=False)
+    assert first not in log._pending
+    assert len(log._pending) == 2
+
+
+def test_failed_reopen_is_retried_on_the_next_call(
+    tmp_path: Path, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(activity, "OPEN_LOCK_SECONDS", 0.05)
+    path = tmp_path / "activity.db"
+    running = ActivityLog(path, clock=clock)
+    running.open()
+    path.unlink()
+    holder = paths.open_lock_file(tmp_path / ".activity.db.lock")
+    try:
+        assert paths.lock_exclusive(holder, 1)
+        with pytest.raises(ActivityError, match="another server kept it busy"):
+            running.begin_call(LOCAL_STDIO, "search", allowed=True, is_write=False)
+    finally:
+        os.close(holder)
+    running.begin_call(LOCAL_STDIO, "read_message", allowed=True, is_write=False)
+    assert [row["tool"] for row in rows(running)] == ["read_message"]
+    running.close()
+
+
+def test_failed_first_open_is_retried_on_the_next_call(
+    tmp_path: Path, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(activity, "OPEN_LOCK_SECONDS", 0.05)
+    holder = paths.open_lock_file(tmp_path / ".activity.db.lock")
+    opened = ActivityLog(tmp_path / "activity.db", clock=clock)
+    try:
+        assert paths.lock_exclusive(holder, 1)
+        with pytest.raises(ActivityError):
+            opened.open()
+    finally:
+        os.close(holder)
+    opened.begin_call(LOCAL_STDIO, "search", allowed=True, is_write=False)
+    assert len(rows(opened)) == 1
+    opened.close()

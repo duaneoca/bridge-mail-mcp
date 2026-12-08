@@ -40,7 +40,8 @@ def test_setup_logging_twice_does_not_duplicate_handlers() -> None:
     logs.setup_logging()
     logger = logs.setup_logging()
     try:
-        assert len(logger.handlers) == 2
+        real = [h for h in logger.handlers if not isinstance(h, logging.NullHandler)]
+        assert len(real) == 2
         assert all(
             getattr(handler, "stream", None) is not sys.stdout for handler in logger.handlers
         )
@@ -70,6 +71,7 @@ def close_all(logger: logging.Logger) -> None:
     for handler in list(logger.handlers):
         logger.removeHandler(handler)
         handler.close()
+    logs.keep_quiet()
 
 
 @pytest.mark.usefixtures("data_home")
@@ -285,3 +287,53 @@ def test_writing_after_close_reopens(tmp_path: Path) -> None:
     finally:
         handler.close()
     assert path.read_text(encoding="utf-8") == "late\n"
+
+
+def test_failed_reopen_is_retried_on_the_next_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / logs.LOG_FILE_NAME
+    handler = logs._SharedRotatingFileHandler(path, max_bytes=10_000, backups=1)
+    real_open = paths.open_private_append
+    failures = iter([OSError("too many open files")])
+
+    def flaky_open(target: Path) -> int:
+        failure = next(failures, None)
+        if failure is not None:
+            raise failure
+        return real_open(target)
+
+    try:
+        handler.handle(logging.makeLogRecord({"msg": "first", "levelno": 20}))
+        path.unlink()  # rotated away by another process
+        monkeypatch.setattr(paths, "open_private_append", flaky_open)
+        monkeypatch.setattr(handler, "handleError", lambda _record: None)
+        handler.handle(logging.makeLogRecord({"msg": "lost", "levelno": 20}))
+        handler.handle(logging.makeLogRecord({"msg": "back", "levelno": 20}))
+    finally:
+        handler.close()
+    assert path.read_text(encoding="utf-8") == "back\n"
+
+
+def test_nothing_reaches_stderr_before_setup() -> None:
+    script = (
+        "import logging\n"
+        "import bridge_mail_mcp.activity\n"
+        "from bridge_mail_mcp import logs\n"
+        "log = logging.getLogger('bridge_mail_mcp.activity')\n"
+        "log.error('detail before setup', extra=logs.FILE_ONLY)\n"
+        "log.error('plain before setup')\n"
+    )
+    result = subprocess.run(  # noqa: S603 - fixed arguments
+        [sys.executable, "-c", script], capture_output=True, text=True, check=True, timeout=30
+    )
+    assert result.stderr == ""
+    assert result.stdout == ""
+
+
+@pytest.mark.usefixtures("data_home")
+def test_keep_quiet_adds_one_null_handler() -> None:
+    logger = logging.getLogger(logs.LOGGER_NAME)
+    close_all(logger)
+    logs.keep_quiet()
+    assert sum(isinstance(h, logging.NullHandler) for h in logger.handlers) == 1

@@ -73,7 +73,9 @@ class _SharedRotatingFileHandler(RotatingFileHandler):
         except FileNotFoundError:
             current = None
         if current != os.fstat(self.stream.fileno()).st_ino:
-            self.stream.close()
+            stream, self.stream = self.stream, None
+            stream.close()
+            # If this fails, stream stays None and the next write opens it again.
             self.stream = self._open()  # type: ignore[no-untyped-call]
         # tell() decides rotation; without this it misses other processes' lines.
         self.stream.seek(0, os.SEEK_END)
@@ -130,26 +132,41 @@ def setup_logging(level: int = logging.INFO) -> logging.Logger:
     If server.log can't be used safely (for example it's a symlink), the server
     still starts, logging only to stderr, and says why there.
     """
-    logger = logging.getLogger(LOGGER_NAME)
+    logger = keep_quiet()
     logger.setLevel(level)
-    logger.propagate = False
-    for handler in list(logger.handlers):
-        logger.removeHandler(handler)
-        handler.close()
     errors = logging.StreamHandler(sys.stderr)
     errors.setLevel(logging.WARNING)
     errors.setFormatter(logging.Formatter(_FORMAT))
     errors.addFilter(_not_for("file"))
+    problem: OSError | None = None
     try:
-        file_handler = _file_handler()
+        new: list[logging.Handler] = [_file_handler(), errors]
     except OSError as exc:
-        logger.addHandler(errors)
+        new, problem = [errors], exc
+    # Add the new handlers before removing the old, so no record goes unhandled.
+    old = [h for h in logger.handlers if not isinstance(h, logging.NullHandler)]
+    for handler in new:
+        logger.addHandler(handler)
+    for handler in old:
+        logger.removeHandler(handler)
+        handler.close()
+    if problem is not None:
         logger.warning(
-            "server.log can't be used (%s). Log lines go only here until that's fixed", exc
+            "server.log can't be used (%s). Log lines go only here until that's fixed", problem
         )
-        return logger
-    logger.addHandler(file_handler)
-    logger.addHandler(errors)
+    return logger
+
+
+def keep_quiet() -> logging.Logger:
+    """Stop Python printing the package's records to stderr before logging is set up.
+
+    With no handler at all, logging's last resort prints warnings, tracebacks
+    and FILE_ONLY detail to stderr, which is the MCP client's log.
+    """
+    logger = logging.getLogger(LOGGER_NAME)
+    logger.propagate = False
+    if not any(isinstance(h, logging.NullHandler) for h in logger.handlers):
+        logger.addHandler(logging.NullHandler())
     return logger
 
 

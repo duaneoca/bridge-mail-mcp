@@ -185,12 +185,20 @@ bridge-mail-mcp couldn't open or create `activity.db`, so it can't log calls, an
 - **"belongs to another user"**: the file was created by a different macOS user, for example by running a command with `sudo`. Quit your MCP client, move the file out of the data folder, and start the client again. A new one is created.
 - **"has another name (a hard link)"**: `activity.db` is also reachable under another name. Quit your MCP client, move `activity.db` out of the data folder, and start the client again.
 - **"changed while it was being opened"**: something replaced `activity.db` at the moment the server opened it. Start your MCP client again. If it keeps happening, check what else writes to the data folder.
-- **"another server kept it busy"** or **"database is locked"**: another bridge-mail-mcp server or another program is holding `activity.db`. Wait a few seconds and try again. If it persists, quit anything you opened it with, such as a database browser.
+- **"another server kept it busy"** or **"database is locked"**: another bridge-mail-mcp server or another program is holding `activity.db`. The server tries again on the next tool call, so waiting a few seconds is usually enough. If it persists, quit anything you opened it with, such as a database browser.
 - **"disk I/O error"** or **"database or disk is full"**: free some disk space, then start your MCP client again.
 
 ### The activity log was replaced by another server; opening the new one
 
 Another bridge-mail-mcp server, for example one started by a second MCP client, found `activity.db` damaged and started a new one. This server noticed and switched to the new file. Nothing to do.
+
+### Activity log row was begun before the log was reopened, so it can't be completed
+
+The activity log was reopened while a tool call was running, usually because another server replaced a damaged log. The call's row stays in the older copy without an outcome. Nothing to do.
+
+### Couldn't remove old activity log rows
+
+The daily cleanup of old rows in `activity.db` failed, usually because the disk is full or another program had the database open. It's tried again 5 minutes later, and calls are still logged meanwhile. If it keeps appearing, free some disk space.
 
 ### Every tool refuses: the settings file is invalid
 

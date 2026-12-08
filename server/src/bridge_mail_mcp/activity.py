@@ -48,6 +48,8 @@ BUSY_TIMEOUT_MS: Final = 5000
 WAL_ATTEMPTS: Final = 5
 WAL_RETRY_SECONDS: Final = 0.2
 OPEN_LOCK_SECONDS: Final = 10.0
+PRUNE_RETRY_SECONDS: Final = 300.0
+MAX_PENDING_CALLS: Final = 10_000
 
 MAX_CALLER: Final = 200
 MAX_TOOL: Final = 100
@@ -258,6 +260,12 @@ class ActivityLog:
     _identity: tuple[int, int] | None = field(default=None, init=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
     _reopen_lock: threading.Lock = field(default_factory=threading.Lock, init=False)
+    # True from open() until close(): a failed or replaced log is reopened on the next write.
+    _wanted: bool = field(default=False, init=False)
+    # Counts successful opens, so a row begun in a log that was since replaced
+    # is never completed in the new one, where its id means another call.
+    _generation: int = field(default=0, init=False)
+    _pending: dict[int, int] = field(default_factory=dict, init=False)
 
     # Opening
 
@@ -265,11 +273,13 @@ class ActivityLog:
         """Open or create the database, then prune. Raises only ActivityError.
 
         Every failure reads "the activity log can't be opened (...)", with the cause.
+        After a failure, the next write tries to open it again.
         """
+        self._wanted = True
         try:
             self._open()
         except (ActivityError, sqlite3.Error, OSError, OverflowError, ValueError) as exc:
-            self.close()
+            self._disconnect()
             raise ActivityError(f"the activity log can't be opened ({exc})") from exc
 
     def _open(self) -> None:
@@ -293,6 +303,7 @@ class ActivityLog:
             with self._lock:
                 self._connection = connection
                 self._identity = _identity(self.path)
+                self._generation += 1
             self.prune()
             self.prune_heartbeats()
             self._remove_old_damaged_copies()
@@ -321,19 +332,26 @@ class ActivityLog:
         # SQLite creates new -wal and -shm files with the database file's mode.
         return connection
 
-    def _follow_replacement(self) -> None:
-        """Reopen if another server set this database aside and started a new one.
+    def _needs_reopen(self) -> bool:
+        return self._wanted and (
+            self._connection is None or _current_identity(self.path) != self._identity
+        )
 
-        Otherwise this server would keep writing into the set-aside copy, which
-        the menu bar app no longer reads. Raises ActivityError or OSError.
+    def _follow_replacement(self) -> None:
+        """Reopen if an earlier open failed, or another server replaced the database.
+
+        Otherwise this server would refuse every call until restarted, or keep
+        writing into a set-aside copy the menu bar app no longer reads.
+        Raises ActivityError or OSError.
         """
-        if self._connection is None or _current_identity(self.path) == self._identity:
+        if not self._needs_reopen():
             return
         with self._reopen_lock:
-            if self._connection is None or _current_identity(self.path) == self._identity:
-                return
-            _log.warning("The activity log was replaced by another server; opening the new one")
-            self.close()
+            if not self._needs_reopen():
+                return  # another thread just did it
+            if self._connection is not None:
+                _log.warning("The activity log was replaced by another server; opening the new one")
+            self._disconnect()
             self.open()
 
     def _set_aside_damaged_database(self) -> None:
@@ -358,6 +376,10 @@ class ActivityLog:
                 item.unlink(missing_ok=True)
 
     def close(self) -> None:
+        self._wanted = False
+        self._disconnect()
+
+    def _disconnect(self) -> None:
         with self._lock:
             if self._connection is not None:
                 self._connection.close()
@@ -386,7 +408,7 @@ class ActivityLog:
 
         A refused call is recorded complete, with outcome "refused".
         """
-        if reason is not None and not _REASON_CODE.fullmatch(reason):
+        if reason is not None and not (isinstance(reason, str) and _REASON_CODE.fullmatch(reason)):
             raise ValueError("reason must be a refusal code, not free text")
         if allowed == (reason is not None):
             raise ValueError("a refused call needs a reason code, and an allowed call has none")
@@ -412,10 +434,19 @@ class ActivityLog:
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     values,
                 )
+                call_id = cursor.lastrowid
+                assert call_id is not None  # noqa: S101 - sqlite always sets it after INSERT
+                if allowed:
+                    self._remember(call_id)
         except (sqlite3.Error, OSError, OverflowError, ValueError, TypeError) as exc:
             raise ActivityError(f"the activity log can't be written ({exc})") from exc
-        assert cursor.lastrowid is not None  # noqa: S101 - sqlite always sets it after INSERT
-        return cursor.lastrowid
+        return call_id
+
+    def _remember(self, call_id: int) -> None:
+        """Note which open of the log this call's row is in. Call with _lock held."""
+        self._pending[call_id] = self._generation
+        if len(self._pending) > MAX_PENDING_CALLS:  # calls that never finished
+            del self._pending[next(iter(self._pending))]
 
     def finish_call(
         self,
@@ -432,6 +463,13 @@ class ActivityLog:
         try:
             stored_subject = clean(subject, MAX_SUBJECT) if include_subjects else None
             with self._lock:
+                if self._pending.pop(call_id, None) != self._generation:
+                    _log.warning(
+                        "Activity log row %s was begun before the log was reopened, "
+                        "so it can't be completed",
+                        call_id,
+                    )
+                    return
                 self._db().execute(
                     "UPDATE calls SET outcome = ?, duration_ms = ?, summary = ?, "
                     "message_count = COALESCE(?, message_count), subject = ? WHERE id = ?",
@@ -697,8 +735,14 @@ class Heartbeat:
         if self._next_prune is None:
             self._next_prune = elapsed + self.prune_interval  # open() just pruned
         elif elapsed >= self._next_prune:
-            self.log.prune()  # if this fails, the next beat tries again
-            self._next_prune = elapsed + self.prune_interval
+            try:
+                self.log.prune()
+            except Exception as exc:  # noqa: BLE001 - a failed prune must not stop the beat
+                self._next_prune = elapsed + PRUNE_RETRY_SECONDS
+                _log.error("Couldn't remove old activity log rows (%s)", type(exc).__name__)
+                _log.error("Details: %s", exc, extra=logs.FILE_ONLY)
+            else:
+                self._next_prune = elapsed + self.prune_interval
 
     def _run(self) -> None:
         while not self._stop.wait(self.interval):
