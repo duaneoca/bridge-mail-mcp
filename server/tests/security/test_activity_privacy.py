@@ -113,7 +113,7 @@ def test_stored_text_is_bounded_and_printable(  # noqa: PLR0917 - one argument p
         value = row[column]
         if value is None:
             continue
-        assert len(value) <= limit + 3, column
+        assert len(value) <= limit, column
         assert value.isprintable(), column
         value.encode("utf-8")
     if not include_subjects:

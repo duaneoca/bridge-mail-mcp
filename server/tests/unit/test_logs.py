@@ -1,4 +1,6 @@
 import logging
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -104,16 +106,37 @@ def test_loose_rotated_files_are_tightened_at_start() -> None:
 
 
 @pytest.mark.usefixtures("data_home")
-def test_symlinked_log_is_refused() -> None:
+def test_symlinked_log_falls_back_to_stderr(capsys: pytest.CaptureFixture[str]) -> None:
     folder = paths.log_dir()
     folder.mkdir(parents=True)
     target = folder.parent / "elsewhere.txt"
     target.write_text("", encoding="utf-8")
     (folder / logs.LOG_FILE_NAME).symlink_to(target)
-    with pytest.raises(paths.UnsafeFileError):
-        logs.setup_logging()
-    assert target.read_text(encoding="utf-8") == ""
-    close_all(logging.getLogger(logs.LOGGER_NAME))
+    logger = logs.setup_logging()
+    try:
+        logger.warning("still heard")
+        logger.warning("detail", extra=logs.FILE_ONLY)
+        err = capsys.readouterr().err
+        assert "server.log can't be used" in err
+        assert "isn't a regular file" in err
+        assert "still heard" in err
+        assert "detail" not in err
+        assert target.read_text(encoding="utf-8") == ""
+    finally:
+        close_all(logger)
+
+
+@pytest.mark.usefixtures("data_home")
+def test_symlinked_log_folder_falls_back_to_stderr(capsys: pytest.CaptureFixture[str]) -> None:
+    home = paths.ensure_data_dir()
+    (home / "real-logs").mkdir()
+    paths.log_dir().symlink_to(home / "real-logs")
+    logger = logs.setup_logging()
+    try:
+        assert "isn't a regular folder" in capsys.readouterr().err
+        assert list((home / "real-logs").iterdir()) == []
+    finally:
+        close_all(logger)
 
 
 def test_two_processes_share_one_rotating_log(tmp_path: Path) -> None:
@@ -151,21 +174,106 @@ def test_log_removed_by_someone_else_is_recreated(tmp_path: Path) -> None:
     assert path.stat().st_mode & 0o777 == 0o600
 
 
-def test_a_failed_write_never_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_failed_write_reports_a_fixed_line_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     handler = logs._SharedRotatingFileHandler(tmp_path / "server.log", 10_000, 1)
-    reported: list[logging.LogRecord] = []
-    monkeypatch.setattr(handler, "handleError", reported.append)
+    broken = True
 
-    def broken_lock(_fd: int, _operation: int) -> None:
-        raise OSError("no locks today")
+    def lock(fd: int, timeout: float) -> bool:
+        if broken:
+            raise OSError("no locks today")
+        return True
 
-    monkeypatch.setattr("bridge_mail_mcp.logs.fcntl.flock", broken_lock)
+    monkeypatch.setattr(paths, "lock_exclusive", lock)
     try:
-        handler.handle(logging.makeLogRecord({"msg": "lost", "levelno": 20}))
+        for _ in range(3):
+            handler.handle(logging.makeLogRecord({"msg": "secret detail", "levelno": 30}))
+        err = capsys.readouterr().err
+        assert err == "bridge-mail-mcp couldn't write to server.log; some lines are lost\n"
+        broken = False
+        handler.handle(logging.makeLogRecord({"msg": "fine again", "levelno": 30}))
+        broken = True
+        handler.handle(logging.makeLogRecord({"msg": "secret detail", "levelno": 30}))
+        assert capsys.readouterr().err.count("couldn't write") == 1
     finally:
-        monkeypatch.undo()
         handler.close()
-    assert [record.getMessage() for record in reported] == ["lost"]
+    assert "fine again" in (tmp_path / "server.log").read_text(encoding="utf-8")
+
+
+def test_stderr_failing_too_is_swallowed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    handler = logs._SharedRotatingFileHandler(tmp_path / "server.log", 10_000, 1)
+
+    class Closed:
+        def write(self, _text: str) -> int:
+            raise ValueError("closed")
+
+    monkeypatch.setattr(sys, "stderr", Closed())
+    try:
+        handler.handleError(logging.makeLogRecord({"msg": "x"}))
+    finally:
+        handler.close()
+
+
+def test_held_lock_still_writes_without_rotating(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(logs, "LOG_LOCK_SECONDS", 0.05)
+    handler = logs._SharedRotatingFileHandler(tmp_path / "server.log", 20, 5)
+    holder = paths.open_lock_file(tmp_path / logs.LOCK_FILE_NAME)
+    try:
+        assert paths.lock_exclusive(holder, 1)
+        for n in range(3):
+            handler.handle(logging.makeLogRecord({"msg": f"line {n} is long", "levelno": 20}))
+    finally:
+        os.close(holder)
+        handler.close()
+    assert (tmp_path / "server.log").read_text(encoding="utf-8").count("line") == 3
+    assert not (tmp_path / "server.log.1").exists()
+
+
+def test_another_process_appending_is_seen_before_rotating(tmp_path: Path) -> None:
+    path = tmp_path / logs.LOG_FILE_NAME
+    first = logs._SharedRotatingFileHandler(path, max_bytes=300, backups=50)
+    second = logs._SharedRotatingFileHandler(path, max_bytes=300, backups=50)
+    try:
+        first.handle(logging.makeLogRecord({"msg": "a", "levelno": 20}))
+        for _ in range(12):
+            second.handle(logging.makeLogRecord({"msg": "b" * 20, "levelno": 20}))
+        first.handle(logging.makeLogRecord({"msg": "c" * 200, "levelno": 20}))
+    finally:
+        first.close()
+        second.close()
+    assert all(item.stat().st_size <= 300 for item in tmp_path.glob("server.log*"))
+
+
+WRITER = """
+import logging, sys
+from pathlib import Path
+from bridge_mail_mcp import logs
+handler = logs._SharedRotatingFileHandler(Path(sys.argv[1]), max_bytes=2000, backups=500)
+for n in range(150):
+    text = f"{sys.argv[2]}-{n:03d} " + "x" * (n % 37)
+    handler.handle(logging.makeLogRecord({"msg": text, "levelno": 20}))
+handler.close()
+"""
+
+
+def test_processes_writing_at_once_lose_nothing(tmp_path: Path) -> None:
+    path = tmp_path / logs.LOG_FILE_NAME
+    writers = [
+        subprocess.Popen([sys.executable, "-c", WRITER, str(path), name])  # noqa: S603
+        for name in ("p1", "p2", "p3", "p4")
+    ]
+    assert [writer.wait(timeout=60) for writer in writers] == [0, 0, 0, 0]
+    lines = [
+        line.split(" ")[0]
+        for item in tmp_path.glob("server.log*")
+        for line in item.read_text(encoding="utf-8").splitlines()
+    ]
+    expected = [f"{name}-{n:03d}" for name in ("p1", "p2", "p3", "p4") for n in range(150)]
+    assert sorted(lines) == sorted(expected)
+    assert all(item.stat().st_size <= 2000 for item in tmp_path.glob("server.log*"))
 
 
 def test_writing_after_close_reopens(tmp_path: Path) -> None:

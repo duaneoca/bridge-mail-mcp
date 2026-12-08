@@ -150,6 +150,7 @@ Trash and Spam are always blocked, whether or not they're listed. You can't unbl
 | File | What it is |
 |---|---|
 | `activity.db` | Log of every tool call and whether it was allowed, plus a heartbeat from each running server. Never contains message bodies. Entries older than 30 days are removed automatically, and only the newest 100,000 are kept. |
+| `.activity.db.lock`, `logs/.server.log.lock` | Empty files that let several servers share the logs safely. Leave them alone. |
 | `bridge-cert.pem` | Bridge's pinned certificate, saved by `setup` |
 | `logs/server.log` | Diagnostic log, including why the settings file was rejected. Never contains your password or message bodies. Kept to about 4 MB: when it reaches 1 MB it's renamed `server.log.1`, and the three newest old copies are kept. |
 

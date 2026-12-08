@@ -47,6 +47,7 @@ ERROR_REPEAT_SECONDS: Final = 300.0
 BUSY_TIMEOUT_MS: Final = 5000
 WAL_ATTEMPTS: Final = 5
 WAL_RETRY_SECONDS: Final = 0.2
+OPEN_LOCK_SECONDS: Final = 10.0
 
 MAX_CALLER: Final = 200
 MAX_TOOL: Final = 100
@@ -54,9 +55,10 @@ MAX_FOLDER: Final = 512
 MAX_SUBJECT: Final = 200
 MAX_SUMMARY: Final = 200
 MAX_INTEGER: Final = 2**63 - 1
-_REASON_CODE: Final = re.compile(r"[a-z_]{1,40}")
+_REASON_CODE: Final = re.compile(r"[a-z][a-z_]{0,39}")
 _DAMAGE_CODES: Final = frozenset({sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB})
 _DAMAGED_MARK: Final = ".damaged-"
+_DAMAGED_STAMP: Final = re.compile(r"\d{8}T\d{12}Z")
 
 Outcome = Literal["ok", "refused", "error"]
 SettingsState = Literal["ok", "paused", "missing", "invalid"]
@@ -97,19 +99,23 @@ def clean(text: str | None, limit: int) -> str | None:
     """Escape anything unprintable and cap the length, for text from outside the server.
 
     Backslashes are escaped too, so stored text can't imitate an escape. Text
-    is cut between escapes, never inside one, and "..." marks the cut. Work
-    stops at the limit however long the input is.
+    is cut between escapes, never inside one, and "..." marks the cut. The
+    result, marker included, is at most `limit` characters. Work stops at the
+    limit however long the input is.
     """
     if text is None:
         return None
     pieces: list[str] = []
     length = 0
+    fits_with_marker = 0
     for char in text:
         piece = _escape(char)
         if length + len(piece) > limit:
-            return "".join(pieces) + "..."
+            return "".join(pieces[:fits_with_marker]) + "..."
         pieces.append(piece)
         length += len(piece)
+        if length <= limit - len("..."):
+            fits_with_marker = len(pieces)
     return "".join(pieces)
 
 
@@ -153,7 +159,7 @@ def _is_busy(exc: sqlite3.Error) -> bool:
 
 def _check_integrity(connection: sqlite3.Connection) -> None:
     if connection.execute("PRAGMA quick_check").fetchone() != ("ok",):
-        raise _DamagedError("the activity log failed its integrity check")
+        raise _DamagedError("it failed its integrity check")
 
 
 def _use_wal(connection: sqlite3.Connection) -> None:
@@ -188,7 +194,7 @@ def _statements(script: str) -> list[str]:
 
 def _wrong_version(version: int) -> ActivityError:
     return ActivityError(
-        f"the activity log was made by a different version of bridge-mail-mcp "
+        f"it was made by a different version of bridge-mail-mcp "
         f"(format {version}, expected {SCHEMA_VERSION})"
     )
 
@@ -201,7 +207,7 @@ def _create_or_check(connection: sqlite3.Connection) -> None:
     elif version != SCHEMA_VERSION:
         raise _wrong_version(version)
     if _table_shapes(connection) != _expected_shapes():
-        raise _DamagedError("the activity log's tables aren't the expected ones")
+        raise _DamagedError("its tables aren't the expected ones")
 
 
 def _apply_schema(connection: sqlite3.Connection) -> None:
@@ -221,6 +227,23 @@ def _apply_schema(connection: sqlite3.Connection) -> None:
         raise
 
 
+def _identity(path: Path) -> tuple[int, int]:
+    info = os.lstat(path)
+    return (info.st_dev, info.st_ino)
+
+
+def _current_identity(path: Path) -> tuple[int, int] | None:
+    try:
+        return _identity(path)
+    except FileNotFoundError:
+        return None
+
+
+def _check_same_file(path: Path, before: tuple[int, int]) -> None:
+    if _current_identity(path) != before:
+        raise paths.UnsafeFileError(f"{path} changed while it was being opened")
+
+
 def _companions(path: Path) -> list[Path]:
     return [path.with_name(path.name + suffix) for suffix in ("-wal", "-shm")]
 
@@ -232,44 +255,62 @@ class ActivityLog:
     path: Path
     clock: Clock = _utc_now
     _connection: sqlite3.Connection | None = field(default=None, init=False)
+    _identity: tuple[int, int] | None = field(default=None, init=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
+    _reopen_lock: threading.Lock = field(default_factory=threading.Lock, init=False)
 
     # Opening
 
     def open(self) -> None:
-        """Open or create the database, then prune. Raises only ActivityError."""
+        """Open or create the database, then prune. Raises only ActivityError.
+
+        Every failure reads "the activity log can't be opened (...)", with the cause.
+        """
         try:
             self._open()
-        except ActivityError:
-            self.close()
-            raise
-        except (sqlite3.Error, OSError, OverflowError, ValueError) as exc:
+        except (ActivityError, sqlite3.Error, OSError, OverflowError, ValueError) as exc:
             self.close()
             raise ActivityError(f"the activity log can't be opened ({exc})") from exc
 
     def _open(self) -> None:
+        """Open under a lock file, so only one server at a time checks, sets aside, or creates.
+
+        Without it, a server that found damage could set aside the healthy log
+        another server had just created.
+        """
+        paths.ensure_private_dir(self.path.parent)
+        lock_fd = paths.open_lock_file(self.path.with_name(f".{self.path.name}.lock"))
         try:
-            connection = self._connect()
-        except (sqlite3.DatabaseError, _DamagedError) as exc:
-            if isinstance(exc, sqlite3.DatabaseError) and not _is_damage(exc):
-                raise
-            self._set_aside_damaged_database()
-            connection = self._connect()
-        with self._lock:
-            self._connection = connection
-        self.prune()
-        self.prune_heartbeats()
-        self._remove_old_damaged_copies()
+            if not paths.lock_exclusive(lock_fd, OPEN_LOCK_SECONDS):
+                raise ActivityError("another server kept it busy; it will be tried again")
+            try:
+                connection = self._connect()
+            except (sqlite3.DatabaseError, _DamagedError) as exc:
+                if isinstance(exc, sqlite3.DatabaseError) and not _is_damage(exc):
+                    raise
+                self._set_aside_damaged_database()
+                connection = self._connect()
+            with self._lock:
+                self._connection = connection
+                self._identity = _identity(self.path)
+            self.prune()
+            self.prune_heartbeats()
+            self._remove_old_damaged_copies()
+        finally:
+            os.close(lock_fd)  # closing releases the lock
 
     def _connect(self) -> sqlite3.Connection:
-        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         paths.make_private_file(self.path)
         for companion in _companions(self.path):
             paths.tighten_if_present(companion)
+        before = _identity(self.path)
         connection = sqlite3.connect(
             self.path, timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None, check_same_thread=False
         )
         try:
+            # SQLite follows symlinks, and Python can't ask it not to. Check that
+            # the file it opened is still the plain file checked above.
+            _check_same_file(self.path, before)
             connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
             _check_integrity(connection)
             _use_wal(connection)
@@ -280,6 +321,21 @@ class ActivityLog:
         # SQLite creates new -wal and -shm files with the database file's mode.
         return connection
 
+    def _follow_replacement(self) -> None:
+        """Reopen if another server set this database aside and started a new one.
+
+        Otherwise this server would keep writing into the set-aside copy, which
+        the menu bar app no longer reads. Raises ActivityError or OSError.
+        """
+        if self._connection is None or _current_identity(self.path) == self._identity:
+            return
+        with self._reopen_lock:
+            if self._connection is None or _current_identity(self.path) == self._identity:
+                return
+            _log.warning("The activity log was replaced by another server; opening the new one")
+            self.close()
+            self.open()
+
     def _set_aside_damaged_database(self) -> None:
         stamp = self.clock().strftime("%Y%m%dT%H%M%S%fZ")
         for source in (self.path, *_companions(self.path)):
@@ -288,10 +344,12 @@ class ActivityLog:
         _log.warning("The activity log was damaged. It was set aside and a new one started.")
 
     def _remove_old_damaged_copies(self) -> None:
+        """Keep the newest few damaged copies. Files whose names this server didn't make stay."""
         copies = [
             item
             for item in self.path.parent.glob(f"{self.path.name}*{_DAMAGED_MARK}*")
-            if item.is_symlink() or item.is_file()
+            if (item.is_symlink() or item.is_file())
+            and _DAMAGED_STAMP.fullmatch(item.name.rpartition(_DAMAGED_MARK)[2])
         ]
         stamps = sorted({item.name.rpartition(_DAMAGED_MARK)[2] for item in copies}, reverse=True)
         keep = set(stamps[:DAMAGED_COPIES_KEPT])
@@ -304,6 +362,7 @@ class ActivityLog:
             if self._connection is not None:
                 self._connection.close()
                 self._connection = None
+                self._identity = None
 
     def _db(self) -> sqlite3.Connection:
         if self._connection is None:
@@ -331,20 +390,21 @@ class ActivityLog:
             raise ValueError("reason must be a refusal code, not free text")
         if allowed == (reason is not None):
             raise ValueError("a refused call needs a reason code, and an allowed call has none")
-        values = (
-            timestamp(self.clock()),
-            context.transport,
-            clean(context.caller, MAX_CALLER),
-            clean(tool, MAX_TOOL),
-            int(allowed),
-            reason,
-            int(is_write),
-            clean(folder, MAX_FOLDER),
-            _count(message_count),
-            None if allowed else "refused",
-            None if allowed else 0,
-        )
         try:
+            self._follow_replacement()
+            values = (
+                timestamp(self.clock()),
+                context.transport,
+                clean(context.caller, MAX_CALLER),
+                clean(tool, MAX_TOOL),
+                int(allowed),
+                reason,
+                int(is_write),
+                clean(folder, MAX_FOLDER),
+                _count(message_count),
+                None if allowed else "refused",
+                None if allowed else 0,
+            )
             with self._lock:
                 cursor = self._db().execute(
                     "INSERT INTO calls (started_at, transport, caller, tool, allowed, reason, "
@@ -352,7 +412,7 @@ class ActivityLog:
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     values,
                 )
-        except (sqlite3.Error, OverflowError, ValueError) as exc:
+        except (sqlite3.Error, OSError, OverflowError, ValueError, TypeError) as exc:
             raise ActivityError(f"the activity log can't be written ({exc})") from exc
         assert cursor.lastrowid is not None  # noqa: S101 - sqlite always sets it after INSERT
         return cursor.lastrowid
@@ -369,8 +429,8 @@ class ActivityLog:
         include_subjects: bool,
     ) -> None:
         """Complete a call's row. Never raises: the tool has already run."""
-        stored_subject = clean(subject, MAX_SUBJECT) if include_subjects else None
         try:
+            stored_subject = clean(subject, MAX_SUBJECT) if include_subjects else None
             with self._lock:
                 self._db().execute(
                     "UPDATE calls SET outcome = ?, duration_ms = ?, summary = ?, "
@@ -384,8 +444,9 @@ class ActivityLog:
                         call_id,
                     ),
                 )
-        except (sqlite3.Error, ActivityError, OverflowError, ValueError) as exc:
-            _log.error("Couldn't complete activity log row %s: %s", call_id, exc)
+        except Exception as exc:  # noqa: BLE001 - must never raise, see above
+            _log.error("Couldn't complete activity log row %s (%s)", call_id, type(exc).__name__)
+            _log.error("Details: %s", exc, extra=logs.FILE_ONLY)
 
     def prune(self, days: int = RETENTION_DAYS, max_rows: int = MAX_CALL_ROWS) -> int:
         """Remove calls older than `days`, then all but the newest `max_rows`.
@@ -406,6 +467,7 @@ class ActivityLog:
     # Heartbeat rows
 
     def write_heartbeat(self, beat: "HeartbeatRow") -> None:
+        self._follow_replacement()
         with self._lock:
             self._db().execute(
                 "INSERT INTO heartbeat (pid, started_at, last_seen, version, transport, "
@@ -526,7 +588,7 @@ class Heartbeat:
     _bridge_checked: datetime | None = field(default=None, init=False)
     _bridge_checked_at: float | None = field(default=None, init=False)
     _next_prune: float | None = field(default=None, init=False)
-    _last_error: tuple[str, str] | None = field(default=None, init=False)
+    _last_error: str | None = field(default=None, init=False)
     _last_error_logged: float = field(default=0.0, init=False)
     _stop: threading.Event = field(default_factory=threading.Event, init=False)
     _thread: threading.Thread | None = field(default=None, init=False)
@@ -544,16 +606,23 @@ class Heartbeat:
 
     def _report_error(self, exc: Exception) -> None:
         """Log a new failure with its traceback; repeats only every few minutes, briefly."""
-        key = (type(exc).__name__, str(exc))
+        kind = type(exc).__name__
         now = self.monotonic()
-        if key != self._last_error:
-            self._last_error, self._last_error_logged = key, now
+        if kind != self._last_error:
+            self._last_error, self._last_error_logged = kind, now
+            # The message and traceback can quote local paths or files: server.log only.
             _log.error(
-                "Heartbeat failed; trying again every %s seconds", self.interval, exc_info=exc
+                "Heartbeat failed; trying again every %s seconds",
+                self.interval,
+                exc_info=exc,
+                extra=logs.FILE_ONLY,
+            )
+            _log.error(
+                "Heartbeat failed (%s). Details are in server.log", kind, extra=logs.STDERR_ONLY
             )
         elif now - self._last_error_logged >= ERROR_REPEAT_SECONDS:
             self._last_error_logged = now
-            _log.error("Heartbeat still failing (%s)", key[0])
+            _log.error("Heartbeat still failing (%s)", kind)
 
     def _tick(self) -> None:
         now = self.log.clock()
@@ -590,8 +659,9 @@ class Heartbeat:
             # The MCP client's log gets a fixed line.
             _log.warning("Every tool refuses because %s", problem, extra=logs.FILE_ONLY)
             _log.warning(
-                "Every tool refuses: the settings file is %s. Run: bridge-mail-mcp settings show",
+                "Every tool refuses: the settings file is %s. Run: bridge-mail-mcp %s",
                 state,
+                "setup" if state == "missing" else "settings show",
                 extra=logs.STDERR_ONLY,
             )
         elif state == "paused":
@@ -605,8 +675,9 @@ class Heartbeat:
             return
         try:
             self.on_tools_changed(allowed)
-        except Exception:  # noqa: BLE001 - the notification is best effort
-            _log.exception("Couldn't tell the client the tool list changed")
+        except Exception as exc:  # noqa: BLE001 - the notification is best effort
+            _log.error("Couldn't tell the client the tool list changed (%s)", type(exc).__name__)
+            _log.error("Details:", exc_info=exc, extra=logs.FILE_ONLY)
 
     def _check_bridge(self, loaded: LoadedSettings, now: datetime) -> None:
         account = loaded.settings.account
@@ -626,8 +697,8 @@ class Heartbeat:
         if self._next_prune is None:
             self._next_prune = elapsed + self.prune_interval  # open() just pruned
         elif elapsed >= self._next_prune:
+            self.log.prune()  # if this fails, the next beat tries again
             self._next_prune = elapsed + self.prune_interval
-            self.log.prune()
 
     def _run(self) -> None:
         while not self._stop.wait(self.interval):

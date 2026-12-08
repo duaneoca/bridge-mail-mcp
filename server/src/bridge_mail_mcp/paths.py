@@ -5,8 +5,10 @@ The environment variable BRIDGE_MAIL_MCP_HOME moves it, for tests only.
 """
 
 import errno
+import fcntl
 import os
 import stat
+import time
 from pathlib import Path
 
 HOME_ENV_VAR = "BRIDGE_MAIL_MCP_HOME"
@@ -24,7 +26,7 @@ def data_dir() -> Path:
 def ensure_data_dir() -> Path:
     """Create the data folder if needed, readable only by the user, and return it."""
     folder = data_dir()
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    ensure_private_dir(folder)
     return folder
 
 
@@ -45,52 +47,113 @@ def log_dir() -> Path:
 
 
 PRIVATE_FILE_MODE = 0o600
+PRIVATE_DIR_MODE = 0o700
+LOCK_POLL_SECONDS = 0.05
 
 
 class UnsafeFileError(OSError):
-    """A path in the data folder isn't a plain file owned by this user."""
+    """A path in the data folder isn't a plain file or folder owned by this user."""
 
 
-def _check_and_tighten(fd: int, path: Path) -> None:
-    info = os.fstat(fd)
-    if not stat.S_ISREG(info.st_mode):
-        raise UnsafeFileError(f"{path} isn't a regular file")
+def _check(path: Path, info: os.stat_result, *, folder: bool = False) -> None:
+    kind_ok = stat.S_ISDIR(info.st_mode) if folder else stat.S_ISREG(info.st_mode)
+    if not kind_ok:
+        raise UnsafeFileError(f"{path} isn't a regular {'folder' if folder else 'file'}")
     if info.st_uid != os.getuid():
         raise UnsafeFileError(f"{path} belongs to another user")
-    if stat.S_IMODE(info.st_mode) != PRIVATE_FILE_MODE:
-        os.fchmod(fd, PRIVATE_FILE_MODE)
+    if not folder and info.st_nlink > 1:
+        raise UnsafeFileError(f"{path} has another name (a hard link)")
+
+
+def _tighten(path: Path, info: os.stat_result, mode: int) -> None:
+    if stat.S_IMODE(info.st_mode) != mode:
+        os.chmod(path, mode, follow_symlinks=False)
+
+
+def tighten_if_present(path: Path) -> None:
+    """Make an existing file 0600. Missing is fine; anything not a plain file is refused.
+
+    The file is never opened, only examined with lstat. Opening and closing a
+    file that SQLite has open would drop SQLite's locks on it.
+    """
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return
+    _check(path, info)
+    _tighten(path, info, PRIVATE_FILE_MODE)
 
 
 def make_private_file(path: Path) -> None:
     """Create `path` with mode 0600, or tighten it if it exists.
 
-    Refuses symlinks, FIFOs, devices, folders, and files owned by someone
-    else, so nothing planted at the path is followed or changed.
+    Refuses symlinks, FIFOs, devices, folders, hard links, and files owned by
+    someone else, so nothing planted at the path is followed or changed. An
+    existing file is never opened (see tighten_if_present).
     """
-    flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
     try:
-        fd = os.open(path, flags, PRIVATE_FILE_MODE)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, PRIVATE_FILE_MODE)
+    except FileExistsError:
+        tighten_if_present(path)
+        if not os.path.lexists(path):  # removed between the two calls
+            make_private_file(path)
+        return
+    os.close(fd)
+
+
+def ensure_private_dir(path: Path) -> None:
+    """Create a 0700 folder, or check an existing one: a real folder, owned by this user."""
+    path.mkdir(mode=PRIVATE_DIR_MODE, parents=True, exist_ok=True)
+    info = os.lstat(path)
+    _check(path, info, folder=True)
+    _tighten(path, info, PRIVATE_DIR_MODE)
+
+
+def open_private_append(path: Path) -> int:
+    """Open a log file for appending without following a symlink. Returns the descriptor.
+
+    The checks run on the open descriptor, so nothing can be swapped in between.
+    """
+    try:
+        fd = os.open(
+            path,
+            os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+            PRIVATE_FILE_MODE,
+        )
     except OSError as exc:
         if exc.errno in (errno.ELOOP, errno.EISDIR, errno.ENXIO):
             raise UnsafeFileError(f"{path} isn't a regular file") from exc
         raise
     try:
-        _check_and_tighten(fd, path)
-    finally:
+        info = os.fstat(fd)
+        _check(path, info)
+        if stat.S_IMODE(info.st_mode) != PRIVATE_FILE_MODE:
+            os.fchmod(fd, PRIVATE_FILE_MODE)
+        os.set_blocking(fd, True)
+    except BaseException:
         os.close(fd)
-
-
-def tighten_if_present(path: Path) -> None:
-    """Make an existing file 0600. Missing is fine; anything not a plain file is refused."""
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except FileNotFoundError:
-        return
-    except OSError as exc:
-        if exc.errno in (errno.ELOOP, errno.ENXIO):
-            raise UnsafeFileError(f"{path} isn't a regular file") from exc
         raise
-    try:
-        _check_and_tighten(fd, path)
-    finally:
-        os.close(fd)
+    return fd
+
+
+def open_lock_file(path: Path) -> int:
+    """Open (creating if needed) a private lock file and return its descriptor."""
+    return open_private_append(path)
+
+
+def lock_exclusive(fd: int, timeout: float) -> bool:
+    """Take an exclusive flock, waiting at most `timeout` seconds. True if taken."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(LOCK_POLL_SECONDS)
+        else:
+            return True
+
+
+def unlock(fd: int) -> None:
+    fcntl.flock(fd, fcntl.LOCK_UN)
