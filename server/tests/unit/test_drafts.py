@@ -86,6 +86,9 @@ def test_good_addresses(given_address: str, written: str) -> None:
         "sam@example.test\r\nBcc: spy@example.test",
         "sam@exa mple.test",
         "x" * 321 + "@example.test",
+        "sam@b\u00fccher.example",
+        "j\u00f6rg@example.test",
+        "sam@[192.0.2.1]",
         5,
         None,
     ],
@@ -104,17 +107,69 @@ def test_address_lists() -> None:
         drafts.addresses(["a@example.test"] * 101, "to")
 
 
-@settings(max_examples=300, deadline=None)
-@given(st.text(max_size=200))
-def test_no_text_adds_a_header(text: str) -> None:
-    """Whatever the assistant sends as an address, the draft has only the headers built here."""
+# Characters that have broken header writers before: line breaks of every
+# kind, encoded-word fragments, quoting, and address punctuation.
+_TRICKY = st.sampled_from(
+    [*'\r\n\x85\u2028\u2029\t "\\<>@,;:=?()[]', "=?utf-8?q?", "?=", "Bcc:", "\r\nBcc: "]
+)
+_PIECE = st.lists(
+    st.one_of(st.characters(codec="utf-8"), _TRICKY, st.sampled_from(["Sam", "Lee"])), max_size=12
+).map("".join)
+_PLAIN = st.from_regex(r"[a-z0-9.+-]{1,12}", fullmatch=True)
+
+
+@st.composite
+def address_shaped(draw: st.DrawFn) -> str:
+    display = draw(st.one_of(st.just(""), _PIECE, _PIECE.map(lambda text: f'"{text}"')))
+    local = draw(st.one_of(_PLAIN, _PIECE))
+    domain = draw(st.one_of(st.just("example.test"), _PIECE.map(lambda text: f"{text}.test")))
+    bare = f"{local}@{domain}"
+    return f"{display} <{bare}>" if display else bare
+
+
+def headers_of(draft: drafts.Draft) -> list[str]:
+    """Header names from the raw bytes, without the email package's help."""
+    head = draft.data.split(b"\r\n\r\n", 1)[0].decode("ascii")
+    return [line.split(":", 1)[0] for line in head.split("\r\n") if line[:1] not in {" ", "\t"}]
+
+
+EXPECTED_HEADERS = ["From", "To", "Subject", "Date", "Message-ID", "Content-Type"]
+
+
+@settings(max_examples=500, deadline=None)
+@given(address_shaped(), _PIECE)
+def test_no_text_adds_a_header(text: str, subject_text: str) -> None:
+    """Whatever the assistant sends as an address or subject, the draft has only these headers."""
     try:
         checked = drafts.address(text)
+        written_subject = drafts.subject(subject_text) or ""
     except DraftError:
         return
-    message = parsed(new_draft(to=[checked], subject_text="s"))
-    assert message.get_all("Bcc") is None
-    assert len(message.get_all("To") or []) == 1
+    try:
+        draft = new_draft(to=[checked], subject_text=written_subject)
+    except DraftError:
+        return
+    names = headers_of(draft)
+    assert [name for name in names if name in EXPECTED_HEADERS] == EXPECTED_HEADERS
+    assert set(names) <= {*EXPECTED_HEADERS, "Content-Transfer-Encoding", "MIME-Version"}
+
+
+def test_the_address_strategy_reaches_the_draft() -> None:
+    """Guards the test above against checking nothing: plenty of its inputs must pass."""
+    accepted = 0
+
+    @settings(max_examples=300, deadline=None, database=None)
+    @given(address_shaped())
+    def count(text: str) -> None:
+        nonlocal accepted
+        try:
+            drafts.address(text)
+        except DraftError:
+            return
+        accepted += 1
+
+    count()
+    assert accepted >= 30
 
 
 # Subject and body
@@ -197,10 +252,31 @@ def test_reply_threads_and_quotes() -> None:
     references = message["References"].split()
     assert references[-1] == "<lunch@example.test>"
     assert len(references) == drafts.MAX_REFERENCES
-    assert references[0] == "<r6@example.test>"  # the oldest are dropped
+    assert references[0] == "<r0@example.test>"  # the thread's root is kept
+    assert references[1] == "<r7@example.test>"  # then the newest
     content = text_of(message)
     assert content.startswith("Yes!\n\nOn 2026-11-02T09:00:00+00:00, Sam Example")
     assert "> Are you free?\n>\n> Sam" in content
+
+
+def test_long_message_ids_are_written_as_they_are() -> None:
+    """Checked in the raw bytes: a re-parse would hide an encoded word."""
+    long_id = "<SN6PR11MB2814E8A9F3B1C9E8F0E3A1B2C3D4E5@SN6PR11MB2814.namprd11.prod.example.test>"
+    source = original()
+    headers = Headers(**{**source.headers.__dict__, "message_id": long_id, "references": []})
+    draft = new_draft(reply=drafts.Original(headers, source.body, has_attachments=False))
+    assert f"\r\nIn-Reply-To: {long_id}\r\n".encode() in draft.data
+    assert b"=?" not in draft.data.split(b"\r\n\r\n", 1)[0]
+
+
+def test_references_fall_back_to_in_reply_to() -> None:
+    source = original()
+    headers = Headers(**{**source.headers.__dict__, "references": []})
+    message = parsed(new_draft(reply=drafts.Original(headers, "", has_attachments=False)))
+    assert message["References"].split() == ["<earlier@example.test>", "<lunch@example.test>"]
+    headers = Headers(**{**headers.__dict__, "in_reply_to": None})
+    message = parsed(new_draft(reply=drafts.Original(headers, "", has_attachments=False)))
+    assert message["References"] == "<lunch@example.test>"
 
 
 def test_reply_without_text_is_just_the_quote() -> None:
@@ -209,13 +285,49 @@ def test_reply_without_text_is_just_the_quote() -> None:
 
 
 def test_reply_recipients() -> None:
-    assert drafts.reply_recipients(original().headers) == ["Sam Example <sam@example.test>"]
-    with_reply_to = original(reply_to=("list@example.test", "bad"))
+    assert drafts.reply_recipients(original().headers) == ["sam@example.test"]
+    assert not drafts.reply_goes_elsewhere(original().headers)
+    with_reply_to = original(reply_to=("List <list@example.test>", "bad"))
     assert drafts.reply_recipients(with_reply_to.headers) == ["list@example.test"]
+    assert drafts.reply_goes_elsewhere(with_reply_to.headers)
+    same = original(reply_to=('"sam@example.test" <sam@example.test>',))
+    assert drafts.reply_recipients(same.headers) == ["sam@example.test"]
+    assert not drafts.reply_goes_elsewhere(same.headers)
+    assert drafts.reply_goes_elsewhere(original(sender=None, reply_to=("a@example.test",)).headers)
     with pytest.raises(DraftError, match="no sender address"):
         drafts.reply_recipients(original(sender=None).headers)
     with pytest.raises(DraftError, match="no sender address"):
         drafts.reply_recipients(original(sender="Sam <sam@exam...").headers)
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85", "\x9b"])
+def test_unicode_line_breaks_are_refused(separator: str) -> None:
+    with pytest.raises(DraftError, match="control"):
+        drafts.subject(f"a{separator}Bcc: spy@example.test")
+    with pytest.raises(DraftError, match="one email address"):
+        drafts.address(f"a{separator}b <x@example.test>")
+    with pytest.raises(DraftError, match="one email address"):
+        drafts.address(f"x@exa{separator}mple.test")
+    with pytest.raises(DraftError, match="control"):
+        new_draft(subject_text=f"a{separator}b")
+
+
+@pytest.mark.parametrize(
+    "name",
+    ['"Boss <boss@example.test>" <spy@example.test>', '"a@b.test" <spy@example.test>'],
+)
+def test_display_names_cant_look_like_addresses(name: str) -> None:
+    with pytest.raises(DraftError, match="one email address"):
+        drafts.address(name)
+
+
+def test_a_refused_header_becomes_a_draft_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(_self: object, _name: str, _value: object) -> None:
+        raise ValueError("Header values may not contain linefeed")
+
+    monkeypatch.setattr(EmailMessage, "__setitem__", refuse)
+    with pytest.raises(DraftError, match="couldn't be built"):
+        new_draft()
 
 
 def test_forward_quotes_headers_and_body() -> None:

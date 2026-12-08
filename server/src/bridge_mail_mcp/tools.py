@@ -62,6 +62,10 @@ DRAFT_NOTE: Final = (
     "it from Proton Mail."
 )
 NOT_FORWARDED_NOTE: Final = " The original's attachments were not included."
+REPLY_TO_NOTE: Final = (
+    " The original asked for replies to go to a different address than its sender; "
+    "tell the user who the reply is addressed to."
+)
 MARK_FAILED_NOTE: Final = (
     "Some messages couldn't be marked as read; each message's marked_read says which."
 )
@@ -76,19 +80,18 @@ Opener = Callable[[], Mailbox]
 
 @dataclass(frozen=True)
 class Call:
-    """What a tool needs: the settings in force for this call and a way to reach Bridge.
+    """What a tool needs: the settings in force for this call, a way to reach Bridge,
+    and a way to read the settings again.
 
-    `current_settings` reads the settings again. Marking as read checks them
-    once more just before it changes anything, in case the user paused the
-    server or changed the profile while the message was being read.
+    Every change (STORE, MOVE, APPEND) checks the settings once more just
+    before it is sent, in case the user paused the server or changed the
+    profile while the tool was working. `current_settings` is required so a
+    caller can't leave that check out by accident.
     """
 
     settings: Settings
     open_mailbox: Opener
-    current_settings: Callable[[], Settings] | None = None
-
-    def fresh_settings(self) -> Settings:
-        return self.current_settings() if self.current_settings is not None else self.settings
+    current_settings: Callable[[], Settings]
 
 
 def bridge_opener(settings: Settings, pin_path: Path) -> Opener:
@@ -162,6 +165,7 @@ _REFS: Final = {
 _FLAGS: Final = {
     "type": "array",
     "items": {"type": "string", "enum": list(policy.ALLOWED_FLAGS)},
+    "maxItems": len(policy.ALLOWED_FLAGS),
 }
 
 
@@ -393,6 +397,13 @@ def _require(call: Call, tool: str, args: Mapping[str, Any]) -> None:
     refusal = policy.check_call(call.settings, tool, args)
     if refusal is not None:
         raise ToolError(refusal.message)
+
+
+def _still_allowed(call: Call, tool: str, args: Mapping[str, Any]) -> None:
+    """Read the settings again just before a change is sent; refuse if they changed."""
+    refusal = policy.check_call(call.current_settings(), tool, args)
+    if refusal is not None:
+        raise ToolError(f"Nothing was changed: {refusal.message}")
 
 
 def _draft_text(build: Callable[[], Any]) -> Any:
@@ -660,11 +671,22 @@ def create_draft(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
             )
         )
         folder = _drafts_folder(mailbox)
+        _still_allowed(call, "create_draft", args)
         _run(mailbox.append_draft, folder, draft.data)
     note = DRAFT_NOTE.format(folder=folder.name)
     if forward_ref is not None and original is not None and original.has_attachments:
         note += NOT_FORWARDED_NOTE
-    return {"saved_to": folder.name, "subject": neutralize(draft.subject), "note": note}
+    defaulted = reply_ref is not None and original is not None and not args.get("to")
+    if defaulted and original is not None and drafts.reply_goes_elsewhere(original.headers):
+        note += REPLY_TO_NOTE
+    return {
+        "saved_to": folder.name,
+        "to": _plain_list(to),
+        "cc": _plain_list(cc),
+        "bcc": _plain_list(bcc),
+        "subject": neutralize(draft.subject),
+        "note": note,
+    }
 
 
 def move_message(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
@@ -683,12 +705,13 @@ def move_message(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
             raise ToolError(refusal.message)
         if not destination.selectable:
             raise ToolError(NOT_A_FOLDER_FOR_MAIL)
-        if destination.name == source.folder:
+        if _same_folder(destination.name, source.folder):
             raise ToolError(ALREADY_THERE)
         if not _run(mailbox.can_move):
             raise ToolError(MOVE_NOT_SUPPORTED)
         _run(mailbox.select_at, source.folder, source.uidvalidity)
         present = _run(mailbox.existing, [ref.uid for ref in refs])
+        _still_allowed(call, "move_message", args)
         _run(mailbox.move, present, destination)
     return _changed("moved", present, refs) | {"destination": destination.name}
 
@@ -707,6 +730,7 @@ def set_flags(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
     with _bridge(call) as mailbox:
         _run(mailbox.select_at, source.folder, source.uidvalidity)
         present = _run(mailbox.existing, [ref.uid for ref in refs])
+        _still_allowed(call, "set_flags", args)
         _run(mailbox.store_flags, present, add, remove)
     return _changed("updated", present, refs)
 
@@ -884,7 +908,7 @@ def _mark_read(
     """
     if not refs:
         return set(), None
-    refusal = policy.check_call(call.fresh_settings(), tool, args)
+    refusal = policy.check_call(call.current_settings(), tool, args)
     if refusal is not None:
         return set(), f"Nothing was marked as read: {refusal.message}"
     marked: set[Ref] = set()
@@ -901,3 +925,7 @@ def _mark_read(
             continue
         marked |= {ref for ref in group if ref.uid in present}
     return marked, None if marked == set(refs) else MARK_FAILED_NOTE
+
+
+def _same_folder(first: str, second: str) -> bool:
+    return first == second or first.upper() == second.upper() == "INBOX"

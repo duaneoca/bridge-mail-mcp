@@ -209,7 +209,7 @@ Saves a draft in your Drafts folder. It is not sent. You review it in Proton Mai
 
 | Name | Type | Default | Notes |
 |---|---|---|---|
-| `to` | list of addresses | `[]` | Required for a new message or a forward. For a reply, defaults to the original's Reply-To addresses, or else its sender. |
+| `to` | list of addresses | `[]` | Required for a new message or a forward. For a reply, defaults to the original's Reply-To addresses, or else its sender, as bare addresses without display names. |
 | `cc` | list of addresses | `[]` | |
 | `bcc` | list of addresses | `[]` | |
 | `subject` | string | | For replies and forwards, defaults to the original subject with `Re:` or `Fwd:` |
@@ -219,9 +219,9 @@ Saves a draft in your Drafts folder. It is not sent. You review it in Proton Mai
 
 `reply_to` and `forward` can't be used together. A new message or a forward needs at least one address in `to`, `cc`, or `bcc`.
 
-Each address is one email address, such as `sam@example.com` or `Sam Example <sam@example.com>`, up to 320 characters; a draft can have up to 100 recipients in all. The subject can't contain line breaks and can be up to 1000 characters. The body is plain text, up to 1,000,000 characters.
+Each address is one email address, such as `sam@example.com` or `Sam Example <sam@example.com>`, up to 320 characters; a draft can have up to 100 recipients in all. The address itself must be plain ASCII, so a domain such as `bücher.example` is refused. A display name can't contain `@`, `<`, or `>`. The subject can't contain line breaks and can be up to 1000 characters. The body is plain text, up to 1,000,000 characters.
 
-The draft is from your Bridge account address and is saved with the Draft flag in the folder Bridge marks as Drafts. A reply sets `In-Reply-To` and `References` so Proton Mail threads it, and quotes the original's text below your text. A forward quotes the original's sender, date, subject, recipients, and text. Reading the original never marks it read. Quoted text is cut after 100,000 characters.
+The draft is from your Bridge account address and is saved with the Draft flag in the folder Bridge marks as Drafts. A reply sets `In-Reply-To` and `References` so Proton Mail threads it (`References` keeps the thread's first message and the 19 newest), and quotes the original's text below your text. A forward quotes the original's sender, date, subject, recipients, and text. Reading the original never marks it read. Quoted text is cut after 100,000 characters.
 
 **Returns:**
 
@@ -229,11 +229,16 @@ The draft is from your Bridge account address and is saved with the Draft flag i
 {
   "saved_to": "Drafts",
   "subject": "Re: Lunch on Friday?",
+  "to": ["sam@example.com"],
+  "cc": [],
+  "bcc": [],
   "note": "The draft is saved in Drafts and has not been sent. Tell the user to review and send it from Proton Mail."
 }
 ```
 
-When a forwarded message had attachments, `note` also says they were not included.
+`to`, `cc`, and `bcc` are the recipients as written in the draft. When a forwarded message had attachments, `note` also says they were not included. When a reply's recipients came from the original's Reply-To and that differs from its sender, `note` says so, so the user can check who the reply goes to.
+
+**Settings are checked again before saving.** If the user pauses the server or changes the profile while the draft is being built, nothing is saved. The same check runs before every move and every flag change.
 
 ## `move_message`
 
@@ -281,6 +286,6 @@ Marks messages read, unread, flagged, or unflagged.
 
 **Returns:** `{ "updated": 3 }`, plus `not_found` and a `note` if some messages had already been moved or deleted.
 
-Flags are matched ignoring case, so `\seen` works too.
+Write the flags exactly as shown.
 
 **Refused when:** any other flag is given, including `\Deleted` and `\Draft`; the same flag is both added and removed; or more than 100 messages, or messages from more than one folder.

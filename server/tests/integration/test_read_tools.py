@@ -55,19 +55,21 @@ def test_bridge_opener_uses_the_pin_file_and_keychain(
         return Secret(seed.PASSWORD)
 
     monkeypatch.setattr(keychain, "read_password", read_password)
-    call = Call(settings, tools.bridge_opener(settings, pin))
+    call = Call(settings, tools.bridge_opener(settings, pin), lambda: settings)
     assert tools.list_folders(call, {})["folders"]
     assert asked == [("bridge_mail_mcp", seed.USER)]
 
 
 def test_bridge_opener_reports_a_missing_pin(settings: Settings, tmp_path: Path) -> None:
-    call = Call(settings, tools.bridge_opener(settings, tmp_path / "bridge-cert.pem"))
+    call = Call(
+        settings, tools.bridge_opener(settings, tmp_path / "bridge-cert.pem"), lambda: settings
+    )
     with pytest.raises(ToolError, match="No pinned certificate"):
         tools.list_folders(call, {})
 
 
 def test_bridge_opener_without_an_account(tmp_path: Path) -> None:
-    call = Call(Settings(), tools.bridge_opener(Settings(), tmp_path / "bridge-cert.pem"))
+    call = Call(Settings(), tools.bridge_opener(Settings(), tmp_path / "bridge-cert.pem"), Settings)
     with pytest.raises(ToolError, match="doesn't have a Bridge account"):
         tools.list_folders(call, {})
 
@@ -264,7 +266,8 @@ def test_read_thread_of_a_lone_message(call: Call, seeded: seed.Seeded) -> None:
 
 
 def test_get_permissions(settings: Settings) -> None:
-    call = Call(replace(settings, blocked_folders=("Folders/Taxes",)), never_opened)
+    blocked = replace(settings, blocked_folders=("Folders/Taxes",))
+    call = Call(blocked, never_opened, lambda: blocked)
     assert tools.get_permissions(call, {}) == {
         "profile": "read_only",
         "allowed_tools": [

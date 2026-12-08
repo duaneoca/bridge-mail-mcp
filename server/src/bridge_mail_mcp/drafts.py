@@ -29,9 +29,18 @@ MAX_REFERENCES: Final = 20
 # The domain for the draft's own Message-ID when the sender's can't be used.
 # Never the Mac's host name, which make_msgid would use by default.
 _FALLBACK_DOMAIN: Final = "bridge-mail-mcp.invalid"
-_CONTROL: Final = re.compile(r"[\x00-\x1f\x7f]")
+# Lines may be as long as RFC 5322 allows. At 78, the email package writes a
+# Message-ID too long for one line as an encoded word, which breaks threading.
+_OUTPUT_POLICY: Final = email.policy.SMTP.clone(max_line_length=998)
+# C0 and C1 controls and the Unicode line and paragraph separators: anything
+# that could break a header line.
+_CONTROL: Final = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+# A display name can't look like an address, or fold so that one starts a line.
+_NAME_LOOKS_LIKE_ADDRESS: Final = re.compile(r"[@<>]")
 _USERNAME: Final = re.compile(r"[^\s@]+")
-_DOMAIN: Final = re.compile(r"[^\s@.]+(\.[^\s@.]+)+")
+# ASCII only. The email package would write a non-ASCII domain as an encoded
+# word, which no mail system reads as an address.
+_DOMAIN: Final = re.compile(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
 _BODY_CONTROL: Final = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _REPLY_PREFIX: Final = re.compile(r"\s*re\s*:", re.IGNORECASE)
 _FORWARD_PREFIX: Final = re.compile(r"\s*(fwd?|fw)\s*:", re.IGNORECASE)
@@ -46,6 +55,10 @@ NO_REPLY_ADDRESS: Final = (
     "The original message has no sender address that can be replied to. Give the address in to."
 )
 SUBJECT_CONTROL: Final = "subject can't contain control characters, such as line breaks."
+UNUSABLE_TEXT: Final = (
+    "The draft couldn't be built from that text. Check the addresses and subject for "
+    "unusual characters."
+)
 SUBJECT_TOO_LONG: Final = f"subject can be at most {MAX_SUBJECT_CHARS} characters."
 BODY_TOO_LONG: Final = f"body can be at most {MAX_BODY_CHARS} characters."
 
@@ -90,6 +103,8 @@ def address(value: Any) -> str:
         raise DraftError(BAD_ADDRESS)
     one = _parse_one(value)
     if one is None or not _USERNAME.fullmatch(one.username) or not _DOMAIN.fullmatch(one.domain):
+        raise DraftError(BAD_ADDRESS)
+    if _NAME_LOOKS_LIKE_ADDRESS.search(one.display_name):
         raise DraftError(BAD_ADDRESS)
     try:
         return str(Address(display_name=one.display_name, username=one.username, domain=one.domain))
@@ -145,20 +160,36 @@ def forward_subject(original: str) -> str:
     return original if _FORWARD_PREFIX.match(original) else f"Fwd: {original}"
 
 
+def bare_address(text: str) -> str | None:
+    """Just the address part of a header address, or None if it isn't one."""
+    one = _parse_one(text)
+    if one is None or not _USERNAME.fullmatch(one.username) or not _DOMAIN.fullmatch(one.domain):
+        return None
+    return f"{one.username}@{one.domain}"
+
+
 def reply_recipients(original: Headers) -> list[str]:
-    """Who a reply goes to: the Reply-To addresses, or else the sender."""
+    """Who a reply goes to: the Reply-To addresses, or else the sender.
+
+    Bare addresses only: a display name written by the sender is not copied.
+    """
     candidates = original.reply_to or ([original.from_] if original.from_ else [])
     result: list[str] = []
     for candidate in candidates:
-        try:
-            checked = address(candidate)
-        except DraftError:
-            continue
-        if checked not in result:
-            result.append(checked)
+        bare = bare_address(candidate)
+        if bare is not None and bare not in result:
+            result.append(bare)
     if not result:
         raise DraftError(NO_REPLY_ADDRESS)
     return result
+
+
+def reply_goes_elsewhere(original: Headers) -> bool:
+    """True when Reply-To sends the reply somewhere other than the sender."""
+    if not original.reply_to or not original.from_:
+        return bool(original.reply_to)
+    sender = bare_address(original.from_)
+    return any(bare_address(item) != sender for item in original.reply_to)
 
 
 def _quoted_text(text: str) -> str:
@@ -199,6 +230,19 @@ def _domain(sender: str) -> str:
     return _FALLBACK_DOMAIN
 
 
+def _references(original: Headers, parent: str) -> list[str]:
+    """The original's References (or its In-Reply-To) plus its own ID.
+
+    When there are too many, the first one, the thread's root, is kept with
+    the newest.
+    """
+    earlier = original.references or ([original.in_reply_to] if original.in_reply_to else [])
+    chain = [*earlier, parent]
+    if len(chain) > MAX_REFERENCES:
+        chain = [chain[0], *chain[-(MAX_REFERENCES - 1) :]]
+    return chain
+
+
 @dataclass(frozen=True)
 class Draft:
     data: bytes
@@ -221,15 +265,22 @@ def build(
         raise DraftError(TOO_MANY_RECIPIENTS)
     if not (to or cc or bcc):
         raise DraftError(NO_RECIPIENTS)
+    if _CONTROL.search(subject_text):
+        raise DraftError(SUBJECT_CONTROL)
     message = EmailMessage(policy=email.policy.default)
-    message["From"] = address(sender)
-    if to:
-        message["To"] = ", ".join(to)
-    if cc:
-        message["Cc"] = ", ".join(cc)
-    if bcc:
-        message["Bcc"] = ", ".join(bcc)
-    message["Subject"] = subject_text
+    try:
+        message["From"] = address(sender)
+        if to:
+            message["To"] = ", ".join(to)
+        if cc:
+            message["Cc"] = ", ".join(cc)
+        if bcc:
+            message["Bcc"] = ", ".join(bcc)
+        message["Subject"] = subject_text
+    except ValueError as exc:  # the email package refused a header value
+        if isinstance(exc, DraftError):
+            raise
+        raise DraftError(UNUSABLE_TEXT) from exc
     message["Date"] = formatdate(localtime=True)
     message["Message-ID"] = make_msgid(domain=_domain(sender))
     content = text
@@ -237,10 +288,9 @@ def build(
         parent = reply.headers.message_id
         if parent:
             message["In-Reply-To"] = parent
-            chain = [*reply.headers.references, parent][-MAX_REFERENCES:]
-            message["References"] = " ".join(chain)
+            message["References"] = " ".join(_references(reply.headers, parent))
         content = f"{text}\n\n{quote_reply(reply)}" if text else quote_reply(reply)
     elif forward is not None:
         content = f"{text}\n\n{quote_forward(forward)}" if text else quote_forward(forward)
     message.set_content(content, charset="utf-8")
-    return Draft(message.as_bytes(policy=email.policy.SMTP), subject_text)
+    return Draft(message.as_bytes(policy=_OUTPUT_POLICY), subject_text)

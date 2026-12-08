@@ -468,9 +468,9 @@ The assistant asked for a draft that is both a reply and a forward. It should ch
 
 ### Each address must be one email address
 
-An address in `to`, `cc`, or `bcc` wasn't a single email address. Common causes are two addresses in one entry (`a@example.com, b@example.com`), a missing `@`, or a space in the address. Nothing was saved. The assistant should send each address as its own entry.
+An address in `to`, `cc`, or `bcc` wasn't a single email address. Common causes are two addresses in one entry (`a@example.com, b@example.com`), a missing `@`, a space in the address, a domain with non-ASCII letters (such as `bücher.example`), or a display name containing `@`, `<`, or `>`. Nothing was saved. The assistant should send each address as its own entry. For a domain with non-ASCII letters, use its ASCII form, which starts with `xn--`.
 
-### to must be a list of email addresses, or A draft can have at most 100 recipients
+### to, cc, or bcc must be a list of email addresses, or A draft can have at most 100 recipients
 
 The assistant sent a single address as text instead of a list, or more than 100 addresses in all. Nothing was saved.
 
@@ -481,6 +481,18 @@ The subject had a line break or was too long. Nothing was saved. A line break in
 ### body can be at most 1000000 characters
 
 The draft text was too long. Nothing was saved.
+
+### subject must be text, or body must be text
+
+The assistant sent something other than text, such as a number or a list. Nothing was saved.
+
+### The draft couldn't be built from that text
+
+The email package refused one of the addresses or the subject, usually because of an unusual character. Nothing was saved. Ask the assistant to retype the addresses and subject in plain characters.
+
+### The original asked for replies to go to a different address than its sender
+
+This is a `note` on a `create_draft` result. The message you replied to had a Reply-To address that differs from its sender, and the draft is addressed to the Reply-To address. That is normal for mailing lists and support desks, but a scam can use it too. Check the `To` line of the draft before you send it.
 
 ### The original message has no sender address that can be replied to
 
@@ -502,7 +514,7 @@ The destination is the folder the messages are in. Nothing was moved.
 
 The assistant asked `set_flags` to add and remove the same flag in one call. Nothing changed. It should choose one.
 
-### add must be a list of flags
+### add or remove must be a list of flags
 
 The assistant sent a flag as text instead of a list, for example `"\\Seen"` instead of `["\\Seen"]`. Nothing changed.
 
@@ -525,6 +537,10 @@ The assistant tried to write a new message or forward without any address. It sh
 ### Too many messages, or messages from more than one folder
 
 `move_message` and `set_flags` take up to 100 messages at a time, all from the same folder. The assistant should split the request.
+
+### Nothing was changed
+
+The message continues with a reason, such as "bridge-mail-mcp is paused by the user." bridge-mail-mcp reads your settings again just before it saves a draft, moves messages, or changes flags. You paused it or changed the profile while the assistant's request was running, so nothing was changed. Turn it back on, or choose a profile that allows the tool, and ask again.
 
 ### This tool isn't available yet
 
