@@ -27,6 +27,8 @@ New installs start **read-only**. You choose when to allow drafts and organizing
 
 ## What you should know before using it
 
+The [threat model](docs/threat-model.md) covers these in more detail.
+
 - **These limits apply to this server only.** If you also give an AI a terminal, file access to your home folder, or control of your screen on the same Mac account, that AI could change these settings or reach your mail through Bridge directly. Don't combine them unless you accept that risk.
 - **Email can contain instructions aimed at your assistant.** The server marks every message body as untrusted, and the limits above cap what a tricked assistant can do. They can't stop it from reading mail or writing a misleading draft.
 - **Your assistant's other tools are outside these limits.** If your assistant can also browse the web, post messages, or use other mail accounts, an email could trick it into passing your mail to someone else. This server can't prevent that. Be careful which tools you enable alongside it.
@@ -49,6 +51,7 @@ Follow the [install guide](docs/install.md).
 - [Configuration](docs/configuration.md)
 - [Tools](docs/tools.md)
 - [Troubleshooting](docs/troubleshooting.md)
+- [Threat model](docs/threat-model.md)
 - [Changelog](CHANGELOG.md)
 - [Security policy](SECURITY.md)
 
