@@ -289,3 +289,16 @@ def test_hostile_message_is_fast() -> None:
     started = time.perf_counter()
     mime.parse_message(raw)
     assert time.perf_counter() - started < 10
+
+
+def test_huge_header_is_cut_at_an_address_boundary() -> None:
+    raw = b"To: " + b"someone@example.test, " * 5_000 + b"\r\n\r\nbody"
+    parsed = mime.parse_message(raw)
+    assert len(parsed.headers.to) == mime.MAX_ADDRESSES
+    assert all(address == "someone@example.test" for address in parsed.headers.to)
+
+
+def test_huge_header_without_commas_is_cut() -> None:
+    raw = b"Subject: " + b"x" * (mime.MAX_RAW_HEADER_CHARS * 3) + b"\r\n\r\nbody"
+    parsed = mime.parse_message(raw)
+    assert len(parsed.headers.subject) <= mime.MAX_HEADER_CHARS

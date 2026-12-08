@@ -29,8 +29,27 @@ MAX_HEADER_CHARS: Final = 2000
 MAX_ADDRESSES: Final = 100
 MAX_REFERENCES: Final = 100
 MAX_HTML_CHARS: Final = 2_000_000
+MAX_RAW_HEADER_CHARS: Final = 16_000
 
-_POLICY: Final = email.policy.default.clone(raise_on_defect=False)
+
+class _BoundedPolicy(email.policy.EmailPolicy):
+    """The default policy, but long header values are cut before parsing.
+
+    The header registry's parser is slow on huge values (a To header of
+    50,000 addresses takes seconds), and nothing shown to the assistant
+    needs more than the first few thousand characters.
+    """
+
+    def header_fetch_parse(self, name: str, value: str) -> str:
+        if len(value) > MAX_RAW_HEADER_CHARS:
+            value = value[:MAX_RAW_HEADER_CHARS]
+            comma = value.rfind(",")
+            if comma > 0:
+                value = value[:comma]
+        return super().header_fetch_parse(name, value)  # type: ignore[no-any-return]
+
+
+_POLICY: Final = _BoundedPolicy(raise_on_defect=False)
 _CONTROL: Final = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _MESSAGE_ID: Final = re.compile(r"<[^<>\s]{1,995}>")
 
