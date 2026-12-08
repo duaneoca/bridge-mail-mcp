@@ -108,6 +108,16 @@ The `bridge-mail-mcp` command is the M1 user interface and stays available after
 | `settings subjects <on\|off>` | Sets `activity.include_subjects` |
 | `pause` / `resume` | Sets the kill switch |
 
+Setup details:
+
+- `setup` needs a terminal. It asks for the Bridge username, host (only `127.0.0.1` or `::1`), port, and security, offering current values in brackets, and re-asks up to five times on an answer it can't use. It refuses to touch an invalid settings file.
+- It saves as it goes: the account block first (creating a read-only file if there is none, otherwise keeping every other setting), then the password, then the certificate. Stopping part way keeps what was saved.
+- The password step runs `security add-generic-password -U -s <service> -a <user> -w` with `-w` last, so `security` prompts twice on the terminal. If a password is already stored, setup asks before replacing it.
+- The certificate step reads Bridge's certificate without logging in, shows its fingerprint (and the old one if it changed), and pins it only on `yes`. An unchanged certificate isn't asked about again.
+- `check` prints `OK` or `FIX` lines for settings, Keychain password (existence only, never read), pinned certificate, Bridge reachable, and certificate matches the pin. It exits 1 if any line is `FIX`. A paused server is `OK` with a note. Logging in arrives with the IMAP code in step 6.
+- Reading the certificate contacts only loopback addresses, sends nothing before TLS except `STARTTLS`, and refuses any bytes Bridge sends after agreeing to STARTTLS and before the handshake, which could otherwise be injected into the encrypted session. TLS 1.2 is the minimum. The pin is compared as the SHA-256 of the whole certificate.
+- `client-config` prints the JSON block with the absolute path of the installed `bridge-mail-mcp` in the running environment, and never includes a password.
+
 ### settings.json (v1 shape)
 
 ```json

@@ -1,0 +1,62 @@
+"""Hard rules 7 and 8: the password never passes through argv or this program,
+and a certificate is pinned only after the user says yes.
+"""
+
+import ast
+import inspect
+from pathlib import Path
+
+from bridge_mail_mcp import keychain, setup_flow, tls
+
+SOURCE = Path(keychain.__file__).parent
+
+
+def sources() -> dict[str, str]:
+    return {path.name: path.read_text(encoding="utf-8") for path in SOURCE.glob("*.py")}
+
+
+def test_storing_takes_no_password() -> None:
+    assert list(inspect.signature(keychain.store_password).parameters) == ["service", "account"]
+
+
+def test_only_keychain_runs_security() -> None:
+    users = sorted(name for name, text in sources().items() if "add-generic-password" in text)
+    assert users == ["keychain.py"]
+    users = sorted(name for name, text in sources().items() if "find-generic-password" in text)
+    assert users == ["keychain.py"]
+
+
+def test_no_module_passes_a_password_option_with_a_value() -> None:
+    """`-w` must be the last argument, so security prompts for it."""
+    tree = ast.parse(sources()["keychain.py"])
+    for node in ast.walk(tree):
+        if isinstance(node, ast.List):
+            items = [item.value for item in node.elts if isinstance(item, ast.Constant)]
+            if "-w" in items:
+                last = node.elts[-1]
+                assert isinstance(last, ast.Constant), "nothing may follow -w"
+                assert last.value == "-w"
+
+
+def test_setup_never_reads_the_password() -> None:
+    assert "read_password" not in sources()["setup_flow.py"]
+    assert "reveal" not in sources()["setup_flow.py"]
+
+
+def test_only_setup_saves_a_pin_and_only_after_yes() -> None:
+    users = sorted(name for name, text in sources().items() if "save_pin(" in text)
+    assert sorted(users) == ["setup_flow.py", "tls.py"]
+    pin_step = inspect.getsource(setup_flow._pin)
+    assert pin_step.index("_ask_yes(") < pin_step.index("tls.save_pin(")
+
+
+def test_reading_the_certificate_never_logs_in() -> None:
+    text = inspect.getsource(tls)
+    for word in ("LOGIN", "AUTHENTICATE", "reveal", "keychain"):
+        assert word not in text
+
+
+def test_unverified_context_is_made_in_one_place() -> None:
+    users = sorted(name for name, text in sources().items() if "CERT_NONE" in text)
+    assert users == ["tls.py"]
+    assert inspect.getsource(tls).count("CERT_NONE") == 1

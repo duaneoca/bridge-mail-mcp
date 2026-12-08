@@ -58,11 +58,13 @@ cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
 Setup asks you for:
 
 1. **Bridge username.** Copy it from the Bridge window.
-2. **Host, port, and security.** Press Return to accept the usual values, or type the ones Bridge shows.
-3. **Bridge password.** Copy it from the Bridge window and paste it when asked. Nothing appears while you paste; that is normal. Setup stores it in your Mac's Keychain. It is never saved to a file.
-4. **Certificate check.** Setup connects to Bridge and shows its certificate fingerprint, a long string of letters and numbers. Bridge runs on your own Mac, so this connection never leaves your computer, and on a Mac that only you use, accepting is the expected step. Type `yes` to trust it. From then on, bridge-mail-mcp refuses to connect if that certificate changes.
+2. **Host, port, and security.** Press Return to accept the value in brackets, or type the one Bridge shows. Security is `starttls` or `ssl`.
+3. **Bridge password.** Copy it from the Bridge window. macOS asks for it twice (`password data for new item` and `retype password`); paste it each time and press Return. Nothing appears while you paste; that is normal. The password goes straight into your Mac's Keychain. It is never saved to a file.
+4. **Certificate check.** Setup connects to Bridge and shows its certificate fingerprint, a long string of letters and numbers in pairs. Bridge runs on your own Mac, so this connection never leaves your computer, and on a Mac that only you use, accepting is the expected step. Type `yes` to trust it. From then on, bridge-mail-mcp refuses to connect if that certificate changes.
 
-Setup also creates your settings file. New installs start **read-only**: the assistant can read and search, but can't write drafts or move anything.
+Setup saves each answer as soon as it has it, so if something goes wrong part way, run setup again: it offers your earlier answers in brackets. New installs start **read-only**: the assistant can read and search, but can't write drafts or move anything.
+
+If you run setup again later, it asks whether to replace the stored password; press Return to keep it.
 
 ## Step 5: check that everything works
 
@@ -70,7 +72,17 @@ Setup also creates your settings file. New installs start **read-only**: the ass
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp check
 ```
 
-Every line should say `OK`. If one doesn't, it tells you what to fix. The [troubleshooting guide](troubleshooting.md) has more detail.
+It prints one line for each part of the setup. Every line should start with `OK`:
+
+```text
+OK    Settings
+OK    Keychain password
+OK    Pinned certificate
+OK    Bridge reachable
+OK    Certificate matches the pin
+```
+
+A line that starts with `FIX` says what to do. The [troubleshooting guide](troubleshooting.md#setup-and-connection) has more detail on each message. `check` never logs in to Bridge and never reads your password.
 
 ## Step 6: add it to your AI app
 
