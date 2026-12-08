@@ -53,13 +53,35 @@ def test_only_the_guard_holds_the_tool_handlers() -> None:
     assert not any(isinstance(node, ast.Attribute) and node.attr == "TOOLS" for node in outside)
 
 
+def test_no_other_module_imports_a_tool_handler() -> None:
+    """`from bridge_mail_mcp.tools import move_message` or `tools.move_message(...)` elsewhere
+    would be a route around the guard."""
+    handlers = set(tools.TOOLS)
+    for path in SRC.glob("*.py"):
+        if path.name in {"tools.py", "server.py"}:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == "bridge_mail_mcp.tools":
+                assert not {alias.name for alias in node.names} & handlers, path.name
+            if isinstance(node, ast.Attribute) and ast.unparse(node.value) == "tools":
+                assert node.attr not in handlers, (path.name, node.attr)
+    server_tree = parse("server.py")
+    for node in ast.walk(server_tree):
+        if isinstance(node, ast.Attribute) and ast.unparse(node.value) == "tools":
+            assert node.attr not in handlers, node.attr
+    assert "getattr" not in names_used(server_tree)
+
+
 def test_handlers_are_called_only_inside_the_guard() -> None:
     tree = parse("server.py")
     found = functions(tree)
     users = {name for name, node in found.items() if "handlers" in names_used(node)}
-    assert users == {"run"}, users
+    assert users == {"_run"}, users
     callers_of_call = {name for name, node in found.items() if "_call" in names_used(node)}
-    assert callers_of_call == {"run"}, callers_of_call
+    assert callers_of_call == {"_run"}, callers_of_call
+    callers_of_inner = {name for name, node in found.items() if "_run" in names_used(node)}
+    assert callers_of_inner == {"run"}, callers_of_inner
     # _call runs the handler it is given, and nothing else.
     calls = [node for node in ast.walk(found["_call"]) if isinstance(node, ast.Call)]
     called = {ast.unparse(node.func) for node in calls}

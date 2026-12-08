@@ -6,6 +6,7 @@ the row written before the tool runs, errors turned into plain sentences.
 
 import json
 import logging
+import os
 import re
 import signal
 import sqlite3
@@ -283,14 +284,69 @@ def test_tool_errors_come_back_as_their_sentence(world: World) -> None:
 def test_unexpected_errors_are_described_only_in_server_log(
     world: World, caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level(logging.DEBUG, logger="bridge_mail_mcp")
     world.spy.raises = RuntimeError("Are you free for lunch on Friday?")
     outcome = world.guard.run("list_folders", {})
     assert outcome.error == server.INTERNAL_ERROR
     assert world.rows()[0]["outcome"] == "error"
-    for record in caplog.records:
-        text = record.getMessage() + str(record.exc_info)
-        if "lunch" in text:
-            assert getattr(record, "bridge_mail_mcp_audience", None) == "file"
+    # The type and the frames are logged, never the message, which can quote mail.
+    assert "list_folders failed unexpectedly (RuntimeError)" in caplog.text
+    assert "test_server.py" in caplog.text
+    assert "lunch" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+
+
+MARKER = "secret-marker /Users/someone/settings.json"
+
+
+@pytest.mark.parametrize("broken", ["policy", "opener", "summary"])
+def test_nothing_escapes_the_guard(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, broken: str
+) -> None:
+    def explode(*_args: object, **_kwargs: object) -> Any:
+        raise RuntimeError(MARKER)
+
+    if broken == "policy":
+        monkeypatch.setattr(policy, "check_call", explode)
+    elif broken == "opener":
+        world.guard.opener = explode
+    else:
+        monkeypatch.setattr(server, "summary", explode)
+    outcome = world.guard.run("list_folders", {})
+    assert MARKER not in caplog.text
+    if broken == "summary":
+        # The tool ran; only the summary is lost, and the row is still completed.
+        assert outcome == server.Outcome(result={"ok": True})
+        assert [(row["outcome"], row["summary"]) for row in world.rows()] == [("ok", None)]
+        return
+    assert outcome == server.Outcome(error=server.INTERNAL_ERROR)
+    if broken == "opener":
+        # The row was begun, so it is completed even though the call failed.
+        assert [row["outcome"] for row in world.rows()] == ["error"]
+
+
+@pytest.mark.parametrize("value", [1, "true", [True], None])
+def test_mark_as_read_must_be_a_real_boolean(world: World, value: object) -> None:
+    world.write(replace(DEFAULT_SETTINGS, account=ACCOUNT, profile="organize"))
+    outcome = world.guard.run("read_message", {"ref": {}, "mark_as_read": value})
+    assert outcome.error == policy.MARK_AS_READ_NOT_BOOLEAN
+    assert world.spy.calls == []
+    assert world.rows()[0]["reason"] == "bad_argument"
+
+
+def test_results_are_always_writable(caplog: pytest.LogCaptureFixture) -> None:
+    lone = "a\udcffb"
+    ok = server.result_for(server.Outcome(result={"subject": lone}))
+    refused = server.result_for(server.Outcome(error=f"Unknown argument {lone}"))
+    broken = server.result_for(server.Outcome(result={"when": object()}))
+    for result in (ok, refused, broken):
+        assert isinstance(result.content[0], types.TextContent)
+        result.content[0].text.encode("utf-8")  # would raise on a lone surrogate
+        result.model_dump_json()
+    assert broken.is_error
+    assert isinstance(broken.content[0], types.TextContent)
+    assert broken.content[0].text == server.INTERNAL_ERROR
+    assert "Writing the result failed unexpectedly (TypeError)" in caplog.text
 
 
 def test_settings_are_read_again_for_each_call(world: World) -> None:
@@ -324,8 +380,10 @@ def test_the_real_tools_get_a_bridge_opener(tmp_path: Path) -> None:
 
 
 def test_summaries_hold_known_counts_only() -> None:
-    audit = tools.Audit(counts={"folders": 3, "marked_read": 2, "subject": 1, "not_found": True})
+    audit = tools.Audit(counts={"marked_read": 2, "folders": 3, "subject": 1, "not_found": True})
     assert server.summary(audit) == "3 folders, 2 marked read"
+    one = tools.Audit(counts={"recipients": 1, "matches": 1, "folders": 0})
+    assert server.summary(one) == "0 folders, 1 match, 1 recipient"
     assert server.summary(tools.Audit()) is None
 
 
@@ -361,10 +419,11 @@ def test_is_write(tool: str, args: object, expected: bool) -> None:
     max_examples=150, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture]
 )
 @given(st.binary(max_size=400))
-def test_random_settings_files_never_allow_a_write(world: World, raw: bytes) -> None:
+def test_random_settings_files_never_allow_a_tool(world: World, raw: bytes) -> None:
+    """Random bytes are never a valid settings file, so no tool runs, not even a read."""
     (world.home / "settings.json").write_bytes(raw)
     world.spy.calls.clear()
-    for name in sorted(policy.WRITE_TOOLS):
+    for name in sorted(tools.TOOLS):
         world.guard.run(name, {})
     assert world.spy.calls == []
 
@@ -525,7 +584,94 @@ def test_main_starts_even_when_the_activity_log_cant_open(
     assert server.main() == 0
 
 
-def test_sigterm_stops_cleanly() -> None:
-    with pytest.raises(SystemExit) as stopped:
-        server._stop_on_signal(15, None)
-    assert stopped.value.code == 143
+class ExitedError(Exception):
+    pass
+
+
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+def test_sigterm_cleans_up_then_exits_at_once(
+    monkeypatch: pytest.MonkeyPatch, cleanup_fails: bool
+) -> None:
+    exits: list[int] = []
+    cleaned: list[bool] = []
+
+    def fake_exit(code: int) -> None:
+        exits.append(code)
+        raise ExitedError
+
+    def cleanup() -> None:
+        # A second SIGTERM during cleanup is ignored.
+        assert signal.getsignal(signal.SIGTERM) == signal.SIG_IGN
+        cleaned.append(True)
+        if cleanup_fails:
+            raise RuntimeError("stuck")
+
+    monkeypatch.setattr(os, "_exit", fake_exit)
+    before = signal.getsignal(signal.SIGTERM)
+    try:
+        with pytest.raises(ExitedError):
+            server.stop_handler(cleanup)(signal.SIGTERM, None)
+    finally:
+        signal.signal(signal.SIGTERM, before)
+    assert cleaned == [True]
+    assert exits == [143]
+
+
+@pytest.mark.anyio
+async def test_serve_stdio_announces_list_changes_to_listeners(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The 2026-07-28 protocol: list changes arrive on a subscriptions/listen stream."""
+    async with create_client_server_memory_streams() as (client_streams, server_streams):
+
+        @asynccontextmanager
+        async def fake_stdio() -> AsyncIterator[Any]:
+            yield server_streams
+
+        @asynccontextmanager
+        async def transport() -> AsyncIterator[Any]:
+            yield client_streams
+
+        monkeypatch.setattr(server, "stdio_server", fake_stdio)
+        heartbeat = FakeHeartbeat()
+        app = server.McpApp(world.guard)
+        async with anyio.create_task_group() as group:
+            group.start_soon(server.serve_stdio, app, cast(Heartbeat, heartbeat))
+            async with Client(transport(), mode="2026-07-28") as client:
+                await client.list_tools()
+                async with client.listen(tools_list_changed=True) as events:
+                    changed = threading.Thread(
+                        target=heartbeat.on_tools_changed, args=(frozenset(),)
+                    )
+                    changed.start()
+                    with anyio.fail_after(5):
+                        event = await anext(aiter(events))
+                    changed.join()
+            await client_streams[1].aclose()
+        assert type(event).__name__ == "ToolsListChanged"
+
+
+@pytest.mark.anyio
+async def test_a_lone_surrogate_doesnt_stop_the_server(world: World) -> None:
+    world.spy.result = {"subject": "a\udcffb"}
+    async with Client(server.McpApp(world.guard).build(), mode="legacy") as client:
+        first = await client.call_tool("list_folders")
+        again = await client.call_tool("list_folders")
+    assert not first.is_error
+    assert not again.is_error
+
+
+@pytest.mark.anyio
+async def test_a_broken_settings_read_lists_only_get_permissions(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def explode() -> Any:
+        raise RuntimeError(MARKER)
+
+    async with Client(server.McpApp(world.guard).build()) as client:
+        monkeypatch.setattr(world.guard, "settings", explode)
+        assert await tool_names(client) == ["get_permissions"]
+
+
+def test_calls_run_a_few_at_a_time(world: World) -> None:
+    assert server.McpApp(world.guard).limiter.total_tokens == server.MAX_CALLS == 4

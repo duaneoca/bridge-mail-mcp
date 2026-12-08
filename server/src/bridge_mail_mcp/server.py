@@ -18,10 +18,13 @@ current settings allow, and the client is told when that changes. Refusal
 at call time is the enforcement.
 """
 
+import asyncio
 import json
 import logging
+import os
 import signal
 import time
+import traceback
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,8 +32,6 @@ from types import FrameType
 from typing import Any, Final, Literal
 
 import anyio
-import anyio.from_thread
-import anyio.lowlevel
 import anyio.to_thread
 import mcp_types as types
 from mcp.server.caching import CacheHint
@@ -48,6 +49,8 @@ from bridge_mail_mcp.tools import Audit, Call, Opener, ToolError
 
 SERVER_NAME: Final = "bridge-mail-mcp"
 ALWAYS_LISTED: Final = frozenset({"get_permissions"})
+# Calls run at once; each allowed call opens its own Bridge connection.
+MAX_CALLS: Final = 4
 
 LOG_UNAVAILABLE: Final = (
     "bridge-mail-mcp can't write its activity log, so every tool refuses until it can. "
@@ -64,13 +67,14 @@ INSTRUCTIONS: Final = (
     "drafts are saved for the user to review and send. Call get_permissions to see what "
     "is allowed right now."
 )
-# The only counts the log's summary shows, and how each reads.
+# The only counts the log's summary shows, in the order shown, as
+# (one, more than one).
 COUNT_LABELS: Final = {
-    "folders": "folders",
-    "matches": "matches",
-    "marked_read": "marked read",
-    "recipients": "recipients",
-    "not_found": "not found",
+    "folders": ("folder", "folders"),
+    "matches": ("match", "matches"),
+    "recipients": ("recipient", "recipients"),
+    "marked_read": ("marked read", "marked read"),
+    "not_found": ("not found", "not found"),
 }
 
 _log = logging.getLogger(__name__)
@@ -89,17 +93,26 @@ class Outcome:
 
 def summary(audit: Audit) -> str | None:
     """The log's summary, built from counts only, so no message text can reach it."""
-    parts = [
-        f"{value} {COUNT_LABELS[name]}"
-        for name, value in sorted(audit.counts.items())
-        if name in COUNT_LABELS and isinstance(value, int) and not isinstance(value, bool)
-    ]
+    parts = []
+    for name, (one, more) in COUNT_LABELS.items():
+        value = audit.counts.get(name)
+        if isinstance(value, int) and not isinstance(value, bool):
+            parts.append(f"{value} {one if value == 1 else more}")
     return ", ".join(parts) or None
 
 
 def shown(tool: str) -> str:
     """A tool name safe for server.log: the client chooses it, so only real names are written."""
     return tool if tool in tools.SPECS else "an unknown tool"
+
+
+def safe_summary(audit: Audit) -> str | None:
+    """`summary`, or nothing if a tool left the audit in a shape it can't read."""
+    try:
+        return summary(audit)
+    except Exception as exc:  # noqa: BLE001 - the row is completed either way
+        log_unexpected("Building the log summary", exc)
+        return None
 
 
 def is_write(tool: str, args: object) -> bool:
@@ -134,6 +147,14 @@ class Guard:
         return loaded
 
     def run(self, tool: str, args: object) -> Outcome:
+        """Never raises: anything unexpected becomes a fixed sentence, detail in server.log."""
+        try:
+            return self._run(tool, args)
+        except Exception as exc:  # noqa: BLE001 - the client gets a fixed sentence instead
+            log_unexpected(shown(tool), exc)
+            return Outcome(error=INTERNAL_ERROR)
+
+    def _run(self, tool: str, args: object) -> Outcome:
         loaded = self.settings()
         settings = loaded.settings
         writes = is_write(tool, args)
@@ -157,26 +178,33 @@ class Guard:
             _log.error("Refused %s: the activity log can't be written", tool)
             _log.error("Details: %s", exc, extra=logs.FILE_ONLY)
             return Outcome(error=LOG_UNAVAILABLE)
-        call = Call(
-            settings,
-            self.opener(settings, self.pin_path),
-            current_settings=lambda: self.settings().settings,
-        )
+        audit = Audit()
+        outcome = Outcome(error=INTERNAL_ERROR)
         started = self.monotonic()
-        outcome = self._call(handler, call, args, tool)
-        result: Literal["ok", "error"] = "ok" if outcome.error is None else "error"
-        duration_ms = int((self.monotonic() - started) * 1000)
-        _log.debug("%s: %s in %d ms", tool, result, duration_ms)
-        self.log.finish_call(
-            call_id,
-            outcome=result,
-            duration_ms=duration_ms,
-            summary=summary(call.audit),
-            message_count=call.audit.message_count,
-            folder=call.audit.folder,
-            subject=call.audit.subject,
-            include_subjects=settings.include_subjects,
-        )
+        try:
+            call = Call(
+                settings,
+                self.opener(settings, self.pin_path),
+                current_settings=lambda: self.settings().settings,
+                audit=audit,
+            )
+            outcome = self._call(handler, call, args, tool)
+        finally:
+            # Always completed, even if building the call failed or the
+            # worker is being torn down, so no row is left without an outcome.
+            result: Literal["ok", "error"] = "ok" if outcome.error is None else "error"
+            duration_ms = int((self.monotonic() - started) * 1000)
+            _log.debug("%s: %s in %d ms", tool, result, duration_ms)
+            self.log.finish_call(
+                call_id,
+                outcome=result,
+                duration_ms=duration_ms,
+                summary=safe_summary(audit),
+                message_count=audit.message_count,
+                folder=audit.folder,
+                subject=audit.subject,
+                include_subjects=settings.include_subjects,
+            )
         return outcome
 
     def _call(self, handler: Handler, call: Call, args: Mapping[str, Any], tool: str) -> Outcome:
@@ -185,8 +213,7 @@ class Guard:
         except ToolError as exc:
             return Outcome(error=str(exc))
         except Exception as exc:  # noqa: BLE001 - the client gets a fixed sentence instead
-            _log.error("%s failed unexpectedly (%s)", tool, type(exc).__name__)
-            _log.error("Details:", exc_info=exc, extra=logs.FILE_ONLY)
+            log_unexpected(shown(tool), exc)
             return Outcome(error=INTERNAL_ERROR)
 
     def _record_refusal(self, tool: str, writes: bool, code: str) -> None:
@@ -195,6 +222,22 @@ class Guard:
         except Exception as exc:  # noqa: BLE001 - the call is refused either way
             _log.error("Couldn't record a refused %s call in the activity log", shown(tool))
             _log.error("Details: %s", exc, extra=logs.FILE_ONLY)
+
+
+def log_unexpected(where: str, exc: BaseException) -> None:
+    """Log an unexpected error without its message, which can quote mail or arguments.
+
+    The type and the stack frames are enough to find the bug; the frames show
+    source lines, never the values in them.
+    """
+    frames = "".join(traceback.format_tb(exc.__traceback__))
+    _log.error("%s failed unexpectedly (%s)", where, type(exc).__name__)
+    _log.error("Where it failed:\n%s", frames, extra=logs.FILE_ONLY)
+
+
+def utf8_safe(text: str) -> str:
+    """Replace lone surrogates, which can't be written as UTF-8 and would stop the transport."""
+    return text.encode("utf-8", "replace").decode("utf-8")
 
 
 def listed_tools(settings: Settings) -> list[types.Tool]:
@@ -208,12 +251,20 @@ def listed_tools(settings: Settings) -> list[types.Tool]:
 
 
 def result_for(outcome: Outcome) -> types.CallToolResult:
-    if outcome.error is not None:
-        return types.CallToolResult(
-            content=[types.TextContent(type="text", text=outcome.error)], is_error=True
-        )
-    text = json.dumps(outcome.result, ensure_ascii=False, indent=1)
-    return types.CallToolResult(content=[types.TextContent(type="text", text=text)])
+    """The MCP result. Never raises, so no exception text can reach the client."""
+    try:
+        if outcome.error is None:
+            text = json.dumps(outcome.result, ensure_ascii=False, indent=1)
+            return types.CallToolResult(
+                content=[types.TextContent(type="text", text=utf8_safe(text))]
+            )
+        error = outcome.error
+    except Exception as exc:  # noqa: BLE001 - for example a result that isn't JSON
+        log_unexpected("Writing the result", exc)
+        error = INTERNAL_ERROR
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=utf8_safe(error))], is_error=True
+    )
 
 
 @dataclass
@@ -226,6 +277,8 @@ class McpApp:
     # connection's own channel, and stdio has one client per server process.
     # The HTTP transport (M3) will need one per connection.
     _session: ServerSession | None = field(default=None, init=False)
+    # Each allowed call opens its own Bridge connection; a few at a time is plenty.
+    limiter: anyio.CapacityLimiter = field(default_factory=lambda: anyio.CapacityLimiter(MAX_CALLS))
 
     def build(self) -> Server[Any]:
         return Server(
@@ -245,15 +298,23 @@ class McpApp:
         self, ctx: ServerRequestContext[Any], _params: types.PaginatedRequestParams | None
     ) -> types.ListToolsResult:
         self._remember(ctx)
-        loaded = await anyio.to_thread.run_sync(self.guard.settings)
-        return types.ListToolsResult(tools=listed_tools(loaded.settings), ttl_ms=0)
+        try:
+            # Not behind the call limiter: slow mail calls mustn't hold up the list.
+            loaded = await anyio.to_thread.run_sync(self.guard.settings)
+            settings = loaded.settings
+        except Exception as exc:  # noqa: BLE001 - show the safe minimum instead
+            log_unexpected("Listing tools", exc)
+            settings = Settings(locked="invalid")
+        return types.ListToolsResult(tools=listed_tools(settings), ttl_ms=0)
 
     async def call_tool(
         self, ctx: ServerRequestContext[Any], params: types.CallToolRequestParams
     ) -> types.CallToolResult:
         self._remember(ctx)
         args: object = {} if params.arguments is None else params.arguments
-        outcome = await anyio.to_thread.run_sync(self.guard.run, params.name, args)
+        outcome = await anyio.to_thread.run_sync(
+            self.guard.run, params.name, args, limiter=self.limiter
+        )
         return result_for(outcome)
 
     async def tools_changed(self) -> None:
@@ -276,11 +337,13 @@ async def serve_stdio(app: McpApp, heartbeat: Heartbeat) -> None:
     """Serve one client over stdin and stdout until the client closes the connection."""
     server = app.build()
     async with anyio.create_task_group() as group, stdio_server() as (read, write):
-        token = anyio.lowlevel.current_token()
+        loop = asyncio.get_running_loop()
 
         def announce(_allowed: frozenset[str]) -> None:
-            # Called on the heartbeat thread; the event loop sends the notice.
-            anyio.from_thread.run_sync(group.start_soon, app.tools_changed, token=token)
+            # Called on the heartbeat thread. Hands the notice to the event loop
+            # without waiting, so a loop that is shutting down can't block the
+            # heartbeat thread. A closed loop raises, and the heartbeat logs it.
+            loop.call_soon_threadsafe(group.start_soon, app.tools_changed)
 
         heartbeat.on_tools_changed = announce
         heartbeat.start()
@@ -295,8 +358,23 @@ async def serve_stdio(app: McpApp, heartbeat: Heartbeat) -> None:
             group.cancel_scope.cancel()
 
 
-def _stop_on_signal(signum: int, _frame: FrameType | None) -> None:
-    raise SystemExit(128 + signum)
+def stop_handler(cleanup: Callable[[], None]) -> Callable[[int, FrameType | None], None]:
+    """What SIGTERM does: clean up, then exit at once.
+
+    Raising SystemExit isn't enough: the MCP SDK reads stdin in a thread that
+    can't be cancelled, so the process would wait until the client closed
+    stdin. A second signal during cleanup is ignored; the first one is
+    already ending the process.
+    """
+
+    def stop(signum: int, _frame: FrameType | None) -> None:
+        signal.signal(signum, signal.SIG_IGN)
+        try:
+            cleanup()
+        finally:
+            os._exit(128 + signum)
+
+    return stop
 
 
 def main() -> int:
@@ -313,12 +391,16 @@ def main() -> int:
         _log.error("Details: %s", exc, extra=logs.FILE_ONLY)
     guard = Guard(store, log, paths.bridge_cert_path())
     heartbeat = Heartbeat(log, store, transport=guard.context.transport)
-    signal.signal(signal.SIGTERM, _stop_on_signal)
+
+    def cleanup() -> None:
+        heartbeat.stop()
+        log.close()
+        _log.info("Stopped")
+
+    signal.signal(signal.SIGTERM, stop_handler(cleanup))
     _log.info("Serving over stdio, version %s", __version__)
     try:
         anyio.run(serve_stdio, McpApp(guard), heartbeat)
     finally:
-        heartbeat.stop()
-        log.close()
-        _log.info("Stopped")
+        cleanup()
     return 0

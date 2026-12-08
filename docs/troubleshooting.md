@@ -548,13 +548,13 @@ The message continues with a reason, such as "bridge-mail-mcp is paused by the u
 
 ### Something went wrong inside bridge-mail-mcp, so the request stopped
 
-A tool hit an error bridge-mail-mcp didn't expect. Nothing about it is shown to the assistant, because the error text could contain mail. `server.log` has the details, in the line that ends with the tool's name and "failed unexpectedly":
+A tool hit an error bridge-mail-mcp didn't expect. Nothing about it is shown to the assistant, because the error text could contain mail. `server.log` records the kind of error and where in the code it happened, never the error's own text, in the lines after the tool's name and "failed unexpectedly":
 
 ```bash
 grep -A 20 "failed unexpectedly" ~/Library/Application\ Support/BridgeMailMCP/logs/server.log
 ```
 
-If it keeps happening, please [report it](https://github.com/duaneoca/bridge-mail-mcp/issues) with that part of the log. Check it first for anything private.
+If it keeps happening, please [report it](https://github.com/duaneoca/bridge-mail-mcp/issues) with those lines. They hold file names and lines of bridge-mail-mcp's code, not your mail, but read them before you post them.
 
 ### This tool isn't available yet
 
