@@ -29,7 +29,7 @@ from bridge_mail_mcp import logs, policy, server, tools
 from bridge_mail_mcp.activity import ActivityError, ActivityLog, Heartbeat
 from bridge_mail_mcp.context import CallContext
 from bridge_mail_mcp.settings import DEFAULT_SETTINGS, Account, Settings, SettingsStore, save
-from bridge_mail_mcp.tools import Call, ToolError
+from bridge_mail_mcp.tools import Call, RefusedError, ToolError
 
 ACCOUNT = Account("me@example.test", "127.0.0.1", 1143, "starttls")
 SRC = Path(server.__file__).parent
@@ -279,6 +279,27 @@ def test_tool_errors_come_back_as_their_sentence(world: World) -> None:
     outcome = world.guard.run("list_recent", {"folder": "Nope"})
     assert outcome.error == "Folder not found. Use list_folders to see the names."
     assert world.rows()[0]["outcome"] == "error"
+
+
+def test_a_refusal_inside_a_tool_is_logged_as_refused(world: World) -> None:
+    world.write(replace(DEFAULT_SETTINGS, account=ACCOUNT, profile="organize"))
+
+    def listed_trash(call: Call) -> None:
+        call.audit.folder = "Trash"
+
+    world.spy.during = listed_trash
+    world.spy.raises = RefusedError(policy.Refusal("trash_or_spam", policy.TRASH_OR_SPAM))
+    outcome = world.guard.run("move_message", {"refs": [], "destination": "Trash"})
+    assert outcome.error == policy.TRASH_OR_SPAM
+    assert outcome.refused == "trash_or_spam"
+    assert server.result_for(outcome).is_error
+    [row] = world.rows()
+    assert (row["allowed"], row["reason"], row["outcome"], row["folder"]) == (
+        0,
+        "trash_or_spam",
+        "refused",
+        "Trash",
+    )
 
 
 def test_unexpected_errors_are_described_only_in_server_log(

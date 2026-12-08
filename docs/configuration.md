@@ -6,7 +6,7 @@ bridge-mail-mcp reads its settings from one file:
 ~/Library/Application Support/BridgeMailMCP/settings.json
 ```
 
-`bridge-mail-mcp setup` creates it. The server rereads it before every tool call, so changes take effect on the assistant's next request. You don't need to restart anything.
+`bridge-mail-mcp setup` creates it. The server rereads it before every tool call, so changes take effect on the assistant's next request. You don't need to restart anything. Some AI apps keep showing the old list of tools until they restart, but a tool your settings don't allow still refuses.
 
 ## Change settings with commands
 

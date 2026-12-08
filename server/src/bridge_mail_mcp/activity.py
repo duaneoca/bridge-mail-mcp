@@ -58,6 +58,13 @@ MAX_SUBJECT: Final = 200
 MAX_SUMMARY: Final = 200
 MAX_INTEGER: Final = 2**63 - 1
 _REASON_CODE: Final = re.compile(r"[a-z][a-z_]{0,39}")
+
+
+def _is_reason_code(reason: object) -> bool:
+    """A refusal code such as trash_or_spam: never free text."""
+    return isinstance(reason, str) and _REASON_CODE.fullmatch(reason) is not None
+
+
 _DAMAGE_CODES: Final = frozenset({sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB})
 _DAMAGED_MARK: Final = ".damaged-"
 _DAMAGED_STAMP: Final = re.compile(r"\d{8}T\d{12}Z")
@@ -408,7 +415,7 @@ class ActivityLog:
 
         A refused call is recorded complete, with outcome "refused".
         """
-        if reason is not None and not (isinstance(reason, str) and _REASON_CODE.fullmatch(reason)):
+        if reason is not None and not _is_reason_code(reason):
             raise ValueError("reason must be a refusal code, not free text")
         if allowed == (reason is not None):
             raise ValueError("a refused call needs a reason code, and an allowed call has none")
@@ -459,13 +466,21 @@ class ActivityLog:
         folder: str | None = None,
         subject: str | None = None,
         include_subjects: bool,
+        reason: str | None = None,
     ) -> None:
         """Complete a call's row. Never raises: the tool has already run.
 
         `folder` and `message_count` replace the values given to begin_call
-        only when they are given.
+        only when they are given. A call the tool itself refused, such as a
+        move into Trash, ends with outcome "refused", its reason code, and
+        allowed set to 0. A refusal without a valid code is stored as "error".
         """
         try:
+            if outcome == "refused" and not _is_reason_code(reason):
+                _log.warning("Activity log row %s: a refusal had no valid reason code", call_id)
+                outcome = "error"
+            if outcome != "refused":
+                reason = None
             stored_subject = clean(subject, MAX_SUBJECT) if include_subjects else None
             with self._lock:
                 if self._pending.pop(call_id, None) != self._generation:
@@ -478,7 +493,9 @@ class ActivityLog:
                 self._db().execute(
                     "UPDATE calls SET outcome = ?, duration_ms = ?, summary = ?, "
                     "message_count = COALESCE(?, message_count), "
-                    "folder = COALESCE(?, folder), subject = ? WHERE id = ?",
+                    "folder = COALESCE(?, folder), subject = ?, "
+                    "allowed = CASE WHEN ? IS NULL THEN allowed ELSE 0 END, "
+                    "reason = COALESCE(?, reason) WHERE id = ?",
                     (
                         outcome,
                         _count(duration_ms),
@@ -486,6 +503,8 @@ class ActivityLog:
                         _count(message_count),
                         clean(folder, MAX_FOLDER),
                         stored_subject,
+                        reason,
+                        reason,
                         call_id,
                     ),
                 )
