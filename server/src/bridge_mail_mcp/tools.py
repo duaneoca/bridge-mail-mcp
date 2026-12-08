@@ -13,7 +13,7 @@ import datetime as dt
 import re
 import unicodedata
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
@@ -78,6 +78,22 @@ class ToolError(Exception):
 Opener = Callable[[], Mailbox]
 
 
+@dataclass
+class Audit:
+    """What the activity log records about a call, filled in by the tool as it runs.
+
+    `folder` is set only to a name the IMAP server listed or opened, never to
+    text the assistant sent that the server hasn't accepted. `counts` holds
+    numbers only; the guard builds the log's summary from them, so no message
+    text can reach it.
+    """
+
+    folder: str | None = None
+    message_count: int | None = None
+    counts: dict[str, int] = field(default_factory=dict)
+    subject: str | None = None
+
+
 @dataclass(frozen=True)
 class Call:
     """What a tool needs: the settings in force for this call, a way to reach Bridge,
@@ -92,6 +108,7 @@ class Call:
     settings: Settings
     open_mailbox: Opener
     current_settings: Callable[[], Settings]
+    audit: Audit = field(default_factory=Audit)
 
 
 def bridge_opener(settings: Settings, pin_path: Path) -> Opener:
@@ -521,6 +538,7 @@ def list_folders(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
                     "unseen": counts.unseen,
                 }
             )
+    call.audit.counts["folders"] = len(folders)
     return {"folders": folders}
 
 
@@ -531,8 +549,11 @@ def list_recent(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
     limit = _limit(args.get("limit"), policy.DEFAULT_LIMIT)
     with _bridge(call) as mailbox:
         validity = _examine(mailbox, folder)
+        call.audit.folder = folder
         uids = _run(mailbox.newest_uids, limit)
-        return {"messages": _summaries(mailbox, folder, validity, uids[-limit:])}
+        messages = _summaries(mailbox, folder, validity, uids[-limit:])
+    call.audit.message_count = len(messages)
+    return {"messages": messages}
 
 
 def search(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
@@ -552,11 +573,12 @@ def search(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
     )
     with _bridge(call) as mailbox:
         validity = _examine(mailbox, folder)
+        call.audit.folder = folder
         uids = _run(mailbox.search, query)
-        return {
-            "messages": _summaries(mailbox, folder, validity, uids[-limit:]),
-            "total_matches": len(uids),
-        }
+        messages = _summaries(mailbox, folder, validity, uids[-limit:])
+    call.audit.message_count = len(messages)
+    call.audit.counts["matches"] = len(uids)
+    return {"messages": messages, "total_matches": len(uids)}
 
 
 def read_message(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
@@ -567,11 +589,15 @@ def read_message(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
     mark = _mark_as_read(args)
     with _bridge(call) as mailbox:
         _run(mailbox.examine_at, ref.folder, ref.uidvalidity)
+        call.audit.folder = ref.folder
         raw, cut_short = _run(mailbox.message, ref.uid)
         result = _message_json(ref, raw, cut_short, max_chars)
+        call.audit.message_count = 1
+        call.audit.subject = result.get("subject")
         if mark:
             marked, note = _mark_read(call, "read_message", args, mailbox, [ref])
             result["marked_read"] = ref in marked
+            call.audit.counts["marked_read"] = len(marked)
             if note:
                 result["note"] = note
     return result
@@ -586,6 +612,7 @@ def read_thread(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
     mark = _mark_as_read(args)
     with _bridge(call) as mailbox:
         _run(mailbox.examine_at, ref.folder, ref.uidvalidity)
+        call.audit.folder = ref.folder
         start = _run(mailbox.summaries, [ref.uid]).get(ref.uid)
         if start is None:
             raise ToolError("Message not found. It may have been moved or deleted; search again.")
@@ -617,6 +644,7 @@ def read_thread(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
             # Only messages whose content is returned are marked.
             returned = [_ref(item["ref"]) for item in messages if "error" not in item]
             marked, note = _mark_read(call, "read_thread", args, mailbox, returned)
+            call.audit.counts["marked_read"] = len(marked)
             for item in messages:
                 if "error" not in item:
                     item["marked_read"] = _ref(item["ref"]) in marked
@@ -626,6 +654,7 @@ def read_thread(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
         notes.insert(
             0, f"The conversation has more messages than the limit; these are the newest {limit}."
         )
+    call.audit.message_count = len(messages)
     result: dict[str, Any] = {"messages": messages}
     if notes:
         result["note"] = " ".join(notes)
@@ -673,6 +702,10 @@ def create_draft(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
         folder = _drafts_folder(mailbox)
         _still_allowed(call, "create_draft", args)
         _run(mailbox.append_draft, folder, draft.data)
+    call.audit.folder = folder.name
+    call.audit.message_count = 1
+    call.audit.subject = draft.subject
+    call.audit.counts["recipients"] = len(to) + len(cc) + len(bcc)
     note = DRAFT_NOTE.format(folder=folder.name)
     if forward_ref is not None and original is not None and original.has_attachments:
         note += NOT_FORWARDED_NOTE
@@ -713,6 +746,8 @@ def move_message(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
         present = _run(mailbox.existing, [ref.uid for ref in refs])
         _still_allowed(call, "move_message", args)
         _run(mailbox.move, present, destination)
+    call.audit.folder = destination.name
+    _count_changes(call.audit, present, refs)
     return _changed("moved", present, refs) | {"destination": destination.name}
 
 
@@ -729,9 +764,11 @@ def set_flags(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
     source = refs[0]
     with _bridge(call) as mailbox:
         _run(mailbox.select_at, source.folder, source.uidvalidity)
+        call.audit.folder = source.folder
         present = _run(mailbox.existing, [ref.uid for ref in refs])
         _still_allowed(call, "set_flags", args)
         _run(mailbox.store_flags, present, add, remove)
+    _count_changes(call.audit, present, refs)
     return _changed("updated", present, refs)
 
 
@@ -849,6 +886,12 @@ def _gather(mailbox: Mailbox, folder: str, ids: list[str]) -> list[threads.Membe
         if threads.belongs(headers, ids):
             found.append(threads.Member(folder, uid, validity, headers, summary.size))
     return found
+
+
+def _count_changes(audit: Audit, present: list[int], refs: list[Ref]) -> None:
+    audit.message_count = len(present)
+    if len(present) < len(refs):
+        audit.counts["not_found"] = len(refs) - len(present)
 
 
 def _changed(key: str, present: list[int], refs: list[Ref]) -> dict[str, Any]:
