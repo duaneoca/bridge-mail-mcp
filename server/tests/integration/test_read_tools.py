@@ -1,11 +1,9 @@
 """The read tools against GreenMail, a real IMAP server, with synthetic mail."""
 
-import ssl
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-import imapclient
 import pytest
 
 from bridge_mail_mcp import imap, keychain, tls, tools
@@ -15,28 +13,9 @@ from bridge_mail_mcp.settings import Account, Settings
 from bridge_mail_mcp.tools import Call, ToolError
 from tests.fakebridge import BridgeCertificate
 from tests.integration import seed
+from tests.integration.helpers import flags_of, ref, validity
 
 pytestmark = pytest.mark.integration
-
-
-def ref(seeded: seed.Seeded, key: str, validity: int) -> dict[str, Any]:
-    return {"folder": seeded.folders[key], "uid": seeded.uids[key], "uidvalidity": validity}
-
-
-def validity(call: Call, folder: str = "INBOX") -> int:
-    listed = tools.list_recent(call, {"folder": folder, "limit": 1})
-    return int(listed["messages"][0]["ref"]["uidvalidity"])
-
-
-def flags_of(folder: str, uid: int) -> set[bytes]:
-    """Read flags with a separate connection, outside the code under test."""
-    context = ssl.create_default_context()
-    context.check_hostname = False
-    context.verify_mode = ssl.CERT_NONE
-    with imapclient.IMAPClient(seed.HOST, seed.PORT, ssl=True, ssl_context=context) as client:
-        client.login(seed.USER, seed.PASSWORD)
-        client.select_folder(folder, readonly=True)
-        return set(client.get_flags([uid])[uid])
 
 
 def never_opened() -> Mailbox:
@@ -234,8 +213,8 @@ def test_missing_message(call: Call, seeded: seed.Seeded) -> None:
         tools.read_message(call, {"ref": stale})
 
 
-def test_mark_as_read_waits_for_set_flags(call: Call, seeded: seed.Seeded) -> None:
-    with pytest.raises(ToolError, match="isn't available in this version yet"):
+def test_mark_as_read_needs_set_flags(call: Call, seeded: seed.Seeded) -> None:
+    with pytest.raises(ToolError, match="Marking as read isn't allowed by the current profile"):
         tools.read_message(
             call, {"ref": ref(seeded, "lunch", validity(call)), "mark_as_read": True}
         )

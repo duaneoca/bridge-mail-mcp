@@ -91,6 +91,7 @@ class Headers:
     message_id: str | None
     in_reply_to: str | None
     references: list[str]
+    reply_to: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -240,6 +241,7 @@ def _headers(message: Message, received: dt.datetime | None) -> Headers:
         message_id=own_id[0] if own_id else None,
         in_reply_to=replied[0] if replied else None,
         references=message_ids(_raw(message, "References"), newest=True),
+        reply_to=_addresses(message, "Reply-To"),
     )
 
 

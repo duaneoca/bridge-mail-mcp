@@ -19,6 +19,7 @@ A PR touching any of these needs the security review:
 - `server/src/bridge_mail_mcp/paths.py` (private file creation: symlink, owner, and mode checks)
 - `server/src/bridge_mail_mcp/tools.py` when it changes what a tool can reach, its argument checks, or the untrusted-content block
 - `server/src/bridge_mail_mcp/mime.py` (it parses hostile input)
+- `server/src/bridge_mail_mcp/drafts.py` (it builds message headers from assistant text and quotes email text)
 - `shared/settings.schema.json`
 - `server/tests/security/` (weakening a security test is a security change)
 - From M3: everything under `server/src/bridge_mail_mcp/http/` and `server/src/bridge_mail_mcp/auth/`

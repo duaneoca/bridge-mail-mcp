@@ -1,13 +1,19 @@
 """The only code in bridge-mail-mcp that talks IMAP.
 
-Hard rules 1 and 8:
+Hard rules 1, 3, and 8:
 
 - There is no delete and no expunge here, and nothing sets the deleted flag.
-  A test scans this file for those words.
+  A test scans this file for those words. CLOSE, which expunges in a folder
+  opened for writing, is never sent; LOGOUT doesn't expunge.
 - Every connection comes from `tls.open_verified`, so Bridge's certificate is
   checked against the pin before LOGIN sends the password.
-- Folders are opened with EXAMINE (read-only) and bodies are fetched with
+- Reading opens folders with EXAMINE (read-only) and fetches bodies with
   BODY.PEEK, so reading never changes the mailbox.
+- Only three methods change anything, each with one IMAP command:
+  `store_flags` (UID STORE of seen or flagged only), `move` (UID MOVE, never
+  copy and delete), and `append_draft` (APPEND to the drafts folder). Which
+  folders and flags are allowed is decided by `policy.py` before they run;
+  these methods check the flags again.
 
 Everything an IMAP server sends is untrusted. This module returns raw header
 and message bytes; `mime.py` decodes them.
@@ -29,7 +35,7 @@ from imapclient import exceptions as imap_errors
 from imapclient.imapclient import literal as bytes_literal
 from imapclient.util import to_unicode
 
-from bridge_mail_mcp import tls
+from bridge_mail_mcp import policy, tls
 from bridge_mail_mcp.keychain import Secret
 from bridge_mail_mcp.settings import Account
 
@@ -103,6 +109,7 @@ UNUSABLE_LOGIN_TEXT: Final = (
     "from Bridge's mailbox details and run: bridge-mail-mcp setup"
 )
 FOLDER_NOT_FOUND: Final = "Folder not found. Use list_folders to see the folder names"
+_DRAFT_FLAGS: Final = (b"\\Draft", b"\\Seen")
 STALE_REFERENCE: Final = (
     "This message reference is out of date. List or search the folder again to get a new one."
 )
@@ -318,10 +325,13 @@ class Mailbox:
 
     def examine(self, folder: str) -> int:
         """Open a folder read-only. Returns its UIDVALIDITY."""
+        return self._open(folder, readonly=True)
+
+    def _open(self, folder: str, *, readonly: bool) -> int:
         missing = False
         with _plain_errors():
             try:
-                status = self._client.select_folder(folder, readonly=True)
+                status = self._client.select_folder(folder, readonly=readonly)
             except imaplib.IMAP4.abort:
                 raise  # a dropped connection, not a missing folder
             except imap_errors.IMAPClientError:
@@ -339,6 +349,16 @@ class Mailbox:
         if self.examine(folder) != uidvalidity:
             raise StaleReferenceError(STALE_REFERENCE)
 
+    def select_at(self, folder: str, uidvalidity: int) -> None:
+        """Open a folder for changes, refusing if its UIDVALIDITY changed."""
+        if self._open(folder, readonly=False) != uidvalidity:
+            raise StaleReferenceError(STALE_REFERENCE)
+
+    def can_move(self) -> bool:
+        """True if Bridge offers MOVE. Without it, nothing is moved (no copy and delete)."""
+        with _plain_errors():
+            return bool(self._client.has_capability("MOVE"))
+
     # Searching (after examine)
 
     def newest_uids(self, count: int) -> list[int]:
@@ -351,6 +371,13 @@ class Mailbox:
             return []
         first = max(1, self._exists - count + 1)
         return self._search([f"{first}:{self._exists}"])
+
+    def existing(self, uids: Sequence[int]) -> list[int]:
+        """Which of `uids` are in the open folder, in ascending order."""
+        if not uids:
+            return []
+        wanted = ",".join(str(uid) for uid in sorted(set(uids)))
+        return self._search(["UID", wanted])
 
     def search(self, query: SearchQuery) -> list[int]:
         """UIDs that match, in ascending order."""
@@ -430,10 +457,53 @@ class Mailbox:
             )
         return body, cut_short
 
+    # Changes (after select_at). Policy checks come first, in the tools.
+
+    def store_flags(self, uids: Sequence[int], add: Sequence[str], remove: Sequence[str]) -> None:
+        """Add and remove seen or flagged on messages in the open folder (UID STORE)."""
+        to_add, to_remove = _allowed_flags(add), _allowed_flags(remove)
+        if not uids:
+            return
+        with _plain_errors():
+            if to_add:
+                self._client.add_flags(list(uids), to_add, silent=True)
+            if to_remove:
+                self._client.remove_flags(list(uids), to_remove, silent=True)
+
+    def move(self, uids: Sequence[int], destination: Folder) -> None:
+        """Move messages from the open folder with UID MOVE.
+
+        `destination` must be an entry from `folders()`, checked by
+        `policy.check_move_destination`; its name is sent as LIST gave it.
+        """
+        if not uids:
+            return
+        with _plain_errors():
+            self._client.move(list(uids), destination.name)
+
+    def append_draft(self, drafts: Folder, data: bytes) -> None:
+        """Save a message in the drafts folder, marked as a draft."""
+        if drafts.special_use != "\\Drafts" and not _is_drafts_name(drafts.name):
+            raise ValueError("drafts are only saved in the drafts folder")
+        with _plain_errors():
+            self._client.append(drafts.name, data, flags=_DRAFT_FLAGS)
+
+
+def _is_drafts_name(name: str) -> bool:
+    return policy.normalize_folder_name(name) == "drafts"
+
 
 def _quoted(text: str) -> str:
     """An IMAP quoted string. imaplib quotes the password but sends the username bare."""
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _allowed_flags(flags: Sequence[str]) -> list[bytes]:
+    """The flags as IMAP sends them, after checking each is seen or flagged again."""
+    for flag in flags:
+        if flag not in policy.ALLOWED_FLAGS:
+            raise ValueError("only seen and flagged can be changed")
+    return [flag.encode("ascii") for flag in flags]
 
 
 def _imap_case(flag: str) -> str:

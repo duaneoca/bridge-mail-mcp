@@ -26,7 +26,7 @@ CALL = Call(Settings(), never_opened)
 
 
 def test_every_tool_has_a_spec_with_closed_arguments() -> None:
-    assert set(tools.TOOLS) == set(tools.SPECS) == policy.READ_ONLY_TOOLS
+    assert set(tools.TOOLS) == set(tools.SPECS) == policy.SHIPPED_TOOLS
     for spec in tools.SPECS.values():
         assert spec.input_schema["additionalProperties"] is False
         assert spec.name in tools.TOOLS
@@ -68,7 +68,11 @@ def test_body_tools_warn_about_untrusted_content() -> None:
         ("read_message", {"ref": REF | {"folder": None}}, "folder must be a folder name"),
         ("read_message", {"ref": REF, "max_body_chars": 1.5}, "max_body_chars must be a whole"),
         ("read_message", {"ref": REF, "mark_as_read": "yes"}, "mark_as_read must be true"),
-        ("read_message", {"ref": REF, "mark_as_read": True}, "isn't available in this version"),
+        ("read_message", {"ref": REF, "mark_as_read": True}, "Marking as read isn't allowed"),
+        ("read_thread", {"ref": REF, "mark_as_read": True}, "Marking as read isn't allowed"),
+        ("create_draft", {"to": ["a@example.test"]}, "not allowed by the current profile"),
+        ("move_message", {"refs": [REF], "destination": "X"}, "not allowed by the current"),
+        ("set_flags", {"refs": [REF], "add": ["\\Seen"]}, "not allowed by the current profile"),
         ("read_thread", {"ref": REF, "limit": None, "markAsRead": True}, "Unknown argument"),
     ],
 )
@@ -77,6 +81,57 @@ def test_bad_arguments_are_refused_before_connecting(
 ) -> None:
     with pytest.raises(ToolError, match=message):
         tools.TOOLS[tool](CALL, arguments)
+
+
+ORGANIZE = Call(Settings(profile="organize"), never_opened)
+OTHER_FOLDER = REF | {"folder": "Archive"}
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "message"),
+    [
+        ("create_draft", {"to": "a@example.test"}, "to must be a list"),
+        ("create_draft", {"to": ["a@example.test, b@example.test"]}, "one email address"),
+        ("create_draft", {"to": ["not an address"]}, "one email address"),
+        ("create_draft", {"cc": ["a@example.test\r\nBcc: x@example.test"]}, "one email address"),
+        ("create_draft", {"bcc": [5]}, "one email address"),
+        ("create_draft", {"to": ["a@example.test"] * 101}, "at most 100 recipients"),
+        ("create_draft", {"to": ["a@example.test"], "subject": "a\nBcc: x"}, "control"),
+        ("create_draft", {"to": ["a@example.test"], "subject": 5}, "subject must be text"),
+        ("create_draft", {"to": ["a@example.test"], "body": ["x"]}, "body must be text"),
+        ("create_draft", {"reply_to": REF, "forward": REF}, "can't be combined"),
+        ("create_draft", {"reply_to": "INBOX/1"}, "ref must be a message reference"),
+        ("create_draft", {"to": ["a@example.test"], "send": True}, "Unknown argument 'send'"),
+        ("move_message", {"refs": [], "destination": "X"}, "Too many messages"),
+        ("move_message", {"refs": REF, "destination": "X"}, "Too many messages"),
+        ("move_message", {"refs": [REF] * 101, "destination": "X"}, "Too many messages"),
+        ("move_message", {"refs": [REF, OTHER_FOLDER], "destination": "X"}, "Too many messages"),
+        ("move_message", {"refs": [REF], "destination": "Tr\nash"}, "control characters"),
+        ("move_message", {"refs": [REF]}, "folder must be a folder name"),
+        ("set_flags", {"refs": [REF]}, "Give at least one flag"),
+        ("set_flags", {"refs": [REF], "add": ["\\Deleted"]}, "Only \\\\Seen and"),
+        ("set_flags", {"refs": [REF], "add": ["\\Draft"]}, "Only \\\\Seen and"),
+        ("set_flags", {"refs": [REF], "remove": ["$Junk"]}, "Only \\\\Seen and"),
+        ("set_flags", {"refs": [REF], "add": "\\Seen"}, "add must be a list of flags"),
+        ("set_flags", {"refs": [REF], "add": ["\\Seen"], "remove": ["\\seen"]}, "both added"),
+    ],
+)
+def test_bad_write_arguments_are_refused_before_connecting(
+    tool: str, arguments: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ToolError, match=message):
+        tools.TOOLS[tool](ORGANIZE, arguments)
+
+
+def test_write_tools_refuse_when_paused() -> None:
+    paused = Call(Settings(profile="organize", kill_switch=True), never_opened)
+    for tool, arguments in (
+        ("create_draft", {"to": ["a@example.test"]}),
+        ("move_message", {"refs": [REF], "destination": "X"}),
+        ("set_flags", {"refs": [REF], "add": ["\\Seen"]}),
+    ):
+        with pytest.raises(ToolError, match="paused"):
+            tools.TOOLS[tool](paused, arguments)
 
 
 def test_body_chars_are_clamped() -> None:
@@ -211,6 +266,8 @@ class ScriptedMailbox:
         self.failing = failing or {}
         self.status_error = status_error
         self.limits: list[int] = []
+        self.select_error: imap.ImapError | None = None
+        self.stored: list[tuple[list[int], tuple[str, ...], tuple[str, ...]]] = []
 
     def folders(self) -> list[imap.Folder]:
         return [
@@ -236,7 +293,17 @@ class ScriptedMailbox:
     def search_headers(self, _terms: object) -> list[int]:
         return sorted(self.messages)
 
-    def message(self, uid: int, limit: int) -> tuple[bytes, bool]:
+    def select_at(self, _folder: str, _validity: int) -> None:
+        if self.select_error is not None:
+            raise self.select_error
+
+    def existing(self, uids: list[int]) -> list[int]:
+        return sorted(uid for uid in uids if uid in self.messages)
+
+    def store_flags(self, uids: list[int], add: tuple[str, ...], remove: tuple[str, ...]) -> None:
+        self.stored.append((list(uids), add, remove))
+
+    def message(self, uid: int, limit: int = imap.MAX_MESSAGE_BYTES) -> tuple[bytes, bool]:
         self.limits.append(limit)
         if uid in self.failing:
             raise self.failing[uid]
@@ -311,3 +378,66 @@ def test_header_text_cant_spell_a_marker() -> None:
     assert "untrusted_email_content" not in read["headers"]["subject"]
     assert "untrusted_email_content" not in read["attachments"][0]["filename"]
     assert read["attachments_omitted"] == 0
+
+
+# Marking as read
+
+
+def organize(mailbox: ScriptedMailbox, later: Settings | None = None) -> Call:
+    settings = Settings(profile="organize")
+    return Call(
+        settings,
+        lambda: mailbox,  # type: ignore[arg-type, return-value]
+        (lambda: later) if later is not None else None,
+    )
+
+
+def test_read_message_marks_read_through_store() -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    result = tools.read_message(organize(mailbox), {"ref": REF, "mark_as_read": True})
+    assert result["marked_read"] is True
+    assert "note" not in result
+    assert mailbox.stored == [([1], ("\\Seen",), ())]
+
+
+def test_peeking_stores_nothing() -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    result = tools.read_message(organize(mailbox), {"ref": REF})
+    assert result["marked_read"] is False
+    assert mailbox.stored == []
+
+
+@pytest.mark.parametrize(
+    ("later", "reason"),
+    [
+        (Settings(profile="organize", kill_switch=True), "paused"),
+        (Settings(profile="read_only"), "Marking as read isn't allowed"),
+    ],
+)
+def test_settings_are_checked_again_before_marking(later: Settings, reason: str) -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    result = tools.read_message(organize(mailbox, later), {"ref": REF, "mark_as_read": True})
+    assert "body" in result["body"]  # the content is still returned
+    assert result["marked_read"] is False
+    assert result["note"].startswith("Nothing was marked as read")
+    assert reason in result["note"]
+    assert mailbox.stored == []
+
+
+def test_a_failed_mark_still_returns_the_thread() -> None:
+    messages = {n: b"Subject: s\r\n\r\nbody" for n in (1, 2)}
+    mailbox = ScriptedMailbox(messages)
+    mailbox.select_error = imap.StaleReferenceError(imap.STALE_REFERENCE)
+    result = tools.read_thread(organize(mailbox), {"ref": REF, "mark_as_read": True})
+    assert [item["marked_read"] for item in result["messages"]] == [False, False]
+    assert result["note"] == tools.MARK_FAILED_NOTE
+
+
+def test_only_returned_thread_messages_are_marked() -> None:
+    messages = {n: b"Subject: s\r\n\r\nbody" for n in (1, 2, 3)}
+    gone = imap.MessageNotFoundError("Message not found")
+    mailbox = ScriptedMailbox(messages, failing={2: gone})
+    result = tools.read_thread(organize(mailbox), {"ref": REF, "mark_as_read": True})
+    assert [item.get("marked_read") for item in result["messages"]] == [True, None, True]
+    assert mailbox.stored == [([1, 3], ("\\Seen",), ())]
+    assert "note" not in result
