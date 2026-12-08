@@ -1,0 +1,10 @@
+{
+  // Prose docs: one paragraph per line, so no line-length limit.
+  "config": {
+    "default": true,
+    "MD013": false,
+    "MD024": { "siblings_only": true }
+  },
+  "globs": ["**/*.md"],
+  "ignores": ["node_modules/**", "server/.venv/**", ".github/pull_request_template.md"]
+}

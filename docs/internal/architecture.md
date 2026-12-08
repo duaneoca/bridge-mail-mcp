@@ -1,0 +1,68 @@
+# Architecture
+
+Status: milestone 1 sections are current. The menu bar app (M2) and remote access (M3) sections describe the plan and are completed in those milestones.
+
+## Processes
+
+```text
+  AI client (any MCP client)
+        |
+        | stdio (M1)            Streamable HTTP on 127.0.0.1 (M3, via tunnel + OAuth)
+        v
+  +------------------------------+
+  | bridge-mail-mcp server       |   reads   settings.json  <-- written by CLI / menu bar app
+  |  transport layer             |   writes  activity.db    --> read by menu bar app
+  |  guard (every call)          |   reads   bridge-cert.pem
+  |  tools (transport-agnostic)  |   reads   Keychain (via /usr/bin/security)
+  |  imap.py (only IMAP code)    |
+  +------------------------------+
+        |
+        | IMAP over TLS (STARTTLS or implicit), pinned cert, 127.0.0.1 only
+        v
+  Proton Mail Bridge  ---->  Proton servers
+```
+
+The menu bar app is never in the request path. It writes settings, reads the activity log, and checks health. If it is closed or crashes, the server keeps running under the last saved settings.
+
+## Request flow
+
+1. The transport receives a tool call and builds a `CallContext` (transport, caller).
+2. The guard reloads `settings.json` if its modification time changed. Invalid or missing settings resolve to read-only.
+3. The guard refuses the call if the kill switch is on or the profile doesn't allow the tool.
+4. The tool runs. Any rule specific to the tool (blocked folders, allowed flags, stale references) is checked inside the tool, through `policy.py`.
+5. The guard writes one row to `calls` with the outcome and duration, and turns any exception into a plain-language error.
+
+Every registered tool is wrapped by the guard. A test enforces this.
+
+## Modules
+
+| Module | Responsibility |
+|---|---|
+| `cli.py` | `serve`, `setup`, `check`, `client-config`, `settings`, `pause`, `resume` |
+| `paths.py` | Data folder location and file paths |
+| `context.py` | `CallContext` |
+| `settings.py` | Schema validation, fail-closed loading, mtime reload, atomic writes |
+| `policy.py` | Profiles, allowed tools, move blocking, flag filtering. Pure functions, no I/O |
+| `keychain.py` | Store and read the Bridge password through `/usr/bin/security` |
+| `tls.py` | Fingerprint capture at setup, verification at connect |
+| `imap.py` | The only code that talks IMAP. Has no delete or expunge capability |
+| `mime.py` | Header decoding, body extraction, HTML to text |
+| `threads.py` | Thread reconstruction |
+| `drafts.py` | Building draft, reply, and forward messages |
+| `activity.py` | Call log, heartbeat thread, pruning |
+| `tools.py` | Tool implementations |
+| `server.py` | MCP registration, guard, filtered tool list, transports |
+
+## Why the Swift app stays out of the data path
+
+- One enforcement point. Every rule lives in Python and runs on every call, whichever client or transport made it.
+- The app can crash, be quit, or be absent (M1 has no app) without changing what the assistant can do.
+- Hard rule 10: the app never talks to IMAP or SMTP, so it never needs the password at run time beyond writing it to the Keychain.
+
+## Shared state
+
+See SPEC section 3. The schemas in `shared/` are the contract between the Python and Swift sides. The Python package carries a copy of `settings.schema.json`, and a unit test fails if the copy and `shared/` differ.
+
+## Remote access (M3)
+
+Planned. A launchd agent runs the server with the Streamable HTTP transport on `127.0.0.1`. A tunnel (Cloudflare Tunnel or Tailscale Funnel) gives it a public URL. Requests are checked as OAuth bearer tokens before any MCP handling. See SPEC section 2 and `decisions/0006-remote-access.md`.

@@ -1,0 +1,242 @@
+# Tools
+
+These are the tools bridge-mail-mcp gives your assistant. You don't call them yourself; the assistant picks them based on what you ask.
+
+There is no tool to send mail and no tool to delete mail. Those aren't switched off; they don't exist.
+
+## How messages are identified
+
+Tools that work on a specific message use a **message reference**:
+
+```json
+{ "folder": "INBOX", "uid": 4412, "uidvalidity": 1700000000 }
+```
+
+The assistant gets these from `list_recent`, `search`, and `read_thread`. If a folder changes in a way that makes old references unreliable, the tool refuses with "This message reference is out of date" instead of acting on the wrong message.
+
+## Limits
+
+- List and search tools return 25 messages by default and at most 200.
+- Message bodies come back inside a block marked as untrusted email content. Email can contain text written to trick an assistant, and the assistant is told not to follow it.
+- Images and links in emails are never loaded.
+- Reading a message never marks it as read.
+
+## Summary
+
+| Tool | What it does | Allowed in |
+|---|---|---|
+| `get_permissions` | Says what the assistant is currently allowed to do | every profile |
+| `list_folders` | Lists folders and labels with message counts | every profile |
+| `list_recent` | Lists the newest messages in a folder | every profile |
+| `search` | Finds messages by sender, recipient, subject, text, date, or flags | every profile |
+| `read_message` | Reads one message | every profile |
+| `read_thread` | Reads a whole conversation | every profile |
+| `create_draft` | Writes a draft, reply, or forward | `organize`, or `custom` with it switched on |
+| `move_message` | Moves messages to another folder | `organize`, or `custom` with it switched on |
+| `set_flags` | Marks messages read, unread, flagged, or unflagged | `organize`, or `custom` with it switched on |
+
+When the kill switch is on, every tool refuses.
+
+## `get_permissions`
+
+Returns what the assistant may do right now, so it can explain its limits to you.
+
+**Inputs:** none.
+
+**Returns:**
+
+```json
+{
+  "profile": "read_only",
+  "allowed_tools": ["get_permissions", "list_folders", "list_recent", "search", "read_message", "read_thread"],
+  "blocked_folders": ["Trash", "Spam"]
+}
+```
+
+## `list_folders`
+
+Lists every folder and label with message counts.
+
+**Inputs:** none.
+
+**Returns:**
+
+```json
+{
+  "folders": [
+    { "name": "INBOX", "special_use": null, "messages": 1520, "unseen": 12 },
+    { "name": "Trash", "special_use": "\\Trash", "messages": 40, "unseen": 0 },
+    { "name": "Labels/Family", "special_use": null, "messages": 88, "unseen": 1 }
+  ]
+}
+```
+
+In Proton Mail Bridge, folders under `Labels/` are labels, and folders under `Folders/` are your own folders.
+
+## `list_recent`
+
+Lists the newest messages in a folder, newest first. Headers only, no bodies.
+
+**Inputs:**
+
+| Name | Type | Default | Notes |
+|---|---|---|---|
+| `folder` | string | `"INBOX"` | |
+| `limit` | number | `25` | 1 to 200 |
+
+**Returns:**
+
+```json
+{
+  "messages": [
+    {
+      "ref": { "folder": "INBOX", "uid": 4412, "uidvalidity": 1700000000 },
+      "date": "2026-12-01T09:30:00-05:00",
+      "from": "Sam Example <sam@example.com>",
+      "to": ["you@proton.me"],
+      "cc": [],
+      "subject": "Lunch on Friday?",
+      "flags": ["\\Seen"],
+      "has_attachments": false
+    }
+  ]
+}
+```
+
+## `search`
+
+Finds messages in one folder. Every input is optional; the ones you give are combined, so a message must match all of them. Headers only, newest first.
+
+**Inputs:**
+
+| Name | Type | Default | Notes |
+|---|---|---|---|
+| `folder` | string | `"INBOX"` | |
+| `from_address` | string | | Matches the sender's name or address |
+| `to_address` | string | | Matches any recipient |
+| `subject` | string | | Text in the subject |
+| `body` | string | | Text in the message body |
+| `since` | date | | `YYYY-MM-DD`, on or after this date |
+| `before` | date | | `YYYY-MM-DD`, before this date |
+| `seen` | true or false | | `false` finds unread mail |
+| `flagged` | true or false | | |
+| `limit` | number | `25` | 1 to 200 |
+
+**Returns:** the same message list as `list_recent`, plus `total_matches`, the number of matches before the limit was applied.
+
+## `read_message`
+
+Reads one message. Never marks it as read.
+
+**Inputs:**
+
+| Name | Type | Default | Notes |
+|---|---|---|---|
+| `ref` | message reference | | Required |
+| `max_body_chars` | number | `20000` | Longer bodies are cut off, and `body_truncated` is `true` |
+
+**Returns:**
+
+```json
+{
+  "ref": { "folder": "INBOX", "uid": 4412, "uidvalidity": 1700000000 },
+  "headers": {
+    "date": "2026-12-01T09:30:00-05:00",
+    "from": "Sam Example <sam@example.com>",
+    "to": ["you@proton.me"],
+    "cc": [],
+    "subject": "Lunch on Friday?",
+    "message_id": "<abc123@example.com>",
+    "in_reply_to": null,
+    "references": []
+  },
+  "body": "<untrusted_email_content>\n...the message text...\n</untrusted_email_content>",
+  "body_truncated": false,
+  "attachments": [
+    { "index": 1, "filename": "menu.pdf", "content_type": "application/pdf", "size": 48213 }
+  ]
+}
+```
+
+HTML email is converted to plain text.
+
+## `read_thread`
+
+Reads every message in a conversation, oldest first. It finds related messages in the message's own folder, in Sent, and in All Mail.
+
+**Inputs:**
+
+| Name | Type | Default | Notes |
+|---|---|---|---|
+| `ref` | message reference | | Any message in the conversation |
+| `limit` | number | `50` | 1 to 200 |
+| `max_body_chars` | number | `5000` | Per message |
+
+**Returns:** `{ "messages": [ ... ] }`, each item shaped like a `read_message` result.
+
+## `create_draft`
+
+Saves a draft in your Drafts folder. It is not sent. You review it in Proton Mail and send it yourself.
+
+**Inputs:**
+
+| Name | Type | Default | Notes |
+|---|---|---|---|
+| `to` | list of addresses | `[]` | Required for a new message or a forward. For a reply, defaults to the original sender. |
+| `cc` | list of addresses | `[]` | |
+| `bcc` | list of addresses | `[]` | |
+| `subject` | string | | For replies and forwards, defaults to the original subject with `Re:` or `Fwd:` |
+| `body` | string | | Plain text |
+| `reply_to` | message reference | | Makes this a reply: threads it and quotes the original |
+| `forward` | message reference | | Makes this a forward: quotes the original. Attachments are not forwarded yet. |
+
+`reply_to` and `forward` can't be used together.
+
+**Returns:**
+
+```json
+{
+  "saved_to": "Drafts",
+  "subject": "Re: Lunch on Friday?",
+  "note": "The draft is saved in Drafts and has not been sent. Tell the user to review and send it from Proton Mail."
+}
+```
+
+## `move_message`
+
+Moves messages from one folder to another.
+
+**Inputs:**
+
+| Name | Type | Default | Notes |
+|---|---|---|---|
+| `refs` | list of message references | | 1 to 100, all from the same folder |
+| `destination` | string | | Folder name, as `list_folders` shows it |
+
+**Returns:** `{ "moved": 3, "destination": "Folders/Receipts" }`
+
+**Refused when:**
+
+- The destination is Trash or Spam, matched by the folder's role or by name, ignoring case
+- The destination is in your `move.blocked_folders` setting
+- The mail server can't move messages without deleting them
+
+**Labels:** in Proton Mail Bridge, moving a message into a folder under `Labels/` adds that label. The message stays where it was.
+
+## `set_flags`
+
+Marks messages read, unread, flagged, or unflagged.
+
+**Inputs:**
+
+| Name | Type | Default | Notes |
+|---|---|---|---|
+| `refs` | list of message references | | 1 to 100, all from the same folder |
+| `add` | list of flags | `[]` | `\Seen` and `\Flagged` only |
+| `remove` | list of flags | `[]` | `\Seen` and `\Flagged` only |
+
+`\Seen` means read. `\Flagged` means starred in Proton Mail.
+
+**Returns:** `{ "updated": 3 }`
+
+**Refused when:** any other flag is given, including `\Deleted` and `\Draft`.

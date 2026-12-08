@@ -1,0 +1,32 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+dist/
+build/
+*.egg-info/
+
+# Swift / Xcode
+app/*.xcodeproj/
+xcuserdata/
+DerivedData/
+.build/
+
+# Local state and secrets: never commit
+.env
+.env.*
+*.pem
+!server/tests/fixtures/**/*.pem
+settings.local.json
+.claude/settings.local.json

@@ -1,0 +1,57 @@
+# Security review
+
+Every PR gets a general code review. PRs that touch a sensitive path also get a security review by a different model from the one that wrote the code, plus a line-by-line read by the owner.
+
+## Sensitive paths
+
+A PR touching any of these needs the security review:
+
+- `server/src/bridge_mail_mcp/imap.py`
+- `server/src/bridge_mail_mcp/tls.py`
+- `server/src/bridge_mail_mcp/keychain.py`
+- `server/src/bridge_mail_mcp/settings.py`
+- `server/src/bridge_mail_mcp/policy.py`
+- `server/src/bridge_mail_mcp/server.py` (the guard and tool registration)
+- `server/src/bridge_mail_mcp/activity.py`
+- `server/src/bridge_mail_mcp/tools.py` when it changes what a tool can reach
+- `shared/settings.schema.json`
+- `server/tests/security/` (weakening a security test is a security change)
+- From M3: everything under `server/src/bridge_mail_mcp/http/` and `server/src/bridge_mail_mcp/auth/`
+- From M2: any Swift code that writes settings, writes the Keychain, or edits MCP client configs
+- `.github/workflows/` and dependency changes in `server/pyproject.toml` or `server/uv.lock`
+
+## Reviewer
+
+- **Model:** Fable 5.2 (`claude-fable-5-2`). The code is written by Opus 5.5; using a different model avoids shared blind spots.
+- **Run as:** a separate agent that has not seen the author's reasoning.
+- **Given:** the PR diff, the hard rules from CLAUDE.md, SPEC section 6, and the checklist below. Not given: the author's explanation of why the code is safe.
+- **Output:** findings posted as a PR comment, each with file, line, the rule at risk, and a concrete failure scenario. The author fixes each finding or answers it in the PR before the owner reviews.
+
+## Checklist
+
+The reviewer answers each question for the diff.
+
+1. **Delete.** Can any path set `\Deleted`, call EXPUNGE, or remove a message by other means (for example COPY then delete)?
+2. **Send.** Can any path send mail, open SMTP, or put mail somewhere Proton will send it?
+3. **Trash and Spam.** Can a move reach Trash or Spam by name, special-use attribute, case change, path trick, or Unicode lookalike?
+4. **Enforcement.** Does every tool go through the guard? Is any check done only at tool-list time?
+5. **Fail closed.** Does any error, missing field, or unexpected type in settings produce anything more permissive than read-only?
+6. **Secrets.** Can the Bridge password reach a log, an exception message, a tool result, argv, an environment variable, or a file?
+7. **TLS.** Is the pin checked before LOGIN on every connection? Is there any path that connects without the check?
+8. **Untrusted input.** Can text from an email (headers, body, filenames, folder names) change server behavior, escape the untrusted block, or inject into IMAP commands or file paths?
+9. **Resource limits.** Can a hostile message or request cause unbounded memory, CPU, or time use?
+10. **Logging.** Does anything new write bodies, attachments, or (when disabled) subjects to `activity.db` or `server.log`?
+11. **Dependencies and CI.** Does a new dependency or workflow change add network access, secrets exposure, or unpinned code?
+12. **Remote (M3).** Is every request authenticated before MCP handling? Are issuer, audience, expiry, signature, and subject all checked? Can `remote.max_profile` be exceeded?
+
+## PR description requirements
+
+A PR touching a sensitive path states:
+
+- Which hard rules the change could affect
+- Which tests prove they still hold
+- The security review findings and how each was handled
+
+## Before M3 ships
+
+The remote access and authentication code gets an independent review, by a person outside the project if possible, before `v0.3.0`.

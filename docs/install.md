@@ -1,0 +1,168 @@
+# Install bridge-mail-mcp
+
+This guide takes you from "I have a Mac and a Proton plan" to "my assistant listed my mail folders." It takes about 15 minutes.
+
+This is the manual install for milestone 1. It needs a few terminal commands, and each one is given in full, ready to copy. A later release replaces these steps with a menu bar app.
+
+## Before you start
+
+You need:
+
+- A Mac
+- A paid Proton Mail plan
+- [Proton Mail Bridge](https://proton.me/mail/bridge) installed, open, and signed in to your Proton account
+- An AI app that supports MCP servers. This guide uses Claude Desktop as the example, and shows the generic settings for any other app.
+
+To open Terminal: press Command and Space, type `Terminal`, and press Return. Paste each command below into Terminal and press Return.
+
+## Step 1: find your Bridge mailbox details
+
+Bridge creates a separate password for mail apps. It is not your Proton account password.
+
+1. Open Proton Mail Bridge.
+2. Select your account, then open its mailbox details (IMAP settings).
+3. Keep this window open. You need the **username**, **password**, **port**, and **security** shown under IMAP.
+
+The usual values are host `127.0.0.1`, port `1143`, and security `STARTTLS`.
+
+## Step 2: install uv
+
+uv is a small tool that installs Python and this server's other parts for you. It doesn't change your system Python.
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+When it finishes, close Terminal and open it again so it picks up the new command.
+
+## Step 3: download bridge-mail-mcp
+
+```bash
+git clone https://github.com/duaneoca/bridge-mail-mcp.git ~/bridge-mail-mcp
+```
+
+If your Mac asks to install the command line developer tools, click **Install**, wait for it to finish, and run the command again.
+
+Then install the server:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv sync
+```
+
+## Step 4: connect it to Bridge
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
+```
+
+Setup asks you for:
+
+1. **Bridge username.** Copy it from the Bridge window.
+2. **Host, port, and security.** Press Return to accept the usual values, or type the ones Bridge shows.
+3. **Bridge password.** Copy it from the Bridge window and paste it when asked. Nothing appears while you paste; that is normal. Setup stores it in your Mac's Keychain. It is never saved to a file.
+4. **Certificate check.** Setup connects to Bridge and shows its certificate fingerprint, a long string of letters and numbers. Bridge runs on your own Mac, so this connection never leaves your computer. Type `yes` to trust it. From then on, bridge-mail-mcp refuses to connect if that certificate changes.
+
+Setup also creates your settings file. New installs start **read-only**: the assistant can read and search, but can't write drafts or move anything.
+
+## Step 5: check that everything works
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp check
+```
+
+Every line should say `OK`. If one doesn't, it tells you what to fix. The [troubleshooting guide](troubleshooting.md) has more detail.
+
+## Step 6: add it to your AI app
+
+Print the settings your AI app needs:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp client-config
+```
+
+It prints something like this, with your own home folder in the path:
+
+```json
+{
+  "mcpServers": {
+    "bridge-mail-mcp": {
+      "command": "/Users/you/bridge-mail-mcp/server/.venv/bin/bridge-mail-mcp",
+      "args": ["serve"]
+    }
+  }
+}
+```
+
+### Claude Desktop
+
+1. Back up your current Claude Desktop settings:
+
+   ```bash
+   cp ~/Library/Application\ Support/Claude/claude_desktop_config.json ~/Library/Application\ Support/Claude/claude_desktop_config.backup.json
+   ```
+
+   If this says "No such file or directory," you have no settings yet, and there is nothing to back up.
+
+2. In Claude Desktop, open **Settings**, then **Developer**, then click **Edit Config**. This opens the settings file in a text editor.
+3. Add the server:
+   - If the file is empty or contains only `{}`, replace everything with what `client-config` printed.
+   - If the file already has an `"mcpServers"` section, add the `"bridge-mail-mcp": { ... }` block inside it, with a comma between it and the entry before it. Don't remove the other entries.
+4. Save the file, then quit Claude Desktop completely (Claude menu, **Quit**) and open it again.
+
+If Claude Desktop shows an error about the settings file after restarting, restore the backup:
+
+```bash
+cp ~/Library/Application\ Support/Claude/claude_desktop_config.backup.json ~/Library/Application\ Support/Claude/claude_desktop_config.json
+```
+
+### Any other MCP app
+
+bridge-mail-mcp is a standard MCP server using the stdio transport. In your app's MCP settings, add a server with:
+
+- **Name:** `bridge-mail-mcp`
+- **Command:** the `command` path that `client-config` printed
+- **Arguments:** `serve`
+
+## Step 7: try it
+
+Ask your assistant:
+
+> What folders do I have in my mail?
+
+It should list your Proton folders and labels. Then try:
+
+> Show me my five most recent emails.
+
+## Next steps
+
+- To let the assistant write drafts and organize mail, see [configuration](configuration.md#profiles).
+- To pause all access at once, see [the kill switch](configuration.md#pause-everything).
+- To see every tool and what it does, see [tools](tools.md).
+
+## Keep your setup safe
+
+- Don't give an AI app file access to `~/Library/Application Support/BridgeMailMCP`, or a terminal, on the same Mac account. An AI with that access could change its own permissions.
+- If Bridge updates and bridge-mail-mcp reports that the certificate changed, follow the fix in [troubleshooting](troubleshooting.md#bridges-certificate-changed).
+
+## Update
+
+```bash
+cd ~/bridge-mail-mcp && git pull && cd server && uv sync
+```
+
+Then restart your AI app.
+
+## Uninstall
+
+1. Remove the `bridge-mail-mcp` entry from your AI app's settings and restart the app.
+2. Delete the files and the stored password:
+
+   ```bash
+   rm -rf ~/bridge-mail-mcp ~/Library/Application\ Support/BridgeMailMCP
+   ```
+
+   ```bash
+   security delete-generic-password -s bridge_mail_mcp
+   ```
+
+3. Optional: remove uv by following [uv's uninstall instructions](https://docs.astral.sh/uv/getting-started/installation/#uninstallation).
