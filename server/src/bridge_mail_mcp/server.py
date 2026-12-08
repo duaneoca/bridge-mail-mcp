@@ -215,8 +215,9 @@ class Guard:
         try:
             return Outcome(result=handler(call, args))
         except RefusedError as exc:
-            _log.debug("%s: refused (%s)", tool, exc.code)
-            return Outcome(error=str(exc), refused=exc.code)
+            # The activity log checks the code; anything that isn't one is stored as an error.
+            code = vars(exc).get("code")
+            return Outcome(error=str(exc), refused=code if isinstance(code, str) else "")
         except ToolError as exc:
             return Outcome(error=str(exc))
         except Exception as exc:  # noqa: BLE001 - the client gets a fixed sentence instead

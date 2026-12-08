@@ -738,12 +738,12 @@ def move_message(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
     source = refs[0]
     with _bridge(call) as mailbox:
         destination = _listed_folder(_run(mailbox.folders), wanted)
+        call.audit.folder = destination.name  # as IMAP listed it, even if the move is refused
         # The policy sees the folder's own LIST entry, never the text the assistant sent.
         refusal = policy.check_move_destination(
             destination.name, destination.flags, call.settings.blocked_folders
         )
         if refusal is not None:
-            call.audit.folder = destination.name
             raise RefusedError(refusal)
         if not destination.selectable:
             raise ToolError(NOT_A_FOLDER_FOR_MAIL)
@@ -755,7 +755,6 @@ def move_message(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
         present = _run(mailbox.existing, [ref.uid for ref in refs])
         _still_allowed(call, "move_message", args)
         _run(mailbox.move, present, destination)
-    call.audit.folder = destination.name
     _count_changes(call.audit, present, refs)
     return _changed("moved", present, refs) | {"destination": destination.name}
 

@@ -302,6 +302,36 @@ def test_a_refusal_inside_a_tool_is_logged_as_refused(world: World) -> None:
     )
 
 
+def test_a_refusal_after_the_settings_changed_is_logged_without_a_folder(world: World) -> None:
+    world.write(replace(DEFAULT_SETTINGS, account=ACCOUNT, profile="organize"))
+    paused = policy.Refusal("paused", policy.PAUSED)
+    world.spy.raises = RefusedError(paused, "Nothing was changed: ")
+    outcome = world.guard.run("set_flags", {"refs": [], "add": ["\\Seen"]})
+    assert outcome.error == f"Nothing was changed: {policy.PAUSED}"
+    [row] = world.rows()
+    assert (row["allowed"], row["reason"], row["outcome"], row["folder"]) == (
+        0,
+        "paused",
+        "refused",
+        None,
+    )
+
+
+@pytest.mark.parametrize("code", ["missing", "Moving to Trash", 7, ""])
+def test_a_refusal_with_a_bad_code_is_logged_as_an_error(world: World, code: object) -> None:
+    world.write(replace(DEFAULT_SETTINGS, account=ACCOUNT, profile="organize"))
+    refused = RefusedError(policy.Refusal("trash_or_spam", policy.TRASH_OR_SPAM))
+    if code == "missing":
+        del refused.code
+    else:
+        refused.code = code  # type: ignore[assignment]
+    world.spy.raises = refused
+    outcome = world.guard.run("move_message", {"refs": [], "destination": "Trash"})
+    assert outcome.error == policy.TRASH_OR_SPAM
+    [row] = world.rows()
+    assert (row["allowed"], row["reason"], row["outcome"]) == (1, None, "error")
+
+
 def test_unexpected_errors_are_described_only_in_server_log(
     world: World, caplog: pytest.LogCaptureFixture
 ) -> None:

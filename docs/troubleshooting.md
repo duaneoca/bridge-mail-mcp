@@ -308,7 +308,7 @@ The activity log was reopened while a tool call was running, usually because ano
 
 ### Activity log row: a refusal had no valid reason code
 
-A tool refused a call but didn't give a refusal code, which is a bug in bridge-mail-mcp. The call was still refused, and its row is marked `error` instead of `refused`. Please [report it](https://github.com/duaneoca/bridge-mail-mcp/issues), with the lines around it in `server.log`.
+The line in `server.log` starts with the row's number. A tool refused a call but didn't give a refusal code, which is a bug in bridge-mail-mcp. The call was still refused, and its row is marked `error` instead of `refused`. Please [report it](https://github.com/duaneoca/bridge-mail-mcp/issues), with the lines around it in `server.log`.
 
 ### Couldn't remove old activity log rows
 
