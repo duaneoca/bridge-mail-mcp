@@ -217,23 +217,35 @@ Full write-up goes in `docs/threat-model.md`. The short version:
 
 ## 7. Activity log
 
-`activity.db` tables (schema in `shared/activity.sql`):
+`activity.db` tables (schema in `shared/activity.sql`, with a packaged copy and a test that they match; `PRAGMA user_version` is the format version, now 1):
 
-- `calls`: id, timestamp, transport, caller, tool, allowed (bool), reason (if rejected), folder, uid count, subject (only when enabled), result summary, duration_ms
-- `heartbeat`: single row, last_seen timestamp, server version, pid, transport, Bridge reachable (bool)
+- `calls`: id, started_at, transport, caller, tool, allowed, reason, is_write, folder, message_count, subject (only when enabled), outcome (`ok`, `refused`, `error`, or empty while running), summary, duration_ms
+- `heartbeat`: one row per running server process, keyed by pid: started_at, last_seen, version, transport, settings_state (`ok`, `paused`, `missing`, `invalid`), profile, bridge_reachable, bridge_checked_at
 
-The heartbeat is updated every 2 seconds by a background thread, so an idle server still shows as alive. Bridge reachability is a TCP connect to the IMAP port, not a login.
+Times are UTC text such as `2026-12-07T14:03:22.125Z`, so they sort as text.
 
-The log never stores message bodies or attachment contents. Subjects are off by default (`activity.include_subjects`), because the activity log is readable by any local process. Rows older than 30 days are pruned at startup.
+Writing calls (see `decisions/0009-log-before-acting.md`):
+
+- The guard writes the call's row before the tool runs. If that write fails, the call is refused, so nothing happens that isn't logged. The row is completed afterwards with the outcome, a short count-style summary, and the duration; a failure there is logged to `server.log`, because the tool has already run.
+- A refused call is written complete, with outcome `refused`.
+- `reason` holds a refusal code such as `trash_or_spam`, never free text. Text from outside the server (caller, tool name, folder, subject, summary) is escaped and capped: 200, 100, 512, 200, and 200 characters.
+- `is_write` is 1 for `create_draft`, `move_message`, `set_flags`, and reads with `mark_as_read: true`.
+
+The heartbeat thread runs every 2 seconds, so an idle server still shows as alive. Each tick it re-reads the settings, writes its row, sends `tools/list_changed` when the allowed tools change, and logs to `server.log` when the settings become invalid, paused, or valid again, with the reason. Bridge reachability is a TCP connect to the IMAP port, not a login, at most every 10 seconds, and only when an account is set up and the settings are usable. A server removes its row when it stops cleanly; at startup, rows whose process is gone are removed. Two MCP clients each run their own server, so each has its own row.
+
+The database is created with mode 0600 in the 0700 data folder, in WAL mode so the app can read while the server writes. A database SQLite can't read is renamed to `activity.db.damaged-<time>` and a new one is started. A database with a different format version is not touched, and the server can't log calls, so it refuses them.
+
+The log never stores message bodies, attachment contents, passwords, or the text of settings problems. Subjects are off by default (`activity.include_subjects`), because the activity log is readable by any process running as the user. Rows older than 30 days are pruned at startup.
+
+`logs/server.log` is mode 0600, rotated at 1 MB with 3 old copies. Nothing is ever written to stdout except the MCP protocol; warnings also go to stderr, which MCP clients keep in their own logs.
 
 ## 8. Menu bar app
 
 ### Status icon
 
 - Green: heartbeat fresh, Bridge reachable, cert valid
-- Yellow: read-only or paused, or a call was rejected in the last few minutes
-- Red also covers a locked server: settings missing (not set up) or invalid, so every tool refuses
-- Red: no heartbeat (MCP client closed or server crashed), Bridge unreachable, or cert mismatch
+- Yellow: read-only or paused (`settings_state` is `paused`), or a call was rejected in the last few minutes
+- Red: no fresh heartbeat row (MCP client closed or server crashed), Bridge unreachable, cert mismatch, or a locked server (`settings_state` is `missing` or `invalid`, so every tool refuses)
 
 ### Window
 
@@ -287,6 +299,7 @@ CI cannot run Bridge. The docs state what CI covers and what the manual checklis
 | Subjects in activity log | Off by default | this section |
 | HTML to text and dependency licenses | Python's built-in HTML parser; runtime dependencies permissive or MPL-2.0 only | `decisions/0007-html-to-text-and-licenses.md` |
 | Bad or missing settings | Every tool refuses, rather than falling back to read-only | `decisions/0008-lock-on-bad-settings.md` |
+| Activity log writes | Written before the tool runs; refuse the call if it can't be written. One heartbeat row per server process | `decisions/0009-log-before-acting.md` |
 
 ### Open
 

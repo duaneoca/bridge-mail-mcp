@@ -156,6 +156,22 @@ cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp resume
 
 The assistant tried a tool that your profile doesn't allow. That's working as designed. If you want to allow it, change the profile. See [profiles](configuration.md#profiles).
 
+## Activity log
+
+These appear in `logs/server.log`, and in your MCP client's log for this server.
+
+### The activity log was damaged. It was set aside and a new one started
+
+SQLite couldn't read `activity.db`, so bridge-mail-mcp renamed it to `activity.db.damaged-` plus the date and time and started a new, empty log. Nothing else changed. Earlier entries are in the damaged copy; you can delete it once you no longer need them.
+
+### The activity log was made by a different version of bridge-mail-mcp
+
+`activity.db` comes from a newer or older version of bridge-mail-mcp, so this version leaves it alone. Because it can't log calls, it refuses them. Update bridge-mail-mcp to the latest version. If you don't need the old entries, quit your MCP client, move `activity.db` out of the data folder, and start the client again:
+
+```bash
+mv ~/Library/Application\ Support/BridgeMailMCP/activity.db ~/Desktop/old-activity.db
+```
+
 ## Tool refusals
 
 These come back to the assistant, which should pass them on to you.

@@ -30,7 +30,7 @@ The menu bar app is never in the request path. It writes settings, reads the act
 2. The guard reads `settings.json` and re-parses it if its bytes changed. Invalid or missing settings lock the server: every tool refuses.
 3. The guard asks `policy.required_permissions(tool, args)`, because some arguments need extra permission (`mark_as_read` needs `set_flags`). Before the handler runs, it refuses the call if the settings are locked (checked first), the kill switch is on, or any required permission is missing.
 4. The tool runs. Any rule specific to the tool (blocked folders, allowed flags, stale references) is checked inside the tool, through `policy.py`.
-5. The guard writes one row to `calls` with the outcome and duration, and turns any exception into a plain-language error.
+5. The guard completes the call's row in `calls` with the outcome and duration, and turns any exception into a plain-language error. The row itself was written before the handler ran; if that write failed, the call was refused (decision 0009).
 
 Every registered tool is wrapped by the guard. A test enforces this.
 
@@ -41,7 +41,7 @@ Every registered tool is wrapped by the guard. A test enforces this.
 | `cli.py` | The commands in SPEC section 3: `serve`, `setup`, `check`, `client-config`, `settings` subcommands, `pause`, `resume` |
 | `paths.py` | Data folder location and file paths |
 | `context.py` | `CallContext` |
-| `settings.py` | Schema validation, fail-closed loading, mtime reload, atomic writes |
+| `settings.py` | Schema validation, fail-closed loading, reload when the file's bytes change, atomic writes, the writers' lock |
 | `policy.py` | Profiles, `required_permissions(tool, args)`, move blocking, flag filtering. Pure functions, no I/O |
 | `keychain.py` | Store and read the Bridge password through `/usr/bin/security`. Writes let `security` prompt on the terminal, so the password never appears in argv |
 | `tls.py` | Fingerprint capture at setup, verification at connect |
@@ -49,7 +49,8 @@ Every registered tool is wrapped by the guard. A test enforces this.
 | `mime.py` | Header decoding, body extraction, HTML to text |
 | `threads.py` | Thread reconstruction |
 | `drafts.py` | Building draft, reply, and forward messages |
-| `activity.py` | Call log, heartbeat thread (also polls the settings file and triggers `tools/list_changed`), pruning |
+| `activity.py` | Call log (written before each tool runs), per-process heartbeat thread (also re-reads settings, triggers `tools/list_changed`, and logs settings changes), Bridge reachability probe, pruning |
+| `logs.py` | `server.log` setup: private, rotating, never stdout |
 | `tools.py` | Tool implementations |
 | `server.py` | MCP registration, guard, filtered tool list, transports |
 

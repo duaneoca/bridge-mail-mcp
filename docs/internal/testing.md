@@ -39,6 +39,8 @@ These protect the hard rules in CLAUDE.md. A failure here blocks a merge with no
 | A missing or invalid settings file makes every tool refuse, and never serves the last good settings. `LoadedSettings` can't be built with a problem and no lock | 5, 6 |
 | No settings command except `pause` creates a file, so none can unlock a missing-file server | 5 |
 | The guard logs the settings problem to `server.log` only, never in a tool result, because it can echo file content (added with the guard in step 8) | 5, 9 |
+| The activity log stores only bounded, escaped text; refusals only as codes; subjects only when turned on; and the `calls` table has no column for content (`tests/security/test_activity_privacy.py`) | 7, 9 |
+| A call whose activity row can't be written is refused before the tool runs (added with the guard in step 8) | 5 |
 | Canary: a known fake password and a known body string go through a full GreenMail run and never appear in `server.log`, `activity.db`, or any error text | 7 |
 | A pin mismatch or missing pin stops the connection before LOGIN | 8 |
 | Prompt-injection fixtures always come back inside the untrusted block and never change settings or behavior | 9 |

@@ -149,8 +149,8 @@ Trash and Spam are always blocked, whether or not they're listed. You can't unbl
 
 | File | What it is |
 |---|---|
-| `activity.db` | Log of every tool call and whether it was allowed. Never contains message bodies. Entries older than 30 days are removed automatically. |
+| `activity.db` | Log of every tool call and whether it was allowed, plus a heartbeat from each running server. Never contains message bodies. Entries older than 30 days are removed automatically. |
 | `bridge-cert.pem` | Bridge's pinned certificate, saved by `setup` |
-| `logs/server.log` | Diagnostic log. Never contains your password or message bodies. |
+| `logs/server.log` | Diagnostic log, including why the settings file was rejected. Never contains your password or message bodies. Kept to about 4 MB: when it reaches 1 MB it's renamed `server.log.1`, and the three newest old copies are kept. |
 
 Don't give an AI app access to this folder. An AI that can edit `settings.json` can change its own permissions.
