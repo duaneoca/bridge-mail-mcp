@@ -1,0 +1,212 @@
+from dataclasses import replace
+from typing import Any
+
+import pytest
+
+from bridge_mail_mcp import policy
+from bridge_mail_mcp.policy import (
+    READ_ONLY_TOOLS,
+    SHIPPED_TOOLS,
+    Refusal,
+    allowed_tools,
+    check_call,
+    check_flag_change,
+    check_move_destination,
+    clamp_limit,
+    is_always_blocked_name,
+    normalize_flags,
+    required_permissions,
+)
+from bridge_mail_mcp.settings import DEFAULT_SETTINGS, Settings
+
+READ_ONLY = DEFAULT_SETTINGS
+ORGANIZE = replace(DEFAULT_SETTINGS, profile="organize")
+PAUSED = replace(ORGANIZE, kill_switch=True)
+
+
+def custom(*tools: str) -> Settings:
+    return replace(DEFAULT_SETTINGS, profile="custom", enabled_tools=frozenset(tools))
+
+
+# allowed_tools
+
+
+def test_read_only_allows_only_read_tools() -> None:
+    assert allowed_tools(READ_ONLY) == READ_ONLY_TOOLS
+
+
+def test_organize_allows_every_shipped_tool() -> None:
+    assert allowed_tools(ORGANIZE) == SHIPPED_TOOLS
+
+
+def test_paused_allows_nothing() -> None:
+    assert allowed_tools(PAUSED) == frozenset()
+
+
+def test_custom_adds_only_enabled_write_tools() -> None:
+    assert allowed_tools(custom("create_draft")) == READ_ONLY_TOOLS | {"create_draft"}
+
+
+def test_custom_never_enables_unshipped_or_unknown_tools() -> None:
+    allowed = allowed_tools(custom("download_attachment", "delete_message", "send_mail"))
+    assert allowed == READ_ONLY_TOOLS
+
+
+# required_permissions
+
+
+def test_plain_read_needs_only_the_tool() -> None:
+    assert required_permissions("read_message", {}) == {"read_message"}
+    assert required_permissions("read_thread", {"mark_as_read": False}) == {"read_thread"}
+
+
+@pytest.mark.parametrize("tool", ["read_message", "read_thread"])
+def test_mark_as_read_needs_set_flags(tool: str) -> None:
+    assert required_permissions(tool, {"mark_as_read": True}) == {tool, "set_flags"}
+
+
+def test_mark_as_read_on_other_tools_is_ignored() -> None:
+    assert required_permissions("search", {"mark_as_read": True}) == {"search"}
+
+
+@pytest.mark.parametrize("value", ["true", 1, 0, None, [], {}])
+def test_mark_as_read_must_be_a_real_boolean(value: Any) -> None:
+    with pytest.raises(TypeError):
+        required_permissions("read_message", {"mark_as_read": value})
+
+
+# check_call
+
+
+def test_kill_switch_wins_over_everything() -> None:
+    refusal = check_call(PAUSED, "read_message", {"mark_as_read": "bad"})
+    assert refusal == Refusal("paused", policy.PAUSED)
+    assert check_call(PAUSED, "no_such_tool", {}) == Refusal("paused", policy.PAUSED)
+
+
+def test_unknown_tool_is_refused() -> None:
+    refusal = check_call(ORGANIZE, "delete_message", {})
+    assert refusal is not None
+    assert refusal.code == "unknown_tool"
+
+
+def test_unshipped_tool_is_refused_even_when_switched_on() -> None:
+    refusal = check_call(custom("download_attachment"), "download_attachment", {})
+    assert refusal is not None
+    assert refusal.code == "unknown_tool"
+
+
+def test_bad_mark_as_read_is_refused() -> None:
+    refusal = check_call(ORGANIZE, "read_message", {"mark_as_read": "true"})
+    assert refusal == Refusal("bad_argument", policy.MARK_AS_READ_NOT_BOOLEAN)
+
+
+def test_allowed_call_passes() -> None:
+    assert check_call(READ_ONLY, "search", {}) is None
+    assert check_call(ORGANIZE, "read_message", {"mark_as_read": True}) is None
+    assert check_call(custom("set_flags"), "read_thread", {"mark_as_read": True}) is None
+
+
+def test_write_tool_refused_in_read_only() -> None:
+    refusal = check_call(READ_ONLY, "move_message", {})
+    assert refusal is not None
+    assert refusal.code == "not_allowed"
+    assert "(read_only)" in refusal.message
+
+
+@pytest.mark.parametrize("settings", [READ_ONLY, custom(), custom("create_draft")])
+def test_mark_as_read_refused_without_set_flags(settings: Settings) -> None:
+    refusal = check_call(settings, "read_message", {"mark_as_read": True})
+    assert refusal == Refusal("mark_as_read_not_allowed", policy.MARK_AS_READ_NOT_ALLOWED)
+
+
+# check_move_destination
+
+
+@pytest.mark.parametrize("flag", ["\\Trash", "\\Junk", "\\TRASH", "\\junk"])
+def test_special_use_trash_and_junk_are_blocked(flag: str) -> None:
+    refusal = check_move_destination("Archive Of Things", ["\\HasNoChildren", flag], [])
+    assert refusal == Refusal("trash_or_spam", policy.TRASH_OR_SPAM)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Trash",
+        "trash",
+        "TRASH",
+        " Spam ",
+        "Spam/",
+        "Junk",
+        "Folders/Trash",
+        "INBOX.Spam",
+        "Deleted Items",
+        "\uff34rash",
+    ],
+)
+def test_trash_and_spam_names_are_blocked(name: str) -> None:
+    refusal = check_move_destination(name, [], [])
+    assert refusal == Refusal("trash_or_spam", policy.TRASH_OR_SPAM)
+
+
+def test_user_blocked_folder_is_refused_case_insensitively() -> None:
+    refusal = check_move_destination("folders/taxes", [], ["Folders/Taxes"])
+    assert refusal == Refusal("folder_blocked", policy.FOLDER_BLOCKED)
+
+
+def test_ordinary_folder_is_allowed() -> None:
+    assert (
+        check_move_destination("Folders/Receipts", ["\\HasNoChildren"], ["Folders/Taxes"]) is None
+    )
+    assert check_move_destination("Archive", ["\\Archive"], []) is None
+
+
+def test_always_blocked_names() -> None:
+    assert is_always_blocked_name("Spam")
+    assert is_always_blocked_name("Folders/trash")
+    assert not is_always_blocked_name("Folders/Taxes")
+
+
+# flags
+
+
+def test_flags_are_canonicalized_and_deduplicated() -> None:
+    assert normalize_flags(["\\seen", "\\SEEN", "\\Flagged"]) == ("\\Seen", "\\Flagged")
+
+
+@pytest.mark.parametrize("flag", ["\\Deleted", "\\Draft", "\\Answered", "$Label1", "Seen", 7])
+def test_other_flags_are_refused(flag: Any) -> None:
+    assert normalize_flags([flag]) == Refusal("flag_not_allowed", policy.ONLY_SEEN_AND_FLAGGED)
+
+
+def test_flag_change_ok() -> None:
+    assert check_flag_change(["\\Seen"], ["\\flagged"]) == (("\\Seen",), ("\\Flagged",))
+
+
+def test_flag_change_refuses_bad_add_or_remove() -> None:
+    assert isinstance(check_flag_change(["\\Deleted"], []), Refusal)
+    assert isinstance(check_flag_change([], ["\\Deleted"]), Refusal)
+
+
+def test_flag_change_needs_something() -> None:
+    assert check_flag_change([], []) == Refusal("no_flags", policy.NO_FLAGS_GIVEN)
+
+
+# limits
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, 25), (1, 1), (25, 25), (200, 200), (0, 1), (-5, 1), (201, 200), (10**9, 200)],
+)
+def test_limit_is_clamped(value: Any, expected: int) -> None:
+    assert clamp_limit(value) == expected
+
+
+def test_limit_default_can_vary() -> None:
+    assert clamp_limit(None, default=50) == 50
+
+
+@pytest.mark.parametrize("value", [True, "10", 2.5])
+def test_limit_wrong_type_is_refused(value: Any) -> None:
+    assert clamp_limit(value) == Refusal("bad_argument", policy.LIMIT_NOT_NUMBER)

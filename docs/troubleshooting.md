@@ -76,6 +76,18 @@ The settings file has a mistake. The server keeps working, read-only, until it's
 - If the problem is in the `account` section, the assistant can't read mail either. Run `uv run bridge-mail-mcp setup` again to rewrite it.
 - To fix it with commands instead, use `uv run bridge-mail-mcp settings show` to see what was read, then set each value again with the `settings` commands.
 
+### Settings file is invalid, so it wasn't changed
+
+A `settings` command found a mistake in the settings file and left it alone. Fix the mistake (see [configuration](configuration.md)), or run setup again to write a fresh file. To stop all access while you sort it out, `uv run bridge-mail-mcp pause` works even with a broken file.
+
+### Unknown tool
+
+You named a tool that `settings tool` can't switch. The tools you can switch are `create_draft`, `move_message`, and `set_flags`.
+
+### Trash and Spam are always blocked and can't be unblocked
+
+That's a fixed rule. See [move](configuration.md#move) for the full list of always-blocked names.
+
 ### bridge-mail-mcp is paused by the user
 
 The kill switch is on, so every tool refuses.
@@ -123,6 +135,22 @@ The message was moved or deleted (by you, in Proton Mail) since the assistant li
 ### This mail server can't move messages without deleting them, so moving is turned off
 
 The server didn't advertise the IMAP MOVE feature. bridge-mail-mcp never deletes mail, so it won't move messages any other way. Proton Mail Bridge supports MOVE, so this should only happen with a different mail server.
+
+### Give at least one flag to add or remove
+
+The assistant called `set_flags` without saying what to change. It should try again with a flag.
+
+### mark_as_read must be true or false
+
+The assistant sent something other than `true` or `false` for `mark_as_read`. Nothing was read or changed. It should try again.
+
+### limit must be a whole number
+
+The assistant sent a limit that isn't a number. Numbers that are too big or too small are adjusted automatically; only the wrong kind of value is refused.
+
+### There is no tool named
+
+The assistant tried a tool that doesn't exist, such as a delete or send tool. bridge-mail-mcp has no such tools.
 
 ### Reply and forward can't be combined
 

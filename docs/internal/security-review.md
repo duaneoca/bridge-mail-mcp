@@ -11,6 +11,7 @@ A PR touching any of these needs the security review:
 - `server/src/bridge_mail_mcp/keychain.py`
 - `server/src/bridge_mail_mcp/settings.py`
 - `server/src/bridge_mail_mcp/policy.py`
+- `server/src/bridge_mail_mcp/cli.py` (it writes settings)
 - `server/src/bridge_mail_mcp/server.py` (the guard and tool registration)
 - `server/src/bridge_mail_mcp/activity.py`
 - `server/src/bridge_mail_mcp/tools.py` when it changes what a tool can reach

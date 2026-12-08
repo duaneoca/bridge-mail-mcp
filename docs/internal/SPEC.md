@@ -80,7 +80,10 @@ Rules:
 
 - Every writer writes `settings.json` atomically (write to a temp file in the same folder, then rename).
 - The server reloads settings when the file's modification time changes, checked at the start of every tool call.
-- Both sides validate against `shared/settings.schema.json`. The server treats a validation failure as read-only and logs why. Writers refuse to save an invalid file.
+- Both sides validate against `shared/settings.schema.json`. The server treats a validation failure as read-only and logs why. Writers refuse to save an invalid file. The Python package carries a copy of the schema, and a test fails if the two differ.
+- Parsing is strict: files over 64 KB, non-UTF-8 text, duplicate keys, `NaN` or `Infinity`, unknown keys, and wrong types (`1` for `true`, `"1143"` for a port) all make the file invalid.
+- From an invalid file, the server keeps only what can't grant anything: `kill_switch: true` (if the file is a JSON object containing it) and the `account` block (if that block on its own is valid). Everything else falls back to the read-only defaults.
+- Settings commands refuse to edit an invalid file, except `pause`, which must always work. It moves the invalid file aside as `settings.json.invalid-<time>` and writes a valid, paused, read-only file that keeps the account.
 - The data folder must never be one the user connects to an AI as a working folder. The install guide and threat model say so.
 
 ### Command line
@@ -172,7 +175,7 @@ There is no delete tool and no general send tool. These are not disabled; they d
 - Tool descriptions tell the assistant to peek by default and use `mark_as_read` only when the user asks.
 - `create_draft` accepts any recipient, because a draft does nothing until a person sends it. The result tells the assistant to tell the user where the draft is. Forwarding quotes the original inline; forwarding attachments is deferred past M1.
 - `move_message` uses IMAP `UID MOVE` only. If the server does not advertise the MOVE capability, the tool refuses. It never falls back to copy plus delete.
-- `move_message` resolves the destination by IMAP special-use attribute (`\Trash`, `\Junk`) and by name, case-insensitively. A match against either is rejected. The user can add folders to `blocked_folders` but cannot remove Trash or Spam.
+- `move_message` resolves the destination by IMAP special-use attribute (`\Trash`, `\Junk`) and by name. Names are compared after Unicode compatibility folding and case folding, against the whole name and its last segment (after `/` or `.`): Trash, Spam, Junk, Bin, Deleted, Deleted Items, Deleted Messages, Junk Email, Junk E-mail. A match against either is rejected. The user can add folders to `blocked_folders` but cannot remove these.
 - In Bridge, folders under `Labels/` are labels. Moving a message into one adds the label rather than moving the message. `docs/tools.md` explains this.
 - `set_flags` rejects `\Deleted`, `\Draft`, and any custom keyword.
 - Every rejection returns a plain-language reason the assistant can relay ("Moving to Trash or Spam is disabled in bridge-mail-mcp").

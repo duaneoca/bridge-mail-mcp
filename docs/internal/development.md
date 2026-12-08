@@ -18,10 +18,11 @@ uv run mypy
 uv run pytest
 ```
 
-Coverage is off by default so partial runs work. To run with the same coverage gate as CI:
+Coverage is off by default so partial runs work. To run with the same coverage gates as CI:
 
 ```bash
 uv run pytest --cov=bridge_mail_mcp --cov-branch --cov-report=term-missing
+uv run coverage report --include='*/settings.py,*/policy.py' --fail-under=100
 ```
 
 Integration tests run against GreenMail, a fake mail server, in Docker:

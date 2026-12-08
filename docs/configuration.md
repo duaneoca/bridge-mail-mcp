@@ -31,7 +31,13 @@ You can also edit the file in a plain text editor. If you use TextEdit, turn off
 
 ## If the file is missing or broken
 
-bridge-mail-mcp **fails closed**. If the settings file is missing, can't be read, or has a mistake in it, the server runs **read-only** and logs the reason. `uv run bridge-mail-mcp check` shows what's wrong.
+bridge-mail-mcp **fails closed**. If the settings file is missing, can't be read, or has a mistake in it, the server runs **read-only** and logs the reason. `uv run bridge-mail-mcp settings show` shows what's wrong.
+
+Two things still count from a broken file, because they can only make things safer or keep your connection working: a kill switch set to `true`, and a correct `account` section.
+
+The settings commands won't edit a broken file, so they can't make it worse. The exception is `pause`, which always works: it moves the broken file aside (named `settings.json.invalid-` plus the date and time) and writes a new, paused, read-only file that keeps your account details.
+
+The file must be strict JSON: no duplicate settings, `true` and `false` rather than `1` and `0`, numbers without quotes, and no settings that aren't listed on this page.
 
 ## Profiles
 
@@ -98,7 +104,7 @@ The Bridge password is never in this file. It is in your Mac's Keychain. To chan
 |---|---|---|
 | `move.blocked_folders` | `[]` | Extra folders the assistant may not move mail into, matched by name, ignoring case |
 
-Trash and Spam are always blocked, whether or not they're listed. You can't unblock them.
+Trash and Spam are always blocked, whether or not they're listed. You can't unblock them. So are folders named Junk, Bin, Deleted, Deleted Items, Deleted Messages, Junk Email, or Junk E-mail, including folders whose last part has one of those names, such as `Folders/Trash`. Case doesn't matter.
 
 ### `activity`
 

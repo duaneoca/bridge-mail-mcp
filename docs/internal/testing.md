@@ -10,7 +10,7 @@ Settings, profiles, policy, MIME decoding, HTML to text, threading, and draft bu
 
 Coverage gates, enforced in CI (coverage is opt-in locally, so partial runs aren't failed by the gate):
 
-- 100% branch coverage on `settings.py`, `policy.py`, and the guard in `server.py` (the per-module check is added with those modules in M1 steps 3 and 8)
+- 100% branch coverage on `settings.py` and `policy.py` (enforced since step 3), and on the guard in `server.py` (added in step 8)
 - 90% line coverage overall
 
 ### Integration tests (`server/tests/integration/`, marker `integration`)
@@ -34,7 +34,7 @@ These protect the hard rules in CLAUDE.md. A failure here blocks a merge with no
 |---|---|
 | Every registered tool is wrapped by the guard | 4 |
 | The IMAP wrapper exposes no method that deletes, expunges, or sets `\Deleted`; a source scan finds `EXPUNGE` and `\Deleted` only in rejection lists | 1 |
-| Property-based (Hypothesis): random, truncated, and corrupt settings files never resolve to more than read-only | 5 |
+| Property-based (Hypothesis): random bytes, random JSON, plausible but wrong documents, and truncated files never resolve to more than read-only, never enable an unshipped tool, and always honor `kill_switch: true` (`tests/security/test_settings_fail_closed.py`) | 5 |
 | A missing or invalid settings file resolves to read-only, not to the last good settings | 5, 6 |
 | Canary: a known fake password and a known body string go through a full GreenMail run and never appear in `server.log`, `activity.db`, or any error text | 7 |
 | A pin mismatch or missing pin stops the connection before LOGIN | 8 |
