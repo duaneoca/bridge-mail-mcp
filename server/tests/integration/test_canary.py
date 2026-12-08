@@ -174,9 +174,10 @@ async def test_the_activity_log_holds_listed_folders_and_counts_only(
         await run.call("create_draft", {"to": ["kim@example.test"], "subject": "Plans"})
         await run.call("move_message", {"refs": [lunch], "destination": "Trash"})
         await run.call("set_flags", {"refs": [lunch], "add": ["\\Deleted"]})
-        after = (await run.call("list_recent", {"limit": 200}))["messages"]
-    # Both refusals changed nothing: the message is still in INBOX, without \Deleted.
-    [still] = [item for item in after if item["ref"] == lunch]
+        after = (await run.call("list_recent", {"folder": "Labels/Family"}))["messages"]
+    # Both refusals changed nothing: the message is still where the earlier move put it,
+    # without \Deleted.
+    [still] = [item for item in after if item["subject"] == "Lunch on Friday?"]
     assert "\\Deleted" not in still["flags"]
     with closing(sqlite3.connect(paths.activity_db_path())) as connection:
         rows = list(
