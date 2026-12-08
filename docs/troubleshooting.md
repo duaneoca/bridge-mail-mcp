@@ -70,7 +70,24 @@ The `account.imap_host` setting points somewhere other than this Mac. bridge-mai
 
 ### bridge-mail-mcp's settings file has a problem, so every tool refuses until it's fixed
 
-The settings file has a mistake, so the server refuses every tool and the assistant gets no mail until it's fixed. `uv run bridge-mail-mcp settings show` prints the reason, and `check` shows it too.
+The settings file has a mistake, so the server refuses every tool and the assistant gets no mail until it's fixed. Run this to see exactly what's wrong:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp settings show
+```
+
+It lists up to five problems, each with where it is. For example:
+
+```text
+Settings file is invalid, so every tool refuses until it's fixed.
+2 problems:
+- unknown setting 'profle'. Check the spelling against docs/configuration.md
+- account.imap_port: should be a whole number, without quotes or a decimal point, but is 1143.0
+```
+
+- A name like `account.imap_port` means the `imap_port` setting inside the `account` section.
+- If the file isn't valid JSON at all (a missing comma or bracket, or curly quotes), the message gives the line and column where reading stopped, such as `line 5, column 3`. The mistake is usually at the end of the line before.
+- If a setting appears twice, the message names it and the line of the second one.
 
 - If you edited the file by hand, open it in a plain text editor and look for curly quotes, a missing or extra comma, a number written with quotes or a decimal point, or a misspelled setting name. See [configuration](configuration.md).
 - If the problem is in the `account` section, run `uv run bridge-mail-mcp setup` again to rewrite it.

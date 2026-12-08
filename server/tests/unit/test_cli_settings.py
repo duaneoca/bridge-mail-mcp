@@ -364,3 +364,26 @@ def test_pause_on_invalid_file_without_account_says_what_was_reset(data_home: Pa
     assert code == EXIT_OK
     assert "Kept the account" not in out
     assert "Everything else was reset to the defaults" in out
+
+
+def test_show_lists_every_problem_with_its_location(data_home: Path) -> None:
+    data_home.mkdir(parents=True)
+    document = {"schema_version": 1, "kill_switch": 0, "profile": "readonly", "profle": "x"}
+    paths.settings_path().write_text(json.dumps(document), encoding="utf-8")
+    code, out = run("settings", "show")
+    assert code == EXIT_OK
+    lines = out.splitlines()
+    assert lines[1] == "Settings file is invalid, so every tool refuses until it's fixed."
+    assert lines[2] == "3 problems:"
+    assert lines[3].startswith("- unknown setting 'profle'.")
+    assert lines[4] == "- kill_switch: should be true or false, without quotes, but is 0"
+    assert lines[5].startswith("- profile: should be one of")
+
+
+def test_show_names_the_line_of_a_json_mistake(data_home: Path) -> None:
+    data_home.mkdir(parents=True)
+    paths.settings_path().write_text(
+        '{\n  "schema_version": 1\n  "kill_switch": false\n}', encoding="utf-8"
+    )
+    _, out = run("settings", "show")
+    assert "isn't valid JSON: line 3, column 3: Expecting ',' delimiter" in out

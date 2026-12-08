@@ -80,7 +80,7 @@ def _load_for_edit(path: Path) -> Settings:
         )
     if loaded.problem is not None:
         raise CommandError(
-            f"Settings file is invalid, so it wasn't changed: {loaded.problem}. "
+            f"Settings file is invalid, so it wasn't changed.\n{loaded.problem}\n"
             f"Fix the file by hand, or run bridge-mail-mcp pause to replace it with a "
             f"clean, paused one. File: {path}"
         )
@@ -117,8 +117,7 @@ def _show(loaded: LoadedSettings, path: Path, out: TextIO) -> None:
         return
     if loaded.problem is not None:
         print(
-            f"Settings file is invalid, so every tool refuses until it's fixed. "
-            f"Reason: {loaded.problem}",
+            f"Settings file is invalid, so every tool refuses until it's fixed.\n{loaded.problem}",
             file=out,
         )
         print(

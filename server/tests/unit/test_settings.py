@@ -2,6 +2,7 @@ import json
 import os
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -11,12 +12,14 @@ from bridge_mail_mcp.settings import (
     DEFAULT_SETTINGS,
     LOCK_FILE_NAME,
     MAX_NESTING,
+    MAX_PROBLEMS_SHOWN,
     MAX_SETTINGS_BYTES,
     Account,
     LoadedSettings,
     Settings,
     SettingsError,
     SettingsStore,
+    _plain_error,
     from_document,
     load,
     nesting_depth,
@@ -75,6 +78,23 @@ def test_parse_json_rejects_duplicate_keys() -> None:
         parse_json('{"profile": "read_only", "profile": "organize"}')
 
 
+def test_duplicate_key_names_the_line() -> None:
+    text = '{\n  "profile": "read_only",\n  "kill_switch": false,\n  "profile": "organize"\n}'
+    with pytest.raises(ValueError, match=r"'profile' appears more than once \(again on line 4\)$"):
+        parse_json(text)
+
+
+def test_duplicate_key_without_findable_line_still_says_which() -> None:
+    text = '{"profile": "read_only", "\\u0070rofile": "organize"}'
+    with pytest.raises(ValueError, match=r"'profile' appears more than once$"):
+        parse_json(text)
+
+
+def test_json_syntax_error_names_line_and_column() -> None:
+    with pytest.raises(ValueError, match=r"^line 2, column 3: Expecting ',' delimiter$"):
+        parse_json('{"profile": "read_only"\n  "kill_switch": false}')
+
+
 @pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
 def test_parse_json_rejects_non_finite_numbers(constant: str) -> None:
     with pytest.raises(ValueError, match="not allowed"):
@@ -90,21 +110,117 @@ def test_valid_document_has_no_problem() -> None:
 
 def test_problem_names_where_and_what() -> None:
     problem = validation_problem(full_document(profile="everything"))
+    assert problem == (
+        'profile: should be one of "read_only", "organize", "custom", but is "everything"'
+    )
+
+
+def test_problem_at_top_level_has_no_location() -> None:
+    assert validation_problem([]) == "should be a section in { }, but is []"
+
+
+def test_long_values_are_shortened() -> None:
+    problem = validation_problem(full_document(profile="x" * 1000))
     assert problem is not None
-    assert problem.startswith("problem at profile:")
-
-
-def test_problem_at_top_level() -> None:
-    problem = validation_problem([])
-    assert problem is not None
-    assert "the top level" in problem
-
-
-def test_long_problem_is_truncated() -> None:
-    problem = validation_problem({"x" * 1000: 1, "schema_version": 1})
-    assert problem is not None
-    assert problem.endswith("...")
+    assert "..." in problem
     assert len(problem) < 300
+
+
+@pytest.mark.parametrize(
+    ("document", "expected"),
+    [
+        (
+            full_document(profle="custom"),
+            "unknown setting 'profle'. Check the spelling against docs/configuration.md",
+        ),
+        (
+            {"schema_version": 1, "kill_switch": False},
+            "missing the required setting 'profile'",
+        ),
+        (
+            full_document(kill_switch="false"),
+            'kill_switch: should be true or false, without quotes, but is "false"',
+        ),
+        (
+            full_document(account=dict(ACCOUNT, imap_port=1143.0)),
+            "account.imap_port: should be a whole number, without quotes or a decimal point, "
+            "but is 1143.0",
+        ),
+        (
+            full_document(account=dict(ACCOUNT, bridge_user=5)),
+            "account.bridge_user: should be text in double quotes, but is 5",
+        ),
+        (full_document(schema_version=2), "schema_version: should be 1, but is 2"),
+        (
+            full_document(account=dict(ACCOUNT, imap_port=0)),
+            "account.imap_port: should be from 1 to 65535, but is 0",
+        ),
+        (
+            full_document(account=dict(ACCOUNT, bridge_user="")),
+            "account.bridge_user: should be 1 to 320 characters long",
+        ),
+        (
+            full_document(move={"blocked_folders": ["a", "a"]}),
+            "move.blocked_folders: lists the same entry more than once",
+        ),
+        (
+            full_document(move={"blocked_folders": [str(n) for n in range(201)]}),
+            "move.blocked_folders: has more than 200 entries",
+        ),
+        (
+            full_document(account=dict(ACCOUNT, keychain_service="bad name!")),
+            'account.keychain_service: has characters that aren\'t allowed: "bad name!"',
+        ),
+    ],
+)
+def test_problems_are_in_plain_language(document: Any, expected: str) -> None:
+    assert validation_problem(document) == expected
+
+
+def test_unrecognized_rule_falls_back_to_validator_message() -> None:
+    error = SimpleNamespace(validator="multipleOf", validator_value=2, instance=3, message="nope")
+    assert _plain_error(error) == "nope"
+
+
+def test_several_missing_settings_are_named_once() -> None:
+    assert validation_problem({"schema_version": 1}) == (
+        "missing the required settings 'kill_switch', 'profile'"
+    )
+
+
+def test_every_problem_is_listed() -> None:
+    document = full_document(profile="readonly", kill_switch=0, schema_version=2)
+    assert validation_problem(document) == (
+        "3 problems:\n"
+        "- kill_switch: should be true or false, without quotes, but is 0\n"
+        '- profile: should be one of "read_only", "organize", "custom", but is "readonly"\n'
+        "- schema_version: should be 1, but is 2"
+    )
+
+
+def test_long_problem_lists_are_capped() -> None:
+    document = full_document(
+        profile="x", kill_switch=0, schema_version=2, a=1, tools={"set_flags": 1}, activity=1
+    )
+    problem = validation_problem(document)
+    assert problem is not None
+    lines = problem.split("\n")
+    assert lines[0] == "6 problems:"
+    assert len(lines) == 1 + MAX_PROBLEMS_SHOWN + 1
+    assert lines[-1] == "- and 1 more"
+
+
+def test_text_checks_are_skipped_when_account_has_schema_errors() -> None:
+    document = full_document(account=dict(ACCOUNT, imap_port=0, bridge_user="a\nb"))
+    assert validation_problem(document) == "account.imap_port: should be from 1 to 65535, but is 0"
+
+
+def test_text_checks_are_added_to_other_problems() -> None:
+    document = full_document(profile="x", account=dict(ACCOUNT, bridge_user="a\nb"))
+    problem = validation_problem(document)
+    assert problem is not None
+    assert problem.startswith("2 problems:")
+    assert "account.bridge_user: contains a control character or line break" in problem
 
 
 @pytest.mark.parametrize("host", ["10.0.0.5", "mail.example.com", "0.0.0.0", "127.0.0.2"])  # noqa: S104
