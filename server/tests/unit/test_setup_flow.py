@@ -553,9 +553,8 @@ def test_client_config_prints_this_install(monkeypatch: pytest.MonkeyPatch, tmp_
     }
 
 
-@pytest.mark.xfail(strict=True, reason="the serve command arrives in M1 step 8")
 def test_client_config_runs_a_real_command(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """The block users paste must start a command that exists. Remove the xfail in step 8."""
+    """The block users paste must start a command that exists."""
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "bridge-mail-mcp").write_text("", encoding="utf-8")
     monkeypatch.setattr(sys, "prefix", str(tmp_path))

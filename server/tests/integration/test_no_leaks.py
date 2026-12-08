@@ -1,8 +1,8 @@
 """Hard rules 7 and 9 on a real IMAP conversation: with every logger at DEBUG,
 neither the password nor message text reaches a log record or an error.
 
-The full canary run through the guard, server.log, and activity.db comes with
-the guard in step 8.
+The full canary run through the guard, server.log, and activity.db is in
+test_canary.py.
 """
 
 import logging

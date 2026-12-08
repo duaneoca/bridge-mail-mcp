@@ -38,6 +38,16 @@ The assistant gets these from `list_recent`, `search`, and `read_thread`. If a f
 
 When the kill switch is on, every tool refuses.
 
+## What the assistant sees
+
+Your AI app asks bridge-mail-mcp for its list of tools. The list shows `get_permissions` and the tools the current profile allows. When bridge-mail-mcp is paused or not set up, the list shows only `get_permissions`, so the assistant can find out why everything refuses.
+
+When you change the profile or pause bridge-mail-mcp, it tells your AI app the list changed, within about 2 seconds. Some apps only reload the list when they restart. That doesn't matter for safety: every tool checks your settings each time it's called, and refuses if they don't allow it.
+
+Each result is JSON. When a tool refuses or fails, your AI app gets an error with a plain sentence saying why, such as "Moving to Trash or Spam is disabled in bridge-mail-mcp." The [troubleshooting guide](troubleshooting.md#tool-refusals) lists each one.
+
+Every call, allowed or refused, is written to the activity log first. If the log can't be written, the call doesn't run.
+
 ## Peek or mark as read
 
 `read_message` and `read_thread` **peek** by default: the assistant sees the message and it stays unread in Proton Mail. This works in every profile.

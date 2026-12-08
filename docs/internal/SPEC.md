@@ -204,6 +204,8 @@ There is no delete tool and no general send tool. These are not disabled; they d
 - In Bridge, folders under `Labels/` are labels. Moving a message into one adds the label rather than moving the message. `docs/tools.md` explains this.
 - `set_flags` rejects `\Deleted`, `\Draft`, and any custom keyword.
 - Every rejection returns a plain-language reason the assistant can relay ("Moving to Trash or Spam is disabled in bridge-mail-mcp").
+- Results are JSON text. Refusals and errors come back as MCP tool errors (`isError: true`) whose text is the plain sentence. An unexpected error returns "Something went wrong inside bridge-mail-mcp, so the request stopped. Details are in server.log." and its detail goes only to `server.log`.
+- The guard runs each call in a worker thread. In order it reads the settings, asks `policy.check_call`, refuses undeclared argument names, writes the call's row (refusing with "bridge-mail-mcp can't write its activity log, so every tool refuses until it can. Details are in server.log." if that fails), runs the tool with a settings reader for the recheck before writes, then completes the row. Refusals are logged with their code at every step.
 
 ## 5. Profiles
 
@@ -217,7 +219,7 @@ Kill switch on: every tool, including `get_permissions`, returns "bridge-mail-mc
 
 Settings missing, unreadable, or invalid: every tool, including `get_permissions`, refuses with the messages in section 3. No profile applies.
 
-The heartbeat loop reads the settings file every 2 seconds. When the set of allowed tools changes, the server sends an MCP `tools/list_changed` notification. Clients may not refresh mid-session, so call-time checks are the real enforcement.
+`tools/list` shows `get_permissions` and the tools the current settings allow, with a cache lifetime of zero; when locked or paused it shows only `get_permissions`, so the assistant can still learn why everything refuses. The heartbeat loop reads the settings file every 2 seconds. When the set of allowed tools changes, the server sends `notifications/tools/list_changed`: on the handshake protocol (2025-11-25) over the connection, and on 2026-07-28 to clients listening with `subscriptions/listen`. Clients may not refresh mid-session, so call-time checks are the real enforcement.
 
 ## 6. Security model
 
@@ -251,7 +253,7 @@ Writing calls (see `decisions/0009-log-before-acting.md`):
 - `reason` holds a refusal code such as `trash_or_spam`, never free text: lowercase letters and underscores, starting with a letter, at most 40 characters. Text from outside the server (caller, tool name, folder, subject, summary) is escaped and capped at 200, 100, 512, 200, and 200 characters, including the "..." that marks a cut.
 - `is_write` is 1 for `create_draft`, `move_message`, `set_flags`, and reads with `mark_as_read: true`.
 - Escaping covers backslashes too, so stored text can't imitate an escape, and text is cut between escapes, never inside one. Counts and durations are clamped to 0 through 2^63 - 1, so a huge number can't break a write. Any error while writing a call's row, including a wrong argument type, refuses the call; completing a row never raises.
-- `folder` is stored only after it matches a folder the server listed from IMAP, and `summary` is built from counts only, never from message text (both enforced by the guard in step 8 and covered by the canary test).
+- `folder` is stored only when the IMAP server listed or opened that folder for the call (a name it refused is never stored), and `summary` is built by the guard from a fixed set of named counts (such as "3 matches, 2 marked read"), never from message text. Tools fill both in through the call's `Audit`; the canary test covers them.
 
 The heartbeat thread runs every 2 seconds, so an idle server still shows as alive. Each tick it re-reads the settings, writes its row, sends `tools/list_changed` when the allowed tools change (the callback runs on the heartbeat thread, so the server hands it to its event loop), and logs to `server.log` when the settings become invalid, paused, or valid again. Bridge reachability is a TCP connect to the IMAP port, not a login, at most every 10 seconds by the monotonic clock, only to a loopback address, and only when an account is set up and the settings are usable. A server removes its row when it stops cleanly and never writes it again after that; a reused pid gets the new start time. At startup, rows whose process is gone are removed. Two MCP clients each run their own server, so each has its own row. A failing tick is logged with its traceback once per kind of error, in `server.log` only (stderr gets a fixed line naming the error type), then at most every 5 minutes without one, and recovery is logged. A failed daily prune is logged and retried after 5 minutes, and the beat is still written.
 

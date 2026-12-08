@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- `serve`: runs the MCP server over stdio, the command MCP apps start. It works with clients using either the 2025-11-25 handshake protocol or 2026-07-28. Every call goes through one guard that reads the settings again, checks the profile and arguments, writes the call to the activity log before the tool runs (refusing if it can't), and turns errors into plain sentences. Unexpected errors are described only in `server.log`.
+- The tool list shows `get_permissions` and the tools the profile allows, and MCP apps are told within about 2 seconds when that changes. The activity log records the folder (only one the mail server listed or opened), the message count, and a count-only summary for each call.
 - `setup`: asks for the Bridge account details, stores the Bridge password in the macOS Keychain (macOS prompts for it, so it never appears on a command line or in a file), and pins Bridge's certificate only after you compare its fingerprint with the copy Bridge exports and type the whole word `yes`. Each part is saved as soon as it's done. `setup --repin` trusts Bridge's new certificate after it changes.
 - `check`: one `OK` or `FIX` line each for settings, Keychain password, pinned certificate, Bridge reachable, and certificate matches the pin.
 - `client-config`: prints the block to add to your MCP app's settings, with this install's command path.

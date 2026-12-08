@@ -1,0 +1,74 @@
+"""`bridge-mail-mcp serve` as an MCP client starts it: a real child process on stdio."""
+
+import os
+import sqlite3
+import sys
+from contextlib import closing
+from pathlib import Path
+
+import mcp_types as types
+import pytest
+from mcp import Client, StdioServerParameters
+
+from bridge_mail_mcp import cli, policy, server
+from bridge_mail_mcp.settings import Account, Settings, save
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+def child(home: Path) -> StdioServerParameters:
+    env = dict(os.environ, BRIDGE_MAIL_MCP_HOME=str(home))
+    return StdioServerParameters(
+        command=sys.executable, args=["-m", "bridge_mail_mcp", "serve"], env=env
+    )
+
+
+def rows(home: Path, sql: str) -> list[tuple[object, ...]]:
+    with closing(sqlite3.connect(home / "activity.db")) as connection:
+        return list(connection.execute(sql))
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["legacy", "2026-07-28"])
+async def test_serve_speaks_mcp_on_stdio(tmp_path: Path, mode: str) -> None:
+    home = tmp_path / "home"
+    async with Client(child(home), mode=mode) as client:
+        if mode == "legacy":  # the newer protocol has no handshake to name the server
+            assert client.server_info is not None
+            assert client.server_info.name == "bridge-mail-mcp"
+        listed = [tool.name for tool in (await client.list_tools()).tools]
+        refused = await client.call_tool("get_permissions")
+    # Not set up yet: only get_permissions is listed, and it refuses.
+    assert listed == ["get_permissions"]
+    assert refused.is_error
+    assert isinstance(refused.content[0], types.TextContent)
+    assert refused.content[0].text == policy.NOT_SET_UP
+    assert rows(home, "SELECT tool, transport, caller, reason FROM calls") == [
+        ("get_permissions", "stdio", "local", "not_set_up")
+    ]
+    # A clean stop removes this server's heartbeat row.
+    assert rows(home, "SELECT pid FROM heartbeat") == []
+    assert (home / "logs" / "server.log").exists()
+
+
+@pytest.mark.anyio
+async def test_serve_answers_under_read_only(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    account = Account("me@example.test", "127.0.0.1", 1143, "starttls")
+    save(home / "settings.json", Settings(account=account))
+    async with Client(child(home), mode="legacy") as client:
+        listed = {tool.name for tool in (await client.list_tools()).tools}
+        allowed = await client.call_tool("get_permissions")
+    assert listed == set(policy.READ_ONLY_TOOLS)
+    assert not allowed.is_error
+    assert isinstance(allowed.content[0], types.TextContent)
+    assert '"profile": "read_only"' in allowed.content[0].text
+
+
+def test_the_cli_runs_the_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server, "main", lambda: 7)
+    assert cli.main(["serve"]) == 7

@@ -270,6 +270,10 @@ SQLite couldn't read `activity.db`, so bridge-mail-mcp renamed it to `activity.d
 mv ~/Library/Application\ Support/BridgeMailMCP/activity.db ~/Desktop/old-activity.db
 ```
 
+### bridge-mail-mcp can't write its activity log, so every tool refuses until it can
+
+bridge-mail-mcp writes every call to `activity.db` before it runs, and refuses any call it can't log. `server.log` says why. The causes and fixes are the same as for [the activity log can't be opened](#the-activity-log-cant-be-opened). It tries again on every call, so once the cause is fixed, the next call works.
+
 ### The activity log can't be opened
 
 bridge-mail-mcp couldn't open or create `activity.db`, so it can't log calls, and it refuses them until it can. The text in brackets after the message says why. Common causes:
@@ -541,6 +545,16 @@ The assistant tried to write a new message or forward without any address. It sh
 ### Nothing was changed
 
 The message continues with a reason, such as "bridge-mail-mcp is paused by the user." bridge-mail-mcp reads your settings again just before it saves a draft, moves messages, or changes flags. You paused it or changed the profile while the assistant's request was running, so nothing was changed. Turn it back on, or choose a profile that allows the tool, and ask again.
+
+### Something went wrong inside bridge-mail-mcp, so the request stopped
+
+A tool hit an error bridge-mail-mcp didn't expect. Nothing about it is shown to the assistant, because the error text could contain mail. `server.log` has the details, in the line that ends with the tool's name and "failed unexpectedly":
+
+```bash
+grep -A 20 "failed unexpectedly" ~/Library/Application\ Support/BridgeMailMCP/logs/server.log
+```
+
+If it keeps happening, please [report it](https://github.com/duaneoca/bridge-mail-mcp/issues) with that part of the log. Check it first for anything private.
 
 ### This tool isn't available yet
 

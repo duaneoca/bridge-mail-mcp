@@ -456,10 +456,15 @@ class ActivityLog:
         duration_ms: int,
         summary: str | None = None,
         message_count: int | None = None,
+        folder: str | None = None,
         subject: str | None = None,
         include_subjects: bool,
     ) -> None:
-        """Complete a call's row. Never raises: the tool has already run."""
+        """Complete a call's row. Never raises: the tool has already run.
+
+        `folder` and `message_count` replace the values given to begin_call
+        only when they are given.
+        """
         try:
             stored_subject = clean(subject, MAX_SUBJECT) if include_subjects else None
             with self._lock:
@@ -472,12 +477,14 @@ class ActivityLog:
                     return
                 self._db().execute(
                     "UPDATE calls SET outcome = ?, duration_ms = ?, summary = ?, "
-                    "message_count = COALESCE(?, message_count), subject = ? WHERE id = ?",
+                    "message_count = COALESCE(?, message_count), "
+                    "folder = COALESCE(?, folder), subject = ? WHERE id = ?",
                     (
                         outcome,
                         _count(duration_ms),
                         clean(summary, MAX_SUMMARY),
                         _count(message_count),
+                        clean(folder, MAX_FOLDER),
                         stored_subject,
                         call_id,
                     ),

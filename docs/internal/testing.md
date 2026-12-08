@@ -10,7 +10,7 @@ Settings, profiles, policy, MIME decoding, HTML to text, threading, and draft bu
 
 Coverage gates, enforced in CI (coverage is opt-in locally, so partial runs aren't failed by the gate):
 
-- 100% branch coverage on `settings.py` and `policy.py` (since step 3), `activity.py` (since step 4), `tls.py`, `keychain.py`, and `setup_flow.py` (since step 5), and on the guard in `server.py` (added in step 8). These are measured by the unit tests alone.
+- 100% branch coverage on `settings.py` and `policy.py` (since step 3), `activity.py` (since step 4), `tls.py`, `keychain.py`, and `setup_flow.py` (since step 5), and `server.py`, the guard and MCP layer (since step 8). These are measured by the unit tests alone.
 - 90% coverage overall, measured on the unit and integration runs combined (the `coverage` job), because the IMAP code is mostly exercised against GreenMail
 
 ### Integration tests (`server/tests/integration/`, marker `integration`)
@@ -36,23 +36,23 @@ These protect the hard rules in CLAUDE.md. A failure here blocks a merge with no
 
 | Test | Hard rule |
 |---|---|
-| Every registered tool is wrapped by the guard | 4 |
+| Every registered tool is wrapped by the guard: tool handlers are called only from `Guard._call`, reached only from `Guard.run`; the MCP layer reaches tools only through `Guard.run`; the server answers only `tools/list`, `tools/call`, `subscriptions/listen`, `server/discover`, and `ping` (`tests/security/test_guard_routing.py`). Through the guard, a missing, bad, or paused settings file, a write tool under `read_only`, an unknown argument, and random settings bytes never reach a tool (`tests/unit/test_server.py`, with Hypothesis) | 4, 5 |
 | The IMAP wrapper exposes no method that deletes, expunges, or sets `\Deleted`; a source scan finds `EXPUNGE` and `\Deleted` only in rejection lists | 1 |
 | Property-based (Hypothesis): random bytes, random JSON, plausible but wrong documents, and truncated files make every tool refuse, never enable an unshipped tool, and a valid `kill_switch: true` refuses everything. Valid documents with zero or one mutation are judged by a hand-written validity check (not the code under test): only those it calls valid may allow any tool, and the test asserts both kinds occur (`tests/security/test_settings_fail_closed.py`) | 5 |
 | Hostile nesting inside otherwise valid JSON locks the server, and `pause` and `settings show` still work | 5 |
 | A missing or invalid settings file makes every tool refuse, and never serves the last good settings. `LoadedSettings` can't be built with a problem and no lock | 5, 6 |
 | No settings command except `pause` creates a file, so none can unlock a missing-file server | 5 |
-| The guard logs the settings problem to `server.log` only, never in a tool result, because it can echo file content (added with the guard in step 8) | 5, 9 |
+| The guard logs the settings problem to `server.log` only, once per problem, never in a tool result, because it can echo file content; an unexpected error's text goes only to `server.log`, and the client gets a fixed sentence (`tests/unit/test_server.py`) | 5, 9 |
 | The activity log stores only bounded, escaped text; refusals only as codes; subjects only when turned on; and the `calls` table has no column for content (`tests/security/test_activity_privacy.py`) | 7, 9 |
-| A call whose activity row can't be written is refused before the tool runs (added with the guard in step 8) | 5 |
+| A call whose activity row can't be written is refused before the tool runs, and a server whose log couldn't open at start refuses every call (`tests/unit/test_server.py`) | 5 |
 | The file-safety helpers refuse symlinks, folders, FIFOs, hard links, and other users' files without following or changing them, and never open an existing file, so SQLite's locks survive (checked with a second process) (`tests/unit/test_paths.py`). The activity log refuses a symlinked `activity.db` and tightens loose `-wal` and `-shm` (`tests/unit/test_activity.py`); a symlinked `server.log` or `logs` folder falls back to stderr without writing through it (`tests/unit/test_logs.py`) | 7 |
 | Real separate processes: six servers creating one log at once, and six starting on a damaged log, all write their row and set it aside exactly once; a server whose log was replaced follows the new file and never completes an old row in it, and a failed open or reopen is retried on the next call; four processes writing one rotating `server.log` lose no lines and keep every file under the size limit (`tests/unit/test_activity.py`, `tests/unit/test_logs.py`) | 5 |
 | Every failure while opening the activity log, including damage behind a valid header and a half-made schema, ends as `ActivityError`, so the guard refuses; the schema is all or nothing (`tests/unit/test_activity.py`) | 5 |
 | The settings problem text and heartbeat tracebacks go to `server.log` only; stderr, which the MCP client keeps, gets a fixed line, a failed `server.log` write reports a fixed line, never the record, and nothing reaches stderr before logging is set up (checked in a fresh process) (`tests/unit/test_activity.py`, `tests/unit/test_logs.py`) | 9 |
-| `folder` in `activity.db` is only ever a folder name the server listed from IMAP, and `summary` is built from counts only; both are in the canary run (added with the guard in step 8) | 7, 9 |
-| Canary: a known fake password and a known body string go through a full GreenMail run and never appear in `server.log`, `activity.db`, or any error text | 7 |
+| `folder` in `activity.db` is only ever a folder name the IMAP server listed or opened, never one it refused, and `summary` is built from a fixed set of counts only (`tests/unit/test_server.py`, `tests/integration/test_canary.py`) | 7, 9 |
+| Canary: every tool runs through the MCP layer and the guard against GreenMail with logging at DEBUG, including refusals and errors; the password and several message bodies never appear in any file in the data folder (`server.log`, `activity.db` and its WAL), in any log record, or in any error text (`tests/integration/test_canary.py`) | 7, 9 |
 | A pin mismatch stops the connection before LOGIN is sent, over SSL and STARTTLS; a wrong password gives a plain error that keeps no server reply; connections come only from `tls.open_verified` (`tests/unit/test_imap.py`, `tests/security/test_imap_read_only.py`, `tests/integration/test_read_tools.py`) | 8 |
-| With every logger at DEBUG, reading mail and a failed login log neither the password nor message text (`tests/integration/test_no_leaks.py`); the full canary through the guard comes in step 8 | 7, 9 |
+| With every logger at DEBUG, reading mail and a failed login log neither the password nor message text (`tests/integration/test_no_leaks.py`) | 7, 9 |
 | Only `imap.py` talks IMAP; it calls no delete, expunge, close, copy, or replace-flags method; each write command (add and remove flags, move, append) appears in exactly one Mailbox method, and each of those is called only by its own tool; `store_flags` checks the flags again before sending; only `select_at` opens a folder for writing; every body fetch is `BODY.PEEK` (`tests/security/test_imap_read_only.py`, `tests/unit/test_imap.py`) | 1, 3, 4 |
 | `set_flags` never sends `\Deleted`, `\Draft`, or any keyword, in any case; `move_message` refuses Trash and Spam by name and role, never copies and deletes, and changes nothing when it refuses (`tests/integration/test_write_tools.py`) | 1, 3 |
 | Draft addresses go through the strict header parser and must be one address each; no assistant text or quoted email text can add a header or recipient; the draft's Message-ID never uses the Mac's host name (`tests/unit/test_drafts.py`, with Hypothesis) | 2, 9 |
