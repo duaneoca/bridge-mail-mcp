@@ -6,7 +6,7 @@ import pytest
 from bridge_mail_mcp import keychain
 from bridge_mail_mcp.keychain import KeychainError, PasswordMissingError, Secret
 
-PASSWORD = "canary-Br1dge-passw0rd"
+PASSWORD = "canary-Br1dge-passw0rd"  # gitleaks:allow - synthetic test value
 
 
 def fake_security(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> Path:

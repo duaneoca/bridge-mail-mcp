@@ -54,7 +54,7 @@ Every PR and every push to `main` runs these. Where noted, they also run on a sc
 | `python` | `lint`, `test`, `audit` | ruff, ruff format, mypy strict; unit tests with the coverage gate on macOS; known vulnerabilities and an allowlist of licenses for runtime dependencies (macOS resolution). Also runs weekly |
 | `docs` | `markdown-lint`, `style`, `links`, `changelog` | Markdown lint; no em or en dashes; local links and anchors (external links weekly); `CHANGELOG.md` updated unless the PR is labeled `no-changelog` |
 | `codeql` | `analyze` | CodeQL security queries for Python and GitHub Actions |
-| `secrets` | `gitleaks` | Secret scan of the commits in each PR or push; the full history weekly and on manual runs |
+| `secrets` | `gitleaks` | Secret scan of the commits in each PR or push; the full history weekly and on manual runs. Accepted false positives: an inline `gitleaks:allow` comment, or a fingerprint with a reason in `.gitleaksignore` for findings already in history |
 
 These workflows are not filtered by path, because they are required checks on `main` and a required check that doesn't run blocks the PR. Actions are pinned by commit SHA; Dependabot proposes updates weekly.
 
