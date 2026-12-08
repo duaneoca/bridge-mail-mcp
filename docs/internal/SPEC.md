@@ -79,11 +79,12 @@ Everything lives in `~/Library/Application Support/BridgeMailMCP/`. The environm
 Rules:
 
 - Every writer writes `settings.json` atomically (write to a temp file in the same folder, then rename).
-- The server reloads settings when the file's modification time changes, checked at the start of every tool call.
+- Every writer holds an exclusive `flock` on `.settings.lock` in the data folder around its read, change, and save, so two writers can't overwrite each other's edits. The server only reads and takes no lock.
+- At the start of every tool call the server reads the file (64 KB at most) and re-parses it when the bytes differ from the last read. It doesn't rely on modification times, which can miss an edit.
 - Both sides validate against `shared/settings.schema.json`. The server treats a validation failure as read-only and logs why. Writers refuse to save an invalid file. The Python package carries a copy of the schema, and a test fails if the two differ.
-- Parsing is strict: files over 64 KB, non-UTF-8 text, duplicate keys, `NaN` or `Infinity`, unknown keys, and wrong types (`1` for `true`, `"1143"` for a port) all make the file invalid.
-- From an invalid file, the server keeps only what can't grant anything: `kill_switch: true` (if the file is a JSON object containing it) and the `account` block (if that block on its own is valid). Everything else falls back to the read-only defaults.
-- Settings commands refuse to edit an invalid file, except `pause`, which must always work. It moves the invalid file aside as `settings.json.invalid-<time>` and writes a valid, paused, read-only file that keeps the account.
+- Parsing is strict: files over 64 KB, non-UTF-8 text, duplicate keys, `NaN` or `Infinity`, nesting deeper than 8 levels, unknown keys, and wrong types (`1` for `true`, `"1143"` or `1143.0` for a port) all make the file invalid. Integers must be written without a decimal point or exponent. `bridge_user` may not contain control characters, and `keychain_service` must match its pattern exactly, with no trailing newline.
+- From an invalid file, the server keeps only what can't grant anything: `kill_switch: true` (if the file parses as a JSON object containing it) and the `account` block (if that block on its own is valid). Everything else falls back to the read-only defaults. Loading never raises; any unexpected error while checking the file also means read-only.
+- Settings commands refuse to edit an invalid file, except `pause`. It copies the invalid file to a new `settings.json.invalid-<time>` (mode 0600, never overwriting an earlier copy), then atomically replaces the original with a valid, paused, read-only file that keeps the account. If the copy fails, it changes nothing and says so. Every command reports write failures as a plain message, never a traceback.
 - The data folder must never be one the user connects to an AI as a working folder. The install guide and threat model say so.
 
 ### Command line
@@ -136,7 +137,7 @@ The `bridge-mail-mcp` command is the M1 user interface and stays available after
 }
 ```
 
-`profile` is one of `read_only`, `organize`, or `custom`. With `custom`, per-tool booleans under `tools` decide, and a missing entry means off. Profile definitions are in section 5. `imap_security` is `starttls` (Bridge's default) or `ssl`. `imap_host` must be a loopback address (`127.0.0.1`, `::1`, or `localhost`); anything else fails validation, so the password is never sent off the Mac. Trash and Spam are always blocked and do not need to appear in `blocked_folders`. M3 adds a `remote` block; `schema_version` changes when it does.
+`profile` is one of `read_only`, `organize`, or `custom`. With `custom`, per-tool booleans under `tools` decide, and a missing entry means off. Profile definitions are in section 5. `imap_security` is `starttls` (Bridge's default) or `ssl`. `imap_host` must be a loopback address (`127.0.0.1` or `::1`). Host names, including `localhost`, fail validation because a resolver or hosts file could point them elsewhere, so the password is never sent off the Mac. Trash and Spam are always blocked and do not need to appear in `blocked_folders`. M3 adds a `remote` block; `schema_version` changes when it does.
 
 ## 4. Tools
 
@@ -166,7 +167,7 @@ There is no delete tool and no general send tool. These are not disabled; they d
 - Remote images and external links in HTML are never fetched.
 - `read_message` and `read_thread` fetch with `BODY.PEEK`, so reading alone never marks a message as read (a peek).
 - Read tools select folders with IMAP `EXAMINE` (read-only), so a peek can't change mailbox state even by accident.
-- Both take `mark_as_read` (default `false`). It must be a JSON boolean; any other type is refused, never coerced.
+- Both take `mark_as_read` (default `false`). It must be a JSON boolean; any other type is refused, never coerced. Near spellings such as `markAsRead` are refused, not ignored. The guard passes the exact argument object the handler receives, refuses arguments that aren't an object, and refuses argument names a tool doesn't declare.
 - Permissions depend on the tool **and its arguments**. The guard asks `policy.required_permissions(tool, args)` before the handler runs. For `read_message` or `read_thread` with `mark_as_read: true`, that adds `set_flags`. If any required permission is missing, the call is refused with no IMAP command sent: "Marking as read isn't allowed by the current profile. Read without mark_as_read to peek." The kill switch takes precedence over this message.
 - Marking is a separate, explicit `UID STORE +FLAGS (\Seen)` through the same code path as `set_flags`, issued after the fetch. It never works by switching from `BODY.PEEK` to `BODY[]`.
 - Settings are checked again immediately before the STORE. If the kill switch went on or permission was removed in between, the content is returned and nothing is marked.
@@ -175,7 +176,7 @@ There is no delete tool and no general send tool. These are not disabled; they d
 - Tool descriptions tell the assistant to peek by default and use `mark_as_read` only when the user asks.
 - `create_draft` accepts any recipient, because a draft does nothing until a person sends it. The result tells the assistant to tell the user where the draft is. Forwarding quotes the original inline; forwarding attachments is deferred past M1.
 - `move_message` uses IMAP `UID MOVE` only. If the server does not advertise the MOVE capability, the tool refuses. It never falls back to copy plus delete.
-- `move_message` resolves the destination by IMAP special-use attribute (`\Trash`, `\Junk`) and by name. Names are compared after Unicode compatibility folding and case folding, against the whole name and its last segment (after `/` or `.`): Trash, Spam, Junk, Bin, Deleted, Deleted Items, Deleted Messages, Junk Email, Junk E-mail. A match against either is rejected. The user can add folders to `blocked_folders` but cannot remove these.
+- `move_message` resolves the destination by IMAP special-use attribute (`\Trash`, `\Junk`) and by name. Names are compared after Unicode compatibility folding and case folding, against the whole name and every segment of its path (split on `/` or `.`): Trash, Spam, Junk, Bin, Deleted, Deleted Items, Deleted Messages, Junk Email, Junk E-mail. A match against any of them is rejected. Names with control characters are rejected. The user can add folders to `blocked_folders` but cannot remove these, and a blocked folder also blocks every folder inside it. The policy checks the decoded name and special-use attributes of the folder's own LIST entry, never the raw text the assistant sent, and the IMAP layer sends the re-encoding of that exact LIST entry.
 - In Bridge, folders under `Labels/` are labels. Moving a message into one adds the label rather than moving the message. `docs/tools.md` explains this.
 - `set_flags` rejects `\Deleted`, `\Draft`, and any custom keyword.
 - Every rejection returns a plain-language reason the assistant can relay ("Moving to Trash or Spam is disabled in bridge-mail-mcp").
@@ -186,11 +187,11 @@ There is no delete tool and no general send tool. These are not disabled; they d
 |---|---|
 | `read_only` (default) | get_permissions, list_folders, list_recent, search, read_message, read_thread |
 | `organize` | read_only plus create_draft, move_message, set_flags |
-| `custom` | read_only plus the tools switched on under `tools`. Cannot enable tools that don't exist. `download_attachment: true` is valid in the file but has no effect until the tool ships, so it can't make the file invalid |
+| `custom` | read_only plus the tools switched on under `tools`. Cannot enable tools that don't exist. `download_attachment: true` is valid in the file but has no effect until the tool ships, so it can't make the file invalid. It is ignored on load and dropped on the next save, so it can't arm the tool in a later release |
 
 Kill switch on: every tool, including `get_permissions`, returns "bridge-mail-mcp is paused by the user."
 
-The heartbeat loop checks the settings file's modification time every 2 seconds. When the set of allowed tools changes, the server sends an MCP `tools/list_changed` notification. Clients may not refresh mid-session, so call-time checks are the real enforcement.
+The heartbeat loop reads the settings file every 2 seconds. When the set of allowed tools changes, the server sends an MCP `tools/list_changed` notification. Clients may not refresh mid-session, so call-time checks are the real enforcement.
 
 ## 6. Security model
 

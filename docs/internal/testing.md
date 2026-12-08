@@ -34,7 +34,8 @@ These protect the hard rules in CLAUDE.md. A failure here blocks a merge with no
 |---|---|
 | Every registered tool is wrapped by the guard | 4 |
 | The IMAP wrapper exposes no method that deletes, expunges, or sets `\Deleted`; a source scan finds `EXPUNGE` and `\Deleted` only in rejection lists | 1 |
-| Property-based (Hypothesis): random bytes, random JSON, plausible but wrong documents, and truncated files never resolve to more than read-only, never enable an unshipped tool, and always honor `kill_switch: true` (`tests/security/test_settings_fail_closed.py`) | 5 |
+| Property-based (Hypothesis): random bytes, random JSON, plausible but wrong documents, and truncated files never resolve to more than read-only, never enable an unshipped tool, and always honor `kill_switch: true`. Valid documents with zero or one mutation are judged by a hand-written validity check (not the code under test): only those it calls valid may grant more than read-only, and the test asserts both kinds occur (`tests/security/test_settings_fail_closed.py`) | 5 |
+| Hostile nesting inside otherwise valid JSON fails closed, keeps `kill_switch: true`, and `pause` and `settings show` still work | 5 |
 | A missing or invalid settings file resolves to read-only, not to the last good settings | 5, 6 |
 | Canary: a known fake password and a known body string go through a full GreenMail run and never appear in `server.log`, `activity.db`, or any error text | 7 |
 | A pin mismatch or missing pin stops the connection before LOGIN | 8 |

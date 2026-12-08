@@ -8,6 +8,8 @@ import pytest
 
 from bridge_mail_mcp.settings import (
     DEFAULT_SETTINGS,
+    LOCK_FILE_NAME,
+    MAX_NESTING,
     MAX_SETTINGS_BYTES,
     Account,
     Settings,
@@ -15,8 +17,10 @@ from bridge_mail_mcp.settings import (
     SettingsStore,
     from_document,
     load,
+    nesting_depth,
     parse_json,
     save,
+    settings_lock,
     to_document,
     validation_problem,
 )
@@ -115,6 +119,14 @@ def test_non_loopback_host_is_invalid(host: str) -> None:
         full_document(account=dict(ACCOUNT, imap_port=70000)),
         full_document(account=dict(ACCOUNT, keychain_service="bad name!")),
         full_document(schema_version=2),
+        full_document(schema_version=1.0),
+        full_document(schema_version=True),
+        full_document(account=dict(ACCOUNT, imap_port=1143.0)),
+        full_document(account=dict(ACCOUNT, imap_port=1e3)),
+        full_document(account=dict(ACCOUNT, imap_host="localhost")),
+        full_document(account=dict(ACCOUNT, keychain_service="abc\n")),
+        full_document(account=dict(ACCOUNT, bridge_user="user@example.test\r\nX: y")),
+        full_document(account=dict(ACCOUNT, bridge_user="user\x00")),
         full_document(unknown_setting=True),
     ],
 )
@@ -130,7 +142,7 @@ def test_from_document_reads_every_field() -> None:
     assert result == Settings(
         kill_switch=False,
         profile="custom",
-        enabled_tools=frozenset({"create_draft", "download_attachment"}),
+        enabled_tools=frozenset({"create_draft"}),
         account=Account(**ACCOUNT),
         blocked_folders=("Folders/Taxes",),
         include_subjects=True,
@@ -289,12 +301,10 @@ def test_save_cleans_up_temp_file_on_failure(
 # SettingsStore
 
 
-def test_store_reloads_only_when_file_changes(tmp_path: Path) -> None:
+def test_store_reparses_only_when_bytes_change(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
     store = SettingsStore(path)
-    first = store.current()
-    assert first.missing
-    assert store.current() is first
+    assert store.current().missing
 
     save(path, replace(DEFAULT_SETTINGS, profile="organize"))
     second = store.current()
@@ -308,6 +318,46 @@ def test_store_reloads_only_when_file_changes(tmp_path: Path) -> None:
     assert store.current().missing
 
 
+def test_store_notices_same_size_edit_with_unchanged_mtime(tmp_path: Path) -> None:
+    running = json.dumps(full_document(kill_switch=False))
+    paused = json.dumps(full_document(kill_switch=True))
+    paused += " " * (len(running) - len(paused))
+    path = write(tmp_path / "settings.json", running)
+    store = SettingsStore(path)
+    assert store.current().settings.kill_switch is False
+    before = path.stat()
+    path.write_text(paused, encoding="utf-8")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = path.stat()
+    assert (after.st_size, after.st_mtime_ns, after.st_ino) == (
+        before.st_size,
+        before.st_mtime_ns,
+        before.st_ino,
+    )
+    assert store.current().settings.kill_switch is True
+
+
+def test_store_drops_cache_when_file_goes_missing_between_reads(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    store = SettingsStore(path)
+    save(path, replace(DEFAULT_SETTINGS, profile="organize"))
+    assert store.current().settings.profile == "organize"
+    path.unlink()
+    assert store.current().missing
+    assert store.current().settings.profile == "read_only"
+
+
+def test_store_goes_read_only_when_valid_file_turns_invalid(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    store = SettingsStore(path)
+    save(path, replace(DEFAULT_SETTINGS, profile="organize"))
+    assert store.current().settings.profile == "organize"
+    write(path, '{"profile": "organize",}')
+    loaded = store.current()
+    assert not loaded.valid
+    assert loaded.settings.profile == "read_only"
+
+
 def test_store_notices_in_place_edit_with_new_mtime(tmp_path: Path) -> None:
     path = write_json(tmp_path / "settings.json", full_document(profile="read_only"))
     store = SettingsStore(path)
@@ -316,3 +366,88 @@ def test_store_notices_in_place_edit_with_new_mtime(tmp_path: Path) -> None:
     stat = path.stat()
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
     assert store.current().settings.profile == "organize"
+
+
+# Hostile files (security review F1)
+
+
+def deeply_nested_blocked_folders(depth: int) -> str:
+    nested = "[" * depth + "]" * depth
+    return (
+        '{"schema_version":1,"kill_switch":true,"profile":"organize",'
+        f'"move":{{"blocked_folders":[{nested},{nested}]}}}}'
+    )
+
+
+def test_deep_nesting_inside_valid_json_fails_closed_and_keeps_kill_switch(tmp_path: Path) -> None:
+    path = write(tmp_path / "settings.json", deeply_nested_blocked_folders(340))
+    loaded = load(path)
+    assert not loaded.valid
+    assert "nested too deeply" in (loaded.problem or "")
+    assert loaded.settings.kill_switch is True
+    assert loaded.settings.profile == "read_only"
+    assert SettingsStore(path).current().settings.kill_switch is True
+
+
+def test_deep_account_is_dropped_not_raised(tmp_path: Path) -> None:
+    deep = "[" * 400 + "]" * 400
+    text = '{"schema_version":1,"kill_switch":false,"profile":"organize","account":' + deep + "}"
+    loaded = load(write(tmp_path / "settings.json", text))
+    assert not loaded.valid
+    assert loaded.settings.account is None
+
+
+def test_nesting_depth_counts_containers() -> None:
+    assert nesting_depth(1) == 0
+    assert nesting_depth({}) == 1
+    assert nesting_depth({"a": [[1]]}) == 3
+    assert validation_problem(full_document()) is None
+    assert nesting_depth(full_document()) <= MAX_NESTING
+
+
+def test_unexpected_error_while_checking_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def explode(_document: Any) -> str | None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("bridge_mail_mcp.settings.validation_problem", explode)
+    path = write_json(
+        tmp_path / "settings.json", full_document(kill_switch=True, profile="organize")
+    )
+    loaded = load(path)
+    assert loaded.problem == "the settings file couldn't be checked (RuntimeError)"
+    assert loaded.settings.kill_switch is True
+    assert loaded.settings.profile == "read_only"
+
+
+def test_fail_closed_drops_account_that_cant_be_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def explode(_raw: Any) -> bool:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("bridge_mail_mcp.settings._account_problem", explode)
+    path = write_json(tmp_path / "settings.json", full_document(profile="nope"))
+    assert load(path).settings.account is None
+
+
+def test_reserved_tool_switch_is_dropped_on_load_and_save(tmp_path: Path) -> None:
+    path = write_json(tmp_path / "settings.json", full_document())
+    loaded = load(path)
+    assert "download_attachment" not in loaded.settings.enabled_tools
+    save(path, loaded.settings)
+    assert "download_attachment" not in json.loads(path.read_text())["tools"]
+
+
+# settings_lock
+
+
+def test_settings_lock_creates_owner_only_lock_file(tmp_path: Path) -> None:
+    path = tmp_path / "data" / "settings.json"
+    with settings_lock(path):
+        lock = path.with_name(LOCK_FILE_NAME)
+        assert lock.exists()
+        assert lock.stat().st_mode & 0o777 == 0o600
+    with settings_lock(path):
+        pass

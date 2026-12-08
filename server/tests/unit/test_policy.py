@@ -210,3 +210,72 @@ def test_limit_default_can_vary() -> None:
 @pytest.mark.parametrize("value", [True, "10", 2.5])
 def test_limit_wrong_type_is_refused(value: Any) -> None:
     assert clamp_limit(value) == Refusal("bad_argument", policy.LIMIT_NOT_NUMBER)
+
+
+# Security review hardening (F4 to F6)
+
+
+@pytest.mark.parametrize("key", ["Mark_As_Read", "markAsRead", "mark-as-read", "MARK_AS_READ"])
+@pytest.mark.parametrize("tool", ["read_message", "read_thread"])
+def test_mark_as_read_lookalike_keys_are_refused(tool: str, key: str) -> None:
+    refusal = check_call(READ_ONLY, tool, {key: True})
+    assert refusal is not None
+    assert refusal.code == "bad_argument"
+    assert key in refusal.message
+    with pytest.raises(TypeError):
+        required_permissions(tool, {key: True})
+
+
+def test_non_mapping_arguments_are_refused() -> None:
+    refusal = check_call(ORGANIZE, "read_message", [("mark_as_read", True)])  # type: ignore[arg-type]
+    assert refusal == Refusal("bad_argument", policy.ARGUMENTS_NOT_OBJECT)
+
+
+@pytest.mark.parametrize("bad", ["\\Trash", b"\\Trash"])
+def test_special_use_must_not_be_a_single_string(bad: Any) -> None:
+    with pytest.raises(TypeError):
+        check_move_destination("Papierkorb", bad, [])
+
+
+def test_special_use_must_hold_strings() -> None:
+    with pytest.raises(TypeError):
+        check_move_destination("Papierkorb", [b"\\Trash"], [])  # type: ignore[list-item]
+
+
+def test_blocked_folders_must_not_be_a_single_string() -> None:
+    with pytest.raises(TypeError):
+        check_move_destination("Folders/Taxes", [], "Folders/Taxes")
+
+
+def test_special_use_with_stray_spaces_is_still_blocked() -> None:
+    refusal = check_move_destination("Papierkorb", ["\\Trash "], [])
+    assert refusal is not None
+    assert refusal.code == "trash_or_spam"
+
+
+@pytest.mark.parametrize(
+    "name", ["Trash\x00", "Trash\r\nA1 UID STORE 1 +FLAGS (\\Deleted)", "A\x7f"]
+)
+def test_control_characters_in_destination_are_refused(name: str) -> None:
+    refusal = check_move_destination(name, [], [])
+    assert refusal == Refusal("bad_folder", policy.FOLDER_NAME_CONTROL)
+
+
+@pytest.mark.parametrize("name", ["Trash/Old", "Spam.2024", "Folders/Junk/Sub"])
+def test_any_blocked_path_segment_is_refused(name: str) -> None:
+    refusal = check_move_destination(name, [], [])
+    assert refusal is not None
+    assert refusal.code == "trash_or_spam"
+    assert is_always_blocked_name(name)
+
+
+def test_children_of_a_user_blocked_folder_are_refused() -> None:
+    refusal = check_move_destination("Folders/Taxes/2024", [], ["Folders/Taxes"])
+    assert refusal is not None
+    assert refusal.code == "folder_blocked"
+    assert check_move_destination("Folders/Taxes2024", [], ["Folders/Taxes"]) is None
+
+
+@pytest.mark.parametrize("flags", ["\\Seen", b"\\Seen"])
+def test_flags_given_as_a_single_string_are_refused(flags: Any) -> None:
+    assert isinstance(normalize_flags(flags), Refusal)

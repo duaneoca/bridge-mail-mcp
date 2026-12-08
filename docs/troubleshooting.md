@@ -72,13 +72,36 @@ The `account.imap_host` setting points somewhere other than this Mac. bridge-mai
 
 The settings file has a mistake. The server keeps working, read-only, until it's fixed. The message includes the reason, and `check` shows it too.
 
-- If you edited the file by hand, look for curly quotes, a missing comma, or a misspelled setting name. See [configuration](configuration.md).
+- If you edited the file by hand, open it in a plain text editor and look for curly quotes, a missing or extra comma, a number written with quotes or a decimal point, or a misspelled setting name. See [configuration](configuration.md).
 - If the problem is in the `account` section, the assistant can't read mail either. Run `uv run bridge-mail-mcp setup` again to rewrite it.
-- To fix it with commands instead, use `uv run bridge-mail-mcp settings show` to see what was read, then set each value again with the `settings` commands.
+- The `settings` commands can't repair a broken file. They refuse to change it, so they can't make it worse. `settings show` prints the reason and the read-only settings the server is using, not what's in the file.
+- To start over from a clean file, run `uv run bridge-mail-mcp pause`. It saves a copy of the broken file and writes a new, paused, read-only file that keeps a correct `account` section. Then set your profile again and run `uv run bridge-mail-mcp resume`.
 
 ### Settings file is invalid, so it wasn't changed
 
-A `settings` command found a mistake in the settings file and left it alone. Fix the mistake (see [configuration](configuration.md)), or run setup again to write a fresh file. To stop all access while you sort it out, `uv run bridge-mail-mcp pause` works even with a broken file.
+A `settings` command found a mistake in the settings file and left it alone. Fix the mistake by hand (see [configuration](configuration.md)), or run `uv run bridge-mail-mcp pause` to replace the file with a clean, paused one. `pause` keeps a copy of the broken file next to it.
+
+### Not saved, because the result would be invalid
+
+The change you asked for would break a rule in the settings file, so nothing was saved. The message says which rule. The usual cause is `block-folder` with more than 200 folders, or a folder name longer than 512 characters. Unblock some folders, or use a shorter name.
+
+### Couldn't write the settings file
+
+bridge-mail-mcp couldn't save the settings file, so nothing changed. The message gives the reason, such as a full disk or a folder you can't write to. Free some disk space, or check that you own the settings folder:
+
+```bash
+ls -ld ~/Library/Application\ Support/BridgeMailMCP
+```
+
+The first column should start with `drwx` and the owner should be you. Then run the command again.
+
+### Couldn't change the settings file
+
+The same as above, but bridge-mail-mcp couldn't even open the settings folder to make the change. Check the folder with the command above.
+
+### The settings file is invalid and couldn't be backed up
+
+`pause` found a broken settings file and couldn't save a copy of it, so it left the file alone rather than lose it. While the file is broken, bridge-mail-mcp runs read-only. To stop it completely, quit your MCP client. Then fix the cause in the message (usually a full disk) and run `pause` again.
 
 ### Unknown tool
 
@@ -115,6 +138,18 @@ This is a fixed rule and can't be turned off. Move the message yourself in Proto
 ### Moving to this folder is blocked by your settings
 
 The folder is in your `move.blocked_folders` setting. Remove it with `settings unblock-folder` if you want to allow it.
+
+### Folder names can't contain control characters
+
+The assistant sent a folder name with an invisible control character, such as a line break. Nothing was moved. This can mean an email tried to trick the assistant. Ask it to pick the folder from `list_folders` again.
+
+### Unknown argument. Use mark_as_read
+
+The assistant misspelled the `mark_as_read` option, for example as `markAsRead`. Nothing was read or changed. It should try again with the exact name.
+
+### Tool arguments must be an object of named values
+
+The assistant's MCP client sent the tool's inputs in the wrong shape. Nothing happened. If it keeps happening, the client may not follow the MCP standard; try another client or report it.
 
 ### Only \Seen and \Flagged can be changed
 

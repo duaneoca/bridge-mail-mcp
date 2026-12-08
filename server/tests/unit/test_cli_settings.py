@@ -1,6 +1,9 @@
 import io
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -8,7 +11,15 @@ import pytest
 
 from bridge_mail_mcp import cli, paths
 from bridge_mail_mcp.cli import EXIT_OK, EXIT_REFUSED, main
-from bridge_mail_mcp.settings import DEFAULT_SETTINGS, Account, Settings, SettingsError, load, save
+from bridge_mail_mcp.settings import (
+    DEFAULT_SETTINGS,
+    Account,
+    Settings,
+    SettingsError,
+    load,
+    save,
+    settings_lock,
+)
 
 
 def run(*argv: str) -> tuple[int, str]:
@@ -170,3 +181,127 @@ def test_save_failure_is_reported(
     code, _ = run("settings", "profile", "organize")
     assert code == EXIT_REFUSED
     assert "Not saved" in capsys.readouterr().err
+
+
+# Security review hardening (F1, F7)
+
+
+def test_pause_works_on_deeply_nested_file(data_home: Path) -> None:
+    data_home.mkdir(parents=True)
+    nested = "[" * 340 + "]" * 340
+    hostile = (
+        '{"schema_version":1,"kill_switch":true,"profile":"organize",'
+        f'"move":{{"blocked_folders":[{nested},{nested}]}}}}'
+    )
+    paths.settings_path().write_text(hostile, encoding="utf-8")
+    assert run("settings", "show")[0] == EXIT_OK
+    code, _ = run("pause")
+    assert code == EXIT_OK
+    loaded = load(paths.settings_path())
+    assert loaded.valid
+    assert loaded.settings.kill_switch is True
+
+
+def test_pause_backups_never_overwrite_each_other(data_home: Path) -> None:
+    data_home.mkdir(parents=True)
+    for text in ("{one", "{two", "{three"):
+        paths.settings_path().write_text(text, encoding="utf-8")
+        assert run("pause")[0] == EXIT_OK
+    backups = sorted(data_home.glob("settings.json.invalid-*"))
+    assert {b.read_text(encoding="utf-8") for b in backups} == {"{one", "{two", "{three"}
+    assert all(b.stat().st_mode & 0o777 == 0o600 for b in backups)
+
+
+def test_backup_name_collision_gets_a_suffix(
+    data_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_home.mkdir(parents=True)
+    path = paths.settings_path()
+    path.write_text("{one", encoding="utf-8")
+
+    class FixedClock:
+        @staticmethod
+        def now(_tz: Any) -> Any:
+            return datetime(2026, 1, 2, 3, 4, 5, 6, tzinfo=UTC)
+
+    monkeypatch.setattr("bridge_mail_mcp.cli.datetime", FixedClock)
+    first = cli._back_up(path)
+    second = cli._back_up(path)
+    for _ in range(98):
+        cli._back_up(path)
+    with pytest.raises(FileExistsError):
+        cli._back_up(path)
+    assert first.name == "settings.json.invalid-20260102T030405000006Z"
+    assert second.name == "settings.json.invalid-20260102T030405000006Z-1"
+
+
+def test_pause_refuses_when_backup_fails_and_leaves_file(
+    data_home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data_home.mkdir(parents=True)
+    paths.settings_path().write_text("{broken", encoding="utf-8")
+
+    def no_space(_path: Path) -> Path:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(cli, "_back_up", no_space)
+    code, _ = run("pause")
+    assert code == EXIT_REFUSED
+    err = capsys.readouterr().err
+    assert "couldn't be backed up (No space left on device)" in err
+    assert "running read-only" in err
+    assert paths.settings_path().read_text(encoding="utf-8") == "{broken"
+
+
+@pytest.mark.parametrize("command", [("pause",), ("settings", "profile", "organize")])
+@pytest.mark.usefixtures("data_home")
+def test_write_failure_is_a_plain_message(
+    command: tuple[str, ...],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def read_only_disk(path: Path, settings: Settings) -> None:
+        raise OSError(30, "Read-only file system")
+
+    monkeypatch.setattr(cli, "save", read_only_disk)
+    code, _ = run(*command)
+    assert code == EXIT_REFUSED
+    err = capsys.readouterr().err
+    assert "Couldn't write the settings file (Read-only file system)" in err
+    assert "Traceback" not in err
+
+
+@pytest.mark.usefixtures("data_home")
+def test_unexpected_os_error_is_a_plain_message(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def no_lock(_path: Path) -> Any:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(cli, "settings_lock", no_lock)
+    code, _ = run("resume")
+    assert code == EXIT_REFUSED
+    assert "Couldn't change the settings file (Permission denied)" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("data_home")
+def test_edits_hold_the_settings_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    held: list[bool] = []
+    state = {"inside": False}
+
+    @contextmanager
+    def tracking_lock(path: Path) -> Iterator[None]:
+        with settings_lock(path):
+            state["inside"] = True
+            yield
+            state["inside"] = False
+
+    def checking_save(path: Path, settings: Settings) -> None:
+        held.append(state["inside"])
+        save(path, settings)
+
+    monkeypatch.setattr(cli, "settings_lock", tracking_lock)
+    monkeypatch.setattr(cli, "save", checking_save)
+    assert run("settings", "profile", "organize")[0] == EXIT_OK
+    assert run("pause")[0] == EXIT_OK
+    assert held == [True, True]

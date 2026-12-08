@@ -1,12 +1,15 @@
 """Command line entry point.
 
 Commands follow the table in docs/internal/SPEC.md section 3. Commands that
-change settings validate the result and write atomically. They refuse to edit
-an invalid settings file, except `pause`, which must always work.
+change settings hold the settings lock, validate the result, and write
+atomically. They refuse to edit an invalid settings file, except `pause`,
+which backs the invalid file up and then replaces it with a paused one.
 """
 
 import argparse
 import json
+import os
+import shutil
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import replace
@@ -21,6 +24,7 @@ from bridge_mail_mcp.settings import (
     SettingsError,
     load,
     save,
+    settings_lock,
     to_document,
 )
 
@@ -77,12 +81,26 @@ def _load_for_edit(path: Path) -> Settings:
     return loaded.settings
 
 
-def _edit(path: Path, change: Callable[[Settings], Settings]) -> Settings:
-    updated = change(_load_for_edit(path))
+def _write_problem(path: Path, exc: OSError) -> CommandError:
+    return CommandError(
+        f"Couldn't write the settings file ({exc.strerror or exc}). Nothing was changed. "
+        f"File: {path}"
+    )
+
+
+def _save(path: Path, settings: Settings) -> None:
     try:
-        save(path, updated)
+        save(path, settings)
     except SettingsError as exc:
         raise CommandError(str(exc)) from exc
+    except OSError as exc:
+        raise _write_problem(path, exc) from exc
+
+
+def _edit(path: Path, change: Callable[[Settings], Settings]) -> Settings:
+    with settings_lock(path):
+        updated = change(_load_for_edit(path))
+        _save(path, updated)
     return updated
 
 
@@ -151,16 +169,42 @@ def _unblock(folder: str) -> Callable[[Settings], Settings]:
     return change
 
 
+def _back_up(path: Path) -> Path:
+    """Copy the file to a new, never-overwritten, owner-only backup next to it."""
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    for attempt in range(100):
+        suffix = f"-{attempt}" if attempt else ""
+        backup = path.with_name(f"{path.name}.invalid-{stamp}{suffix}")
+        try:
+            fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            continue
+        with os.fdopen(fd, "wb") as target, path.open("rb") as source:
+            shutil.copyfileobj(source, target)
+        return backup
+    raise FileExistsError(f"too many backups named {path.name}.invalid-{stamp}")
+
+
 def _pause(path: Path, out: TextIO) -> None:
-    """Turn the kill switch on. Works even when the settings file is invalid."""
-    loaded = load(path)
-    if loaded.problem is not None and not loaded.missing:
-        backup = path.with_name(
-            f"{path.name}.invalid-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}"
-        )
-        path.replace(backup)
-        print(f"The settings file was invalid. It was moved to {backup}", file=out)
-    save(path, replace(loaded.settings, kill_switch=True))
+    """Turn the kill switch on. Works even when the settings file is invalid.
+
+    An invalid file is copied to a backup first, then replaced atomically, so
+    there is never a moment with no settings file.
+    """
+    with settings_lock(path):
+        loaded = load(path)
+        if loaded.problem is not None and not loaded.missing:
+            try:
+                backup = _back_up(path)
+            except OSError as exc:
+                raise CommandError(
+                    f"The settings file is invalid and couldn't be backed up "
+                    f"({exc.strerror or exc}), so it wasn't changed. bridge-mail-mcp is "
+                    f"running read-only. To stop it completely, quit your MCP client. "
+                    f"File: {path}"
+                ) from exc
+            print(f"The settings file was invalid. A copy was saved as {backup}", file=out)
+        _save(path, replace(loaded.settings, kill_switch=True))
     print("Paused. Every tool now refuses. To undo: bridge-mail-mcp resume", file=out)
 
 
@@ -207,4 +251,11 @@ def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
         return _run(args, stream)
     except CommandError as exc:
         print(str(exc), file=sys.stderr)
+        return EXIT_REFUSED
+    except OSError as exc:
+        print(
+            f"Couldn't change the settings file ({exc.strerror or exc}). "
+            f"Check that you can write to {paths.data_dir()}",
+            file=sys.stderr,
+        )
         return EXIT_REFUSED

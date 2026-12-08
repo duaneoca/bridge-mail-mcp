@@ -33,11 +33,11 @@ You can also edit the file in a plain text editor. If you use TextEdit, turn off
 
 bridge-mail-mcp **fails closed**. If the settings file is missing, can't be read, or has a mistake in it, the server runs **read-only** and logs the reason. `uv run bridge-mail-mcp settings show` shows what's wrong.
 
-Two things still count from a broken file, because they can only make things safer or keep your connection working: a kill switch set to `true`, and a correct `account` section.
+Two things can still count from a broken file, because they can only make things safer or keep your connection working: a kill switch set to `true`, and a correct `account` section. They count only if the file still reads as JSON. If the mistake stops the file from reading as JSON at all (a stray comma, a missing bracket, a setting listed twice, or a file over 64 KB), the server runs read-only but not paused.
 
-The settings commands won't edit a broken file, so they can't make it worse. The exception is `pause`, which always works: it moves the broken file aside (named `settings.json.invalid-` plus the date and time) and writes a new, paused, read-only file that keeps your account details.
+The settings commands won't edit a broken file, so they can't make it worse. The exception is `pause`: it saves a copy of the broken file (named `settings.json.invalid-` plus the date and time) and then replaces it with a new, paused, read-only file that keeps your account details. `pause` works with a broken file as long as the settings folder can be written to. If it can't save the copy, it changes nothing and tells you why.
 
-The file must be strict JSON: no duplicate settings, `true` and `false` rather than `1` and `0`, numbers without quotes, and no settings that aren't listed on this page.
+The file must be strict JSON: no duplicate settings, `true` and `false` rather than `1` and `0`, whole numbers without quotes or a decimal point (`1143`, not `"1143"` or `1143.0`), and no settings that aren't listed on this page.
 
 ## Profiles
 
@@ -82,7 +82,7 @@ Used only when `profile` is `custom`. Each entry is `true` (allowed) or `false` 
 | `tools.create_draft` | `false` | Write drafts, replies, and forwards |
 | `tools.move_message` | `false` | Move messages between folders |
 | `tools.set_flags` | `false` | Mark messages read, unread, flagged, or unflagged, including the `mark_as_read` option when reading |
-| `tools.download_attachment` | `false` | Not available yet. The file accepts `true` but it has no effect until the tool ships. The `settings tool` command refuses to switch it on. |
+| `tools.download_attachment` | `false` | Not available yet. The file accepts `true` but it has no effect, and it is dropped the next time settings are saved, so you'll switch it on again once the tool ships. The `settings tool` command refuses to switch it on. |
 
 ### `account`
 
@@ -90,8 +90,8 @@ Used only when `profile` is `custom`. Each entry is `true` (allowed) or `false` 
 
 | Setting | Default | What it does |
 |---|---|---|
-| `account.bridge_user` | none | Your Bridge IMAP username |
-| `account.imap_host` | `"127.0.0.1"` | Where Bridge listens. Only loopback addresses are accepted. |
+| `account.bridge_user` | none | Your Bridge IMAP username. Up to 320 characters, on one line. |
+| `account.imap_host` | `"127.0.0.1"` | Where Bridge listens. Only `"127.0.0.1"` or `"::1"` (this Mac) is accepted. Names such as `localhost` aren't, because a name could point somewhere else. |
 | `account.imap_port` | `1143` | Bridge's IMAP port |
 | `account.imap_security` | `"starttls"` | `starttls` or `ssl`. Must match the security setting Bridge shows. |
 | `account.keychain_service` | `"bridge_mail_mcp"` | Name of the Keychain entry holding the Bridge password |
@@ -102,9 +102,9 @@ The Bridge password is never in this file. It is in your Mac's Keychain. To chan
 
 | Setting | Default | What it does |
 |---|---|---|
-| `move.blocked_folders` | `[]` | Extra folders the assistant may not move mail into, matched by name, ignoring case |
+| `move.blocked_folders` | `[]` | Extra folders the assistant may not move mail into, matched by name, ignoring case. Folders inside a blocked folder are blocked too. Up to 200 folders, each up to 512 characters. |
 
-Trash and Spam are always blocked, whether or not they're listed. You can't unblock them. So are folders named Junk, Bin, Deleted, Deleted Items, Deleted Messages, Junk Email, or Junk E-mail, including folders whose last part has one of those names, such as `Folders/Trash`. Case doesn't matter.
+Trash and Spam are always blocked, whether or not they're listed. You can't unblock them. So are folders named Junk, Bin, Deleted, Deleted Items, Deleted Messages, Junk Email, or Junk E-mail, including any folder with one of those names anywhere in its path, such as `Folders/Trash` or `Trash/Old`. Case doesn't matter.
 
 ### `activity`
 

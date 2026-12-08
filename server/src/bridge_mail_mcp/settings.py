@@ -8,20 +8,24 @@ the server more restrictive or more useful without granting anything:
 - The `account` block, if that block on its own is valid. Account details are
   connection settings, not permissions.
 
-Every writer validates before saving and writes atomically.
+Every writer validates before saving, holds the settings lock while it reads
+and writes, and writes atomically.
 """
 
+import fcntl
 import json
 import os
+import re
 import tempfile
 import threading
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from importlib import resources
 from pathlib import Path
 from typing import Any, Final, Literal, cast
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, validators
 
 Profile = Literal["read_only", "organize", "custom"]
 ImapSecurity = Literal["starttls", "ssl"]
@@ -30,7 +34,14 @@ SCHEMA_VERSION: Final = 1
 MAX_SETTINGS_BYTES: Final = 64 * 1024
 DEFAULT_KEYCHAIN_SERVICE: Final = "bridge_mail_mcp"
 DEFAULT_DOWNLOAD_DIR: Final = "~/Downloads/BridgeMailMCP"
+MAX_NESTING: Final = 8
+LOCK_FILE_NAME: Final = ".settings.lock"
 _MAX_PROBLEM_CHARS: Final = 200
+# Tools the schema reserves but that haven't shipped. Their switches are
+# ignored on load, so a hand-edited `true` can't arm a tool in a later release.
+RESERVED_TOOLS: Final = frozenset({"download_attachment"})
+_KEYCHAIN_SERVICE: Final = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+_CONTROL_CHARACTER: Final = re.compile(r"[\x00-\x1f\x7f]")
 
 
 @dataclass(frozen=True)
@@ -78,11 +89,19 @@ def _load_schema() -> dict[str, Any]:
     return cast(dict[str, Any], json.loads(text))
 
 
-SCHEMA: Final = _load_schema()
-_VALIDATOR: Final = Draft202012Validator(SCHEMA)
-_ACCOUNT_VALIDATOR: Final = Draft202012Validator(
-    {"$defs": SCHEMA["$defs"], "$ref": "#/$defs/account"}
+def _is_strict_integer(_checker: Any, instance: Any) -> bool:
+    # JSON Schema counts 1143.0 as an integer. Settings never hold fractions,
+    # so a number written with a decimal point or exponent is the wrong type.
+    return isinstance(instance, int) and not isinstance(instance, bool)
+
+
+_StrictValidator: Final = validators.extend(  # type: ignore[no-untyped-call]
+    Draft202012Validator,
+    type_checker=Draft202012Validator.TYPE_CHECKER.redefine("integer", _is_strict_integer),
 )
+SCHEMA: Final = _load_schema()
+_VALIDATOR: Final = _StrictValidator(SCHEMA)
+_ACCOUNT_VALIDATOR: Final = _StrictValidator({"$defs": SCHEMA["$defs"], "$ref": "#/$defs/account"})
 
 
 class _DuplicateKeyError(ValueError):
@@ -109,24 +128,68 @@ def parse_json(text: str) -> Any:
     )
 
 
+def nesting_depth(document: Any) -> int:
+    """How deeply objects and arrays nest. Iterative, so it can't overflow the stack."""
+    deepest = 0
+    pending: list[tuple[Any, int]] = [(document, 0)]
+    while pending:
+        value, depth = pending.pop()
+        if isinstance(value, Mapping):
+            children: Any = value.values()
+        elif isinstance(value, list):
+            children = value
+        else:
+            continue
+        deepest = max(deepest, depth + 1)
+        pending.extend((child, depth + 1) for child in children)
+    return deepest
+
+
+def _shorten(message: str) -> str:
+    if len(message) > _MAX_PROBLEM_CHARS:
+        return message[:_MAX_PROBLEM_CHARS] + "..."
+    return message
+
+
+def _account_text_problem(account: Mapping[str, Any]) -> str | None:
+    """Checks the schema's regex dialect can't express exactly."""
+    if _CONTROL_CHARACTER.search(account["bridge_user"]):
+        return "problem at account.bridge_user: it contains a control character or line break"
+    if not _KEYCHAIN_SERVICE.fullmatch(account["keychain_service"]):
+        return (
+            "problem at account.keychain_service: use 1 to 64 letters, digits, "
+            "dots, dashes, or underscores"
+        )
+    return None
+
+
 def validation_problem(document: Any) -> str | None:
     """Return a plain-language reason the document is invalid, or None if it is valid."""
+    if nesting_depth(document) > MAX_NESTING:
+        return "the settings file is nested too deeply"
     errors = sorted(_VALIDATOR.iter_errors(document), key=lambda e: list(e.absolute_path))
-    if not errors:
-        return None
-    first = errors[0]
-    where = ".".join(str(part) for part in first.absolute_path) or "the top level"
-    message = first.message
-    if len(message) > _MAX_PROBLEM_CHARS:
-        message = message[:_MAX_PROBLEM_CHARS] + "..."
-    return f"problem at {where}: {message}"
+    if errors:
+        first = errors[0]
+        where = ".".join(str(part) for part in first.absolute_path) or "the top level"
+        return f"problem at {where}: {_shorten(first.message)}"
+    if "account" in document:
+        return _account_text_problem(document["account"])
+    return None
+
+
+def _account_problem(raw: Any) -> bool:
+    if nesting_depth(raw) > MAX_NESTING:
+        return True
+    if any(True for _ in _ACCOUNT_VALIDATOR.iter_errors(raw)):
+        return True
+    return _account_text_problem(raw) is not None
 
 
 def _account_from(document: Any) -> Account | None:
     if not isinstance(document, Mapping):
         return None
     raw = document.get("account")
-    if raw is None or any(True for _ in _ACCOUNT_VALIDATOR.iter_errors(raw)):
+    if raw is None or _account_problem(raw):
         return None
     return Account(
         bridge_user=raw["bridge_user"],
@@ -143,7 +206,9 @@ def from_document(document: Mapping[str, Any]) -> Settings:
     return Settings(
         kill_switch=document["kill_switch"],
         profile=document["profile"],
-        enabled_tools=frozenset(name for name, on in tools.items() if on),
+        enabled_tools=frozenset(
+            name for name, on in tools.items() if on and name not in RESERVED_TOOLS
+        ),
         account=_account_from(document),
         blocked_folders=tuple(document.get("move", {}).get("blocked_folders", [])),
         include_subjects=document.get("activity", {}).get("include_subjects", False),
@@ -175,15 +240,19 @@ def to_document(settings: Settings) -> dict[str, Any]:
 
 def _fail_closed(problem: str, document: Any = None) -> LoadedSettings:
     kill_switch = isinstance(document, Mapping) and document.get("kill_switch") is True
-    fallback = replace(DEFAULT_SETTINGS, kill_switch=kill_switch, account=_account_from(document))
+    try:
+        account = _account_from(document)
+    except Exception:  # noqa: BLE001 - an account we can't check is no account
+        account = None
+    fallback = replace(DEFAULT_SETTINGS, kill_switch=kill_switch, account=account)
     return LoadedSettings(settings=fallback, problem=problem)
 
 
-def load(path: Path) -> LoadedSettings:  # noqa: PLR0911 - one early return per failure mode
-    """Read settings from `path`. Never raises; problems resolve to read-only."""
+def _read(path: Path) -> bytes | LoadedSettings:
+    """The file's bytes, or the read-only result if it can't be read."""
     try:
         with path.open("rb") as handle:
-            raw = handle.read(MAX_SETTINGS_BYTES + 1)
+            return handle.read(MAX_SETTINGS_BYTES + 1)
     except FileNotFoundError:
         return LoadedSettings(
             settings=DEFAULT_SETTINGS,
@@ -192,6 +261,10 @@ def load(path: Path) -> LoadedSettings:  # noqa: PLR0911 - one early return per 
         )
     except OSError as exc:
         return _fail_closed(f"the settings file can't be read ({exc.strerror or 'unknown error'})")
+
+
+def _parse(raw: bytes) -> LoadedSettings:
+    """Turn the file's bytes into settings. Never raises; problems resolve to read-only."""
     if len(raw) > MAX_SETTINGS_BYTES:
         return _fail_closed(f"the settings file is larger than {MAX_SETTINGS_BYTES} bytes")
     try:
@@ -202,10 +275,38 @@ def load(path: Path) -> LoadedSettings:  # noqa: PLR0911 - one early return per 
         return _fail_closed("the settings file is nested too deeply")
     except ValueError as exc:
         return _fail_closed(f"the settings file isn't valid JSON ({exc})")
-    problem = validation_problem(document)
-    if problem is not None:
-        return _fail_closed(problem, document)
-    return LoadedSettings(settings=from_document(document))
+    try:
+        problem = validation_problem(document)
+        if problem is None:
+            return LoadedSettings(settings=from_document(document))
+    except Exception as exc:  # noqa: BLE001 - fail closed on anything unexpected
+        problem = f"the settings file couldn't be checked ({type(exc).__name__})"
+    return _fail_closed(problem, document)
+
+
+def load(path: Path) -> LoadedSettings:
+    """Read settings from `path`. Never raises; problems resolve to read-only."""
+    raw = _read(path)
+    if isinstance(raw, LoadedSettings):
+        return raw
+    return _parse(raw)
+
+
+@contextmanager
+def settings_lock(path: Path) -> Iterator[None]:
+    """Hold the writers' lock for `path` so read-modify-write edits don't interleave.
+
+    Every settings writer (the CLI now, the menu bar app later) takes this
+    exclusive lock around its load and save. The server only reads, and needs
+    no lock because saves replace the file atomically.
+    """
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path.with_name(LOCK_FILE_NAME), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
 
 
 def save(path: Path, settings: Settings) -> None:
@@ -234,25 +335,24 @@ def save(path: Path, settings: Settings) -> None:
 class SettingsStore:
     """Settings for a running server, reloaded whenever the file changes.
 
-    `current()` is called at the start of every tool call (hard rule 4).
+    `current()` is called at the start of every tool call (hard rule 4). It
+    reads the file (64 KB at most) every time and re-parses only when the
+    bytes differ, so no timestamp quirk can leave stale settings in force.
     """
 
     path: Path
     _loaded: LoadedSettings | None = field(default=None, init=False)
-    _stamp: tuple[int, int, int] | None = field(default=None, init=False)
+    _raw: bytes | None = field(default=None, init=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
-
-    def _file_stamp(self) -> tuple[int, int, int] | None:
-        try:
-            info = self.path.stat()
-        except OSError:
-            return None
-        return (info.st_mtime_ns, info.st_size, info.st_ino)
 
     def current(self) -> LoadedSettings:
         with self._lock:
-            stamp = self._file_stamp()
-            if self._loaded is None or stamp != self._stamp:
-                self._loaded = load(self.path)
-                self._stamp = stamp
+            raw = _read(self.path)
+            if isinstance(raw, LoadedSettings):
+                self._loaded = None
+                self._raw = None
+                return raw
+            if self._loaded is None or raw != self._raw:
+                self._loaded = _parse(raw)
+                self._raw = raw
             return self._loaded

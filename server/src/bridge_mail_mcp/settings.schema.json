@@ -8,6 +8,7 @@
   "required": ["schema_version", "kill_switch", "profile"],
   "properties": {
     "schema_version": {
+      "type": "integer",
       "const": 1
     },
     "kill_switch": {
@@ -25,7 +26,7 @@
         "move_message": { "type": "boolean" },
         "set_flags": { "type": "boolean" },
         "download_attachment": {
-          "description": "Reserved. Accepted but has no effect until the tool ships.",
+          "description": "Reserved. Accepted but has no effect, and dropped the next time settings are saved, until the tool ships.",
           "type": "boolean"
         }
       }
@@ -77,15 +78,17 @@
       "required": ["bridge_user", "imap_host", "imap_port", "imap_security", "keychain_service"],
       "properties": {
         "bridge_user": {
+          "description": "No control characters, including line breaks.",
           "type": "string",
           "minLength": 1,
           "maxLength": 320
         },
         "imap_host": {
           "description": "Must be this Mac, so the Bridge password never leaves it.",
-          "enum": ["127.0.0.1", "::1", "localhost"]
+          "enum": ["127.0.0.1", "::1"]
         },
         "imap_port": {
+          "description": "A whole number written without a decimal point.",
           "type": "integer",
           "minimum": 1,
           "maximum": 65535
