@@ -74,9 +74,9 @@ Everything is in `~/Library/Application Support/BridgeMailMCP`, readable only by
 
 - `settings.json`: your profile and options. No password.
 - `bridge-cert.pem`: the Bridge certificate you trusted.
-- `activity.db`: one row per tool call, with the app that called, the tool, whether it was allowed and the refusal code if not, the folder, how many messages, a count-only summary, and how long it took. No message text, no addresses, and no subjects unless you turn them on. Rows older than 30 days are removed, and at most 100,000 calls are kept.
+- `activity.db`: one row per tool call, with how the call arrived (on this Mac, for now), the tool, whether it was allowed and the refusal code if not, the folder, how many messages, a count-only summary, and how long it took. No message text, no addresses, and no subjects unless you turn them on. Rows older than 30 days are removed, and at most 100,000 calls are kept.
 - Lock files, and backups of a settings file or activity log that was damaged.
-- `logs/server.log`: diagnostic messages. No passwords, message text, or subjects.
+- `logs/server.log`: diagnostic messages. No passwords or message text. Error details can include folder names or other text from Bridge, so check it before you share it.
 
 Any program running as you can read these files.
 
