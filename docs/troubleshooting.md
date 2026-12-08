@@ -116,6 +116,8 @@ macOS's Keychain tool is missing or can't be run, which is very unusual. Restart
 
 ### Bridge rejected the username or password
 
+`check` shows this as `FIX   Bridge accepts the login`. Tools show it too.
+
 Bridge's mail password is different from your Proton account password. Copy both the username and the password from Bridge's mailbox details, then run setup again.
 
 Bridge changes this password if you remove and re-add your account in Bridge.
@@ -368,7 +370,7 @@ The folder changed since the assistant listed it, so the old message numbers can
 
 ### Folder not found
 
-The folder name doesn't exist. Folder names are shown by `list_folders`. Bridge puts your own folders under `Folders/` and labels under `Labels/`.
+The folder name the assistant used doesn't exist. Folder names are shown by `list_folders`. Bridge puts your own folders under `Folders/` and labels under `Labels/`.
 
 ### Message not found
 
@@ -389,6 +391,76 @@ The assistant sent something other than `true` or `false` for `mark_as_read`. No
 ### limit must be a whole number
 
 The assistant sent a limit that isn't a number. Numbers that are too big or too small are adjusted automatically; only the wrong kind of value is refused.
+
+### Unknown argument
+
+The message names the argument and lists the ones the tool takes. The assistant used an input the tool doesn't have, often a misspelling. Nothing happened. It should try again with one of the listed names.
+
+### folder must be a folder name, or That folder name is too long
+
+The assistant sent something other than a folder name, such as a number or empty text. Folder names come from `list_folders`.
+
+### ref must be a message reference
+
+A message reference has exactly three parts: `folder`, `uid`, and `uidvalidity`, as `list_recent` and `search` return them. The assistant sent something else. It should list or search again and use a reference from the result.
+
+### max_body_chars must be a whole number
+
+The assistant sent a body length that isn't a whole number. Lengths outside 1 to 100000 are adjusted automatically.
+
+### Must be text, must be true or false, or must be a date written YYYY-MM-DD
+
+The assistant sent the wrong kind of value for a `search` input, for example a number for `subject`, or a date like `3/31/2026`. Dates must be real dates written like `2026-03-31`.
+
+### Can't contain control characters, is too long to search for, or is empty
+
+A `search` text input had a line break or other invisible character, was over 500 characters, or was empty. Nothing was searched. A line break in a search can mean an email tried to trick the assistant.
+
+`read_thread` never shows this message: it leaves out any ID from an email that is too long or has unusual characters, and searches for the rest.
+
+### Marking as read isn't available in this version yet
+
+This build can read messages but can't mark them read yet. The assistant should read without `mark_as_read`. This message goes away when marking as read ships.
+
+### bridge-mail-mcp doesn't have a Bridge account yet
+
+The settings file has no account details, so the tools can't reach Bridge. Run setup:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
+```
+
+### Bridge stopped answering, or Lost the connection to Bridge
+
+Bridge didn't reply within 60 seconds, or the connection dropped part way. Make sure Bridge is open and signed in, then ask the assistant to try again. If Bridge is still syncing your mailbox after you signed in, wait until it finishes.
+
+### Bridge refused the request
+
+Bridge answered with an error. Its reply isn't shown, because it can repeat text from your mail. Try again. If it keeps happening, quit and reopen Bridge, and run `check`.
+
+### Bridge sent a reply that couldn't be read
+
+Bridge's reply was too long or too complicated to read, for example the list of messages in a very large folder, or the structure of a very unusual message. Try again. If it keeps happening with one message, use `read_message` on the others. If it happens everywhere, quit and reopen Bridge.
+
+### The stored password has characters Bridge passwords never contain
+
+The password in the Keychain has characters such as accented letters or emoji, which a Bridge password never has. It was probably pasted wrong. Copy the password again from Bridge's mailbox details and run setup:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
+```
+
+### Not read: the conversation is larger than one read_thread call can hold
+
+`read_thread` reads at most 32 MB of mail in one call, and this conversation is bigger, usually because of attachments. The messages before this one were read. Ask the assistant to read the rest with `read_message`.
+
+### This message couldn't be decoded, or has too many nested parts to read
+
+This appears in square brackets as a message body. The message is damaged or built in an unusual way, so its text couldn't be shown safely. Its headers are still shown. Open it in Proton Mail to read it.
+
+### Bridge didn't say which version of the folder this is
+
+Bridge opened the folder without the information bridge-mail-mcp needs to keep message references safe, so nothing was read. Quit and reopen Bridge, then try again.
 
 ### There is no tool named
 

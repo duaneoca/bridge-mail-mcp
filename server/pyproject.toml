@@ -38,6 +38,11 @@ python_version = "3.13"
 files = ["src", "tests"]
 mypy_path = "src"
 
+[[tool.mypy.overrides]]
+# imapclient ships no type information. Only imap.py imports it.
+module = ["imapclient", "imapclient.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # Coverage is opt-in (CI passes --cov) so partial runs like -m integration aren't failed by the gate.
@@ -49,6 +54,8 @@ markers = [
 [tool.coverage.run]
 source = ["bridge_mail_mcp"]
 branch = true
+# Paths relative to server/, so the macOS unit run and the Linux integration run combine.
+relative_files = true
 
 [tool.coverage.report]
 fail_under = 90

@@ -4,6 +4,10 @@ It speaks just enough IMAP to greet and answer STARTTLS, then completes a TLS
 handshake with a throwaway self-signed certificate made by `openssl` at test
 time, so no private key is ever committed. It records every plaintext byte
 it receives, so tests can prove nothing but STARTTLS was sent before TLS.
+
+With `imap=True` it also answers CAPABILITY, LOGIN, and LOGOUT over TLS and
+records each line in `after_tls`, so tests can prove LOGIN is never sent to a
+server whose certificate doesn't match the pin.
 """
 
 import contextlib
@@ -74,6 +78,9 @@ class FakeBridge:
     mode: Mode = "starttls"
     host: str = "127.0.0.1"
     received: list[bytes] = field(default_factory=list)
+    imap: bool = False
+    accept_login: bool = True
+    after_tls: list[bytes] = field(default_factory=list)
     _server: socket.socket | None = None
     _thread: threading.Thread | None = None
     _stop: threading.Event = field(default_factory=threading.Event)
@@ -133,7 +140,30 @@ class FakeBridge:
 
     def _handshake(self, connection: socket.socket) -> None:
         with self._context().wrap_socket(connection, server_side=True) as secure:
-            secure.recv(1)  # wait for the client to close
+            if self.imap:
+                self._imap_session(secure)
+            else:
+                secure.recv(1)  # wait for the client to close
+
+    def _imap_session(self, secure: ssl.SSLSocket) -> None:
+        if self.mode == "ssl":
+            secure.sendall(b"* OK Fake Bridge ready\r\n")
+        reader = secure.makefile("rb")
+        while line := reader.readline(65536):
+            self.after_tls.append(line)
+            tag, _, rest = line.rstrip(b"\r\n").partition(b" ")
+            command = rest.split(b" ", 1)[0].upper()
+            if command == b"CAPABILITY":
+                secure.sendall(b"* CAPABILITY IMAP4rev1\r\n" + tag + b" OK done\r\n")
+            elif command == b"LOGIN" and self.accept_login:
+                secure.sendall(tag + b" OK logged in\r\n")
+            elif command == b"LOGIN":
+                secure.sendall(tag + b" NO [AUTHENTICATIONFAILED] bad credentials\r\n")
+            elif command == b"LOGOUT":
+                secure.sendall(b"* BYE\r\n" + tag + b" OK bye\r\n")
+                return
+            else:
+                secure.sendall(tag + b" BAD unknown\r\n")
 
     def _handle(self, connection: socket.socket) -> None:  # noqa: PLR0911 - one branch per mode
         mode = self.mode

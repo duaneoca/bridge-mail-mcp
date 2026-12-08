@@ -48,9 +48,76 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run pytest --cov=bridge_mail_mcp --cov-branch --cov-report=term-missing
+      # The 90% overall gate runs in the coverage job, on unit and integration together.
+      - run: uv run pytest --cov=bridge_mail_mcp --cov-branch --cov-report=term-missing --cov-fail-under=0
       - name: 100% branch coverage on the permission code
         run: uv run coverage report --include='*/settings.py,*/policy.py,*/activity.py,*/tls.py,*/keychain.py,*/setup_flow.py' --fail-under=100
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-unit
+          path: server/.coverage
+          include-hidden-files: true
+          retention-days: 3
+
+  integration:
+    # GreenMail runs in a service container, which needs Linux. The IMAP code
+    # has nothing macOS-specific; the Keychain is replaced by a test password.
+    runs-on: ubuntu-latest
+    services:
+      greenmail:
+        image: greenmail/standalone:2.1.8@sha256:d556b8c7df01ba04a0e0f67dacab2c5f75a61207a51774e0654c179b83a671e1
+        env:
+          GREENMAIL_OPTS: >-
+            -Dgreenmail.setup.test.all
+            -Dgreenmail.hostname=0.0.0.0
+            -Dgreenmail.tls.keystore.file=/home/greenmail/greenmail.p12
+            -Dgreenmail.tls.keystore.password=changeit
+            -Dgreenmail.users=tester:greenmail-test-only@example.test
+            -Dgreenmail.users.login=email
+        ports:
+          - 3993:3993
+          - 8080:8080
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Wait for GreenMail
+        run: |
+          for attempt in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8080/api/service/readiness && exit 0
+            sleep 2
+          done
+          exit 1
+      - run: uv run pytest -m integration --cov=bridge_mail_mcp --cov-branch --cov-fail-under=0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-integration
+          path: server/.coverage
+          include-hidden-files: true
+          retention-days: 3
+
+  coverage:
+    needs: [test, integration]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+      - name: 90% overall, unit and integration together
+        run: |
+          uv run coverage combine ../coverage-unit/.coverage ../coverage-integration/.coverage
+          uv run coverage report --fail-under=90
 
   audit:
     # macOS, so the audit sees the same dependency resolution that ships.

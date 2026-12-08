@@ -51,14 +51,14 @@ Every PR and every push to `main` runs these. Where noted, they also run on a sc
 
 | Workflow | Jobs | What it checks |
 |---|---|---|
-| `python` | `lint`, `test`, `audit` | ruff, ruff format, mypy strict; unit tests with the coverage gate on macOS; known vulnerabilities and an allowlist of licenses for runtime dependencies (macOS resolution). Also runs weekly |
+| `python` | `lint`, `test`, `integration`, `coverage`, `audit` | ruff, ruff format, mypy strict; unit tests on macOS with the 100% gate on the permission code; integration tests against GreenMail in a Linux service container; the 90% overall gate on both runs combined; known vulnerabilities and an allowlist of licenses for runtime dependencies (macOS resolution). Also runs weekly |
 | `docs` | `markdown-lint`, `style`, `links`, `changelog` | Markdown lint; no em or en dashes; local links and anchors (external links weekly); `CHANGELOG.md` updated unless the PR is labeled `no-changelog` |
 | `codeql` | `analyze` | CodeQL security queries for Python and GitHub Actions |
 | `secrets` | `gitleaks` | Secret scan of the commits in each PR or push; the full history weekly and on manual runs. Accepted false positives: an inline `gitleaks:allow` comment, or a fingerprint with a reason in `.gitleaksignore` for findings already in history |
 
 These workflows are not filtered by path, because they are required checks on `main` and a required check that doesn't run blocks the PR. Actions are pinned by commit SHA; Dependabot proposes updates weekly.
 
-The integration job (GreenMail) is added in M1 step 8.
+The `integration` and `coverage` jobs were added in M1 step 6. The owner adds them to the required checks on `main`.
 
 ## Rules for working on this repo
 

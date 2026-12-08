@@ -20,7 +20,7 @@ def test_fingerprint_is_colon_separated_sha256() -> None:
 
 
 def test_client_context_needs_the_pin_and_modern_tls() -> None:
-    context = tls.client_context()
+    context = tls._client_context()
     assert context.verify_mode == ssl.CERT_NONE
     assert context.check_hostname is False
     assert context.minimum_version == ssl.TLSVersion.TLSv1_2
@@ -122,6 +122,33 @@ def test_fetch_has_an_overall_deadline(bridge_cert: BridgeCertificate) -> None:
         tls.fetch_certificate(bridge.host, bridge.port, "starttls", timeout=1, total=0.5)
 
 
+def test_deadline_passing_as_the_handshake_ends(
+    bridge_cert: BridgeCertificate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @contextlib.contextmanager
+    def already_expired(*_args: object) -> Iterator[threading.Event]:
+        expired = threading.Event()
+        yield expired
+        expired.set()
+
+    monkeypatch.setattr(tls, "_deadline", already_expired)
+    with (
+        FakeBridge(bridge_cert, "ssl") as bridge,
+        pytest.raises(tls.BridgeUnreachableError, match="no answer in time"),
+    ):
+        tls.fetch_certificate(bridge.host, bridge.port, "ssl")
+
+
+def test_open_verified_checks_the_pin(
+    bridge_cert: BridgeCertificate, other_cert: BridgeCertificate
+) -> None:
+    with FakeBridge(bridge_cert, "ssl") as bridge:
+        with tls.open_verified(bridge.host, bridge.port, "ssl", bridge_cert.der) as secure:
+            assert secure.getpeercert(binary_form=True) == bridge_cert.der
+        with pytest.raises(tls.PinMismatchError):
+            tls.open_verified(bridge.host, bridge.port, "ssl", other_cert.der)
+
+
 def test_fetch_reports_other_socket_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     def unreachable(*_args: object, **_kwargs: object) -> None:
         raise OSError(65, "No route to host")
@@ -153,12 +180,15 @@ def test_fetch_without_a_certificate(monkeypatch: pytest.MonkeyPatch) -> None:
         def __exit__(self, *_args: object) -> None:
             pass
 
+        def close(self) -> None:
+            pass
+
     @contextlib.contextmanager
     def no_deadline(*_args: object) -> Iterator[threading.Event]:
         yield threading.Event()
 
     monkeypatch.setattr("socket.create_connection", lambda *_a, **_k: Plain())
-    monkeypatch.setattr(tls, "client_context", Context)
+    monkeypatch.setattr(tls, "_client_context", Context)
     monkeypatch.setattr(tls, "_deadline", no_deadline)
     with pytest.raises(tls.BridgeUnreachableError, match="didn't present a certificate"):
         tls.fetch_certificate("127.0.0.1", 1143, "ssl")

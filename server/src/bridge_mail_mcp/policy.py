@@ -165,6 +165,10 @@ def check_call(settings: Settings, tool: str, args: Mapping[str, Any]) -> Refusa
     return Refusal("mark_as_read_not_allowed", MARK_AS_READ_NOT_ALLOWED)
 
 
+def has_control_character(text: str) -> bool:
+    return _CONTROL_CHARACTER.search(text) is not None
+
+
 def normalize_folder_name(name: str) -> str:
     """Fold case and Unicode compatibility forms, trim spaces and trailing separators."""
     folded = unicodedata.normalize("NFKC", name).casefold().strip()
