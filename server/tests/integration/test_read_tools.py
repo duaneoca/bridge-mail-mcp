@@ -105,7 +105,7 @@ def test_list_folders(call: Call) -> None:
 
 
 def test_unknown_folder(call: Call) -> None:
-    with pytest.raises(ToolError, match="Folder not found: 'Nope'"):
+    with pytest.raises(ToolError, match="Folder not found"):
         tools.list_recent(call, {"folder": "Nope"})
 
 
@@ -160,6 +160,13 @@ def test_search_unread(call: Call) -> None:
     found = tools.search(call, {"seen": False, "limit": 2})
     assert found["total_matches"] == 5
     assert len(found["messages"]) == 2
+
+
+@pytest.mark.parametrize("text", ["{100}", "a(b", "x)", "%*", 'say "hi"', "back\\slash"])
+def test_search_text_is_sent_whole(call: Call, text: str) -> None:
+    """IMAP syntax in a search value is searched for, never read as part of the command."""
+    found = tools.search(call, {"subject": text})
+    assert found["total_matches"] == 0
 
 
 def test_search_text_with_a_line_break_is_refused(call: Call) -> None:

@@ -1,7 +1,8 @@
 import datetime as dt
 import time
-from email.message import EmailMessage
+from email.message import EmailMessage, Message
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -302,3 +303,122 @@ def test_huge_header_without_commas_is_cut() -> None:
     raw = b"Subject: " + b"x" * (mime.MAX_RAW_HEADER_CHARS * 3) + b"\r\n\r\nbody"
     parsed = mime.parse_message(raw)
     assert len(parsed.headers.subject) <= mime.MAX_HEADER_CHARS
+
+
+# Findings from the PR 6 reviews
+
+
+def part_message(*parts: bytes, outer: bytes = b"multipart/mixed") -> bytes:
+    body = b""
+    for part in parts:
+        body += b"--sep\r\n" + part + b"\r\n"
+    return b"Content-Type: " + outer + b'; boundary="sep"\r\n\r\n' + body + b"--sep--\r\n"
+
+
+@pytest.mark.parametrize("charset", [b"undefined", b"idna", b"x-no-such-charset"])
+def test_unusable_charsets_fall_back_to_utf8(charset: bytes) -> None:
+    raw = b"Content-Type: text/plain; charset=" + charset + b"\r\n\r\nplain words"
+    assert mime.parse_message(raw).body == "plain words"
+
+
+def test_too_many_boundaries_keeps_the_headers() -> None:
+    raw = b"Subject: deep\r\n" + nested(mime.MAX_BOUNDARIES + 1)
+    parsed = mime.parse_message(raw)
+    assert parsed.body == mime.TOO_COMPLEX
+    assert parsed.headers.subject == "deep"
+
+
+def test_parser_failure_gives_a_note(monkeypatch: pytest.MonkeyPatch) -> None:
+    def explode(_raw: bytes) -> Message:
+        raise RecursionError
+
+    monkeypatch.setattr(mime, "_message", explode)
+    parsed = mime.parse_message(b"Subject: x\r\n\r\nbody")
+    assert parsed.body == mime.UNREADABLE
+    assert parsed.headers == mime.parse_headers(b"")
+
+
+def test_long_runs_of_spaces_are_fast() -> None:
+    raw = b"Content-Type: text/plain\r\n\r\nstart" + b" " * 1_000_000 + b"end"
+    started = time.perf_counter()
+    body = mime.parse_message(raw).body
+    assert time.perf_counter() - started < 5
+    assert body.startswith("start")
+    assert body.endswith("end")
+
+
+def test_trailing_spaces_are_removed_per_line() -> None:
+    assert mime._tidy("a  \t\nb \n\n\n\nc") == "a\nb\n\nc"
+
+
+def test_an_attached_email_is_one_attachment() -> None:
+    inner = (
+        b'Subject: inner\r\nContent-Type: multipart/mixed; boundary="in"\r\n\r\n'
+        b"--in\r\nContent-Type: text/plain\r\n\r\nINNER TEXT\r\n"
+        b"--in\r\nContent-Type: application/pdf\r\n"
+        b'Content-Disposition: attachment; filename="inner.pdf"\r\n\r\n%PDF\r\n--in--\r\n'
+    )
+    raw = part_message(
+        b"Content-Type: text/html\r\n\r\n<p>OUTER HTML</p>",
+        b"Content-Type: message/rfc822\r\nContent-Disposition: attachment\r\n\r\n" + inner,
+    )
+    parsed = mime.parse_message(raw)
+    assert parsed.body == "OUTER HTML"
+    assert [(a.content_type, a.filename) for a in parsed.attachments] == [("message/rfc822", None)]
+    assert parsed.attachments[0].size > 0
+
+
+def test_every_inline_text_part_is_kept() -> None:
+    raw = part_message(
+        b"Content-Type: text/plain\r\n\r\nPART ONE",
+        b"Content-Type: image/png\r\nContent-Disposition: inline\r\n\r\nPNG",
+        b"Content-Type: text/plain\r\n\r\nPART TWO",
+    )
+    parsed = mime.parse_message(raw)
+    assert parsed.body == "PART ONE\n\nPART TWO"
+    assert len(parsed.attachments) == 1
+
+
+def test_references_keep_the_newest() -> None:
+    ids = [f"<{n}.{'x' * 60}@example.test>" for n in range(400)]
+    raw = b"References: " + " ".join(ids).encode() + b"\r\n\r\n"
+    references = mime.parse_headers(raw).references
+    assert references == ids[-mime.MAX_REFERENCES :]
+
+
+def test_ids_too_long_or_not_ascii_are_ignored() -> None:
+    longest = "<" + "a" * (mime.MAX_MESSAGE_ID_CHARS - 2) + ">"
+    assert mime.message_ids(longest) == [longest]
+    assert mime.message_ids("<" + "a" * (mime.MAX_MESSAGE_ID_CHARS - 1) + ">") == []
+    assert mime.message_ids("<grüße@example.test>") == []
+    assert mime.message_ids("<a> <b> <c>", 2, newest=True) == ["<b>", "<c>"]
+
+
+def test_header_fields_are_capped() -> None:
+    long_name = "n" * 400
+    raw = b"To: " + f"{long_name} <a@example.test>, ".encode() * 30 + b"\r\n\r\n"
+    to = mime.parse_headers(raw).to
+    assert len(to) == 30
+    assert all(len(address) <= mime.MAX_ADDRESS_CHARS for address in to)
+    many = b"To: " + b"a@example.test, " * 80 + b"\r\n\r\n"
+    assert len(mime.parse_headers(many).to) == mime.MAX_ADDRESSES
+
+
+def test_attachment_list_is_capped() -> None:
+    attachment = (
+        b"Content-Type: application/octet-stream\r\n"
+        b'Content-Disposition: attachment; filename="' + b"f" * 400 + b'.bin"\r\n\r\nx'
+    )
+    raw = part_message(*([attachment] * (mime.MAX_ATTACHMENTS + 3)))
+    parsed = mime.parse_message(raw)
+    assert len(parsed.attachments) == mime.MAX_ATTACHMENTS
+    assert parsed.attachments_omitted == 3
+    assert all(len(a.filename or "") <= mime.MAX_FILENAME_CHARS for a in parsed.attachments)
+
+
+def test_headers_never_raise(monkeypatch: pytest.MonkeyPatch) -> None:
+    def explode(_raw: bytes) -> Message:
+        raise RecursionError
+
+    monkeypatch.setattr(mime, "_message", explode)
+    assert mime.parse_headers(b"Subject: x\r\n\r\n").subject == ""

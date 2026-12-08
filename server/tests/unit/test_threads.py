@@ -65,3 +65,11 @@ def test_newest() -> None:
     assert [m.uid for m in kept] == [4, 5]
     assert left_out
     assert threads.newest(members, 10) == (members, False)
+
+
+def test_a_copied_message_id_cant_replace_a_real_message() -> None:
+    real = threads.Member("Sent", 2, 1, headers("<x>"), size=900)
+    forged = threads.Member("INBOX", 9, 1, headers("<x>"), size=400)
+    same_in_all_mail = threads.Member("All Mail", 4, 1, headers("<x>"), size=900)
+    merged = threads.merge([forged, real, same_in_all_mail], "INBOX")
+    assert [(m.folder, m.uid) for m in merged] == [("INBOX", 9), ("Sent", 2)]

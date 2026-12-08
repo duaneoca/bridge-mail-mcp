@@ -26,10 +26,24 @@ from typing import Final
 MAX_PARTS: Final = 500
 MAX_DEPTH: Final = 30
 MAX_HEADER_CHARS: Final = 2000
-MAX_ADDRESSES: Final = 100
-MAX_REFERENCES: Final = 100
+MAX_ADDRESSES: Final = 50
+MAX_ADDRESS_CHARS: Final = 320
+MAX_FILENAME_CHARS: Final = 255
+MAX_ATTACHMENTS: Final = 100
+MAX_REFERENCES: Final = 20
 MAX_HTML_CHARS: Final = 2_000_000
+MAX_TEXT_CHARS: Final = 2_000_000
 MAX_RAW_HEADER_CHARS: Final = 16_000
+# The stdlib parser checks every line against every open boundary, so deep
+# nesting is slow on a large message. A message with more multipart
+# boundaries than this gets its headers read but not its body.
+MAX_BOUNDARIES: Final = 100
+# The longest Message-ID used, brackets included. It matches the longest
+# text imap.py will search for, so every ID kept can be searched.
+MAX_MESSAGE_ID_CHARS: Final = 500
+
+TOO_COMPLEX: Final = "[This message has too many nested parts to read.]"
+UNREADABLE: Final = "[This message couldn't be decoded.]"
 
 
 class _BoundedPolicy(email.policy.EmailPolicy):
@@ -42,16 +56,25 @@ class _BoundedPolicy(email.policy.EmailPolicy):
 
     def header_fetch_parse(self, name: str, value: str) -> str:
         if len(value) > MAX_RAW_HEADER_CHARS:
-            value = value[:MAX_RAW_HEADER_CHARS]
-            comma = value.rfind(",")
-            if comma > 0:
-                value = value[:comma]
+            if name.lower() == "references":
+                # The newest IDs are at the end, so keep the end.
+                value = value[-MAX_RAW_HEADER_CHARS:]
+                space = value.find(" ")
+                if space > 0:
+                    value = value[space + 1 :]
+            else:
+                value = value[:MAX_RAW_HEADER_CHARS]
+                comma = value.rfind(",")
+                if comma > 0:
+                    value = value[:comma]
         return super().header_fetch_parse(name, value)  # type: ignore[no-any-return]
 
 
 _POLICY: Final = _BoundedPolicy(raise_on_defect=False)
 _CONTROL: Final = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-_MESSAGE_ID: Final = re.compile(r"<[^<>\s]{1,995}>")
+# Printable ASCII except < and >, as RFC 5322 allows in a msg-id.
+_MESSAGE_ID: Final = re.compile(rf"<[\x21-\x3b\x3d\x3f-\x7e]{{1,{MAX_MESSAGE_ID_CHARS - 2}}}>")
+_BOUNDARY: Final = re.compile(rb"boundary\s*\*?\s*=", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -79,52 +102,75 @@ class Parsed:
     headers: Headers
     body: str
     attachments: list[Attachment] = field(default_factory=list)
+    attachments_omitted: int = 0
+
+
+_NO_HEADERS: Final = Headers(None, None, [], [], "", None, None, [])
 
 
 def parse_headers(raw: bytes, received: dt.datetime | None = None) -> Headers:
-    """Decode the headers of a message (or of a header-only fetch)."""
-    return _headers(_message(raw), received)
+    """Decode the headers of a message (or of a header-only fetch). Never raises."""
+    try:
+        return _headers(_message(_header_block(raw)), received)
+    except Exception:  # noqa: BLE001 - hostile input must not stop a listing
+        return _NO_HEADERS
 
 
 def parse_message(raw: bytes, received: dt.datetime | None = None) -> Parsed:
-    """Decode a whole message: headers, readable body text, and attachments."""
-    message = _message(raw)
-    plain, rich, attachments = _walk(message)
-    if plain is not None:
-        body = plain
-    elif rich is not None:
-        body = html_to_text(rich)
-    else:
-        body = ""
-    return Parsed(_headers(message, received), _tidy(body), attachments)
+    """Decode a whole message: headers, readable body text, and attachments.
+
+    Never raises: a message that can't be decoded gets a short note as its body.
+    """
+    if len(_BOUNDARY.findall(raw, 0, len(raw))) > MAX_BOUNDARIES:
+        return Parsed(parse_headers(raw, received), TOO_COMPLEX)
+    try:
+        message = _message(raw)
+        plain, rich, attachments, omitted = _walk(message)
+        if plain is not None:
+            body = plain
+        elif rich is not None:
+            body = html_to_text(rich)
+        else:
+            body = ""
+        return Parsed(_headers(message, received), _tidy(body), attachments, omitted)
+    except Exception:  # noqa: BLE001 - such as RecursionError on deep nesting
+        return Parsed(parse_headers(raw, received), UNREADABLE)
 
 
 def _message(raw: bytes) -> Message:
     return email.message_from_bytes(raw, policy=_POLICY)
 
 
+def _header_block(raw: bytes) -> bytes:
+    """The headers alone, so a header read never parses a body."""
+    for separator in (b"\r\n\r\n", b"\n\n"):
+        end = raw.find(separator)
+        if end >= 0:
+            return raw[: end + len(separator)]
+    return raw
+
+
 # Headers
 
 
-def _header(message: Message, name: str) -> str | None:
+def _raw(message: Message, name: str) -> str | None:
     try:
         value = message.get(name)
+        return None if value is None else str(value)
     except Exception:  # noqa: BLE001 - a broken header must not stop the read
-        value = None
-    if value is None:
         return None
-    try:
-        text = str(value)
-    except Exception:  # noqa: BLE001 - as above
-        return None
-    return _clean(text)
 
 
-def _clean(text: str) -> str:
+def _header(message: Message, name: str) -> str | None:
+    text = _raw(message, name)
+    return None if text is None else _clean(text)
+
+
+def _clean(text: str, limit: int = MAX_HEADER_CHARS) -> str:
     text = _CONTROL.sub(" ", text.replace("\r", " ").replace("\n", " "))
     text = " ".join(text.split())
-    if len(text) > MAX_HEADER_CHARS:
-        text = text[: MAX_HEADER_CHARS - 3] + "..."
+    if len(text) > limit:
+        text = text[: limit - 3] + "..."
     return text
 
 
@@ -138,7 +184,7 @@ def _addresses(message: Message, name: str) -> list[str]:
     for display, address in pairs[:MAX_ADDRESSES]:
         if not display and not address:
             continue
-        result.append(_clean(_format_address(display, address)))
+        result.append(_clean(_format_address(display, address), MAX_ADDRESS_CHARS))
     return result
 
 
@@ -163,11 +209,17 @@ def _date(message: Message, received: dt.datetime | None) -> str | None:
     return received.isoformat() if received is not None else None
 
 
-def message_ids(text: str | None, limit: int = MAX_REFERENCES) -> list[str]:
-    """The `<id@host>` tokens in a Message-ID, In-Reply-To, or References value."""
+def message_ids(
+    text: str | None, limit: int = MAX_REFERENCES, *, newest: bool = False
+) -> list[str]:
+    """The `<id@host>` tokens in a Message-ID, In-Reply-To, or References value.
+
+    With `newest`, the last `limit` are kept (References lists oldest first).
+    """
     if not text:
         return []
-    return _MESSAGE_ID.findall(text)[:limit]
+    found: list[str] = _MESSAGE_ID.findall(text)
+    return found[-limit:] if newest else found[:limit]
 
 
 def _headers(message: Message, received: dt.datetime | None) -> Headers:
@@ -182,7 +234,7 @@ def _headers(message: Message, received: dt.datetime | None) -> Headers:
         subject=_header(message, "Subject") or "",
         message_id=own_id[0] if own_id else None,
         in_reply_to=replied[0] if replied else None,
-        references=message_ids(_header(message, "References")),
+        references=message_ids(_raw(message, "References"), newest=True),
     )
 
 
@@ -196,6 +248,9 @@ def _parts(message: Message) -> Iterator[Message]:
     while stack and count < MAX_PARTS:
         part, depth = stack.pop()
         count += 1
+        if depth > 0 and _maintype(part) == "message":
+            yield part  # an attached email is one attachment, not more parts
+            continue
         if part.is_multipart():
             if depth >= MAX_DEPTH:
                 continue
@@ -208,23 +263,40 @@ def _parts(message: Message) -> Iterator[Message]:
         yield part
 
 
-def _walk(message: Message) -> tuple[str | None, str | None, list[Attachment]]:
-    plain: str | None = None
-    rich: str | None = None
+def _walk(message: Message) -> tuple[str | None, str | None, list[Attachment], int]:
+    """Body text and attachments. Every inline text part is kept, in order."""
+    plain: list[str] = []
+    rich: list[str] = []
     attachments: list[Attachment] = []
+    omitted = 0
     for part in _parts(message):
         content_type = _content_type(part)
         filename = _filename(part)
         if _is_attachment(part, filename, content_type):
-            attachments.append(
-                Attachment(len(attachments) + 1, filename, content_type, _size(part))
-            )
+            if len(attachments) < MAX_ATTACHMENTS:
+                attachments.append(
+                    Attachment(len(attachments) + 1, filename, content_type, _size(part))
+                )
+            else:
+                omitted += 1
             continue
-        if content_type == "text/plain" and plain is None:
-            plain = _text(part)
-        elif content_type == "text/html" and rich is None:
-            rich = _text(part)
-    return plain, rich, attachments
+        if content_type == "text/plain":
+            plain.append(_text(part))
+        elif content_type == "text/html":
+            rich.append(_text(part))
+    return (
+        "\n\n".join(plain) if plain else None,
+        "\n".join(rich) if rich else None,
+        attachments,
+        omitted,
+    )
+
+
+def _maintype(part: Message) -> str:
+    try:
+        return part.get_content_maintype().lower()
+    except Exception:  # noqa: BLE001 - treat a broken type as unknown data
+        return "application"
 
 
 def _content_type(part: Message) -> str:
@@ -239,7 +311,7 @@ def _filename(part: Message) -> str | None:
         name = part.get_filename()
     except Exception:  # noqa: BLE001 - a broken file name is just missing
         return None
-    return _clean(name) if name else None
+    return _clean(name, MAX_FILENAME_CHARS) if name else None
 
 
 def _is_attachment(part: Message, filename: str | None, content_type: str) -> bool:
@@ -261,6 +333,11 @@ def _payload(part: Message) -> bytes:
 
 
 def _size(part: Message) -> int:
+    if _maintype(part) == "message":
+        try:
+            return len(part.as_bytes())
+        except Exception:  # noqa: BLE001 - an attached email that can't be rebuilt
+            return 0
     return len(_payload(part))
 
 
@@ -272,15 +349,17 @@ def _text(part: Message) -> str:
     except Exception:  # noqa: BLE001 - fall back to UTF-8
         charset = "utf-8"
     try:
-        return data.decode(charset, errors="replace")
-    except LookupError:  # unknown charset name
-        return data.decode("utf-8", errors="replace")
+        text = data.decode(charset, errors="replace")
+    except Exception:  # noqa: BLE001 - unknown or broken charsets, such as "undefined"
+        text = data.decode("utf-8", errors="replace")
+    return text[:MAX_TEXT_CHARS]
 
 
 def _tidy(body: str) -> str:
     body = body.replace("\r\n", "\n").replace("\r", "\n")
-    body = _CONTROL.sub("", body)
-    body = re.sub(r"[ \t]+\n", "\n", body)
+    body = _CONTROL.sub("", body[:MAX_TEXT_CHARS])
+    # Line by line: a regex here is quadratic on a long run of spaces.
+    body = "\n".join(line.rstrip(" \t") for line in body.split("\n"))
     body = re.sub(r"\n{3,}", "\n\n", body)
     return body.strip()
 

@@ -20,11 +20,15 @@ pytestmark = pytest.mark.integration
 
 BODY_CANARY = "Are you free for lunch on Friday?"
 
+IMAP_LOGGERS = ("imapclient", "imapclient.imapclient", "imapclient.imaplib", "imapclient.util")
+
 
 def test_reading_mail_logs_no_password_or_content(
     call: Call, seeded: seed.Seeded, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG)  # root, as a careless host app might
+    for name in IMAP_LOGGERS:  # and imapclient's own loggers, set directly
+        caplog.set_level(logging.DEBUG, logger=name)
     listed = tools.list_recent(call, {"limit": 200})["messages"]
     lunch = next(item for item in listed if item["subject"] == "Lunch on Friday?")
     result = tools.read_thread(call, {"ref": lunch["ref"]})
@@ -38,6 +42,8 @@ def test_failed_login_logs_no_password(
     account: Account, pinned: bytes, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG)
+    for name in IMAP_LOGGERS:
+        caplog.set_level(logging.DEBUG, logger=name)
     canary = "canary-wrong-pw-123"  # gitleaks:allow - synthetic test value
     with pytest.raises(imap.LoginRejectedError) as raised:
         Mailbox.connect(account, pinned, Secret(canary))

@@ -84,7 +84,7 @@ Lists every folder and label with message counts.
 }
 ```
 
-In Proton Mail Bridge, folders under `Labels/` are labels, and folders under `Folders/` are your own folders.
+In Proton Mail Bridge, folders under `Labels/` are labels, and folders under `Folders/` are your own folders. `messages` and `unseen` are `null` for a folder that can't be opened (such as `Labels` itself) or whose counts Bridge didn't give.
 
 ## `list_recent`
 
@@ -137,7 +137,7 @@ Finds messages in one folder. Every input is optional; the ones you give are com
 
 **Returns:** the same message list as `list_recent`, plus `total_matches`, the number of matches before the limit was applied.
 
-Text inputs can be up to 500 characters and can't contain control characters such as line breaks. Dates must be real dates written `YYYY-MM-DD`.
+Text inputs can be up to 500 characters and can't contain control characters such as line breaks. Any other character is searched for as written. Dates must be real dates written `YYYY-MM-DD`.
 
 ## `read_message`
 
@@ -171,11 +171,16 @@ Reads one message. Peeks by default, so the message stays unread.
   "attachments": [
     { "index": 1, "filename": "menu.pdf", "content_type": "application/pdf", "size": 48213 }
   ],
+  "attachments_omitted": 0,
   "marked_read": false
 }
 ```
 
-HTML email is converted to plain text: scripts, styles, and images are dropped, and a link shows its text with the address in brackets. Nothing is loaded. A message larger than 32 MB is read only up to 32 MB, and `body_truncated` is `true`. `marked_read` is `true` only when `mark_as_read` was used and marking succeeded.
+HTML email is converted to plain text: scripts, styles, and images are dropped, and a link shows its text with the address in brackets. Nothing is loaded. When a message has several text parts (for example, text before and after an inline picture, or a mailing list footer), they are joined in order. A message larger than 32 MB is read only up to 32 MB, and `body_truncated` is `true`. `marked_read` is `true` only when `mark_as_read` was used and marking succeeded.
+
+An attachment is any part that isn't text, or any part with a file name. An email attached to another email (a forward as attachment) is one attachment with `content_type` `message/rfc822`; its own attachments are not listed separately. `has_attachments` in `list_recent` and `search` follows the same rule.
+
+Headers and attachment lists come from the sender, so they have limits: up to 50 addresses each in `to` and `cc`, 320 characters per address, 255 characters per file name, the newest 20 `references`, and 100 attachments. `attachments_omitted` counts any attachments past 100. If a message can't be decoded, or has too many nested parts to read, the body is a short note in square brackets instead of the message text.
 
 ## `read_thread`
 
@@ -191,6 +196,10 @@ Reads every message in a conversation, oldest first. It finds related messages i
 | `mark_as_read` | true or false | `false` | `true` also marks every returned message read. Needs `set_flags` permission |
 
 **Returns:** `{ "messages": [ ... ] }`, each item shaped like a `read_message` result, with its own `marked_read`. When some messages couldn't be marked, the result also has a `note` saying which.
+
+A message that can't be read (for example, it was moved while the thread was being read) is listed as `{ "ref": ..., "error": "..." }` and the rest of the thread is still returned. `read_thread` reads at most 2 MB of each message and 32 MB in all; a longer message has `body_truncated` set to `true`, and any message past the 32 MB total is listed with an `error` that suggests `read_message`.
+
+Two copies count as the same message only when their Message-ID, size, and date all match. An email that copies another message's Message-ID is shown as a separate message, not in place of the real one.
 
 ## `create_draft`
 

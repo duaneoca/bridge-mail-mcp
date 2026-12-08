@@ -27,6 +27,21 @@ FORBIDDEN_CALLS = {
 }
 
 
+# The only client methods imap.py may call. An allowlist, so a new write
+# command (CLOSE, CREATE, MULTIAPPEND, ...) fails this test until reviewed.
+ALLOWED_CLIENT_CALLS = {
+    "login",
+    "logout",
+    "shutdown",
+    "list_folders",
+    "folder_status",
+    "select_folder",
+    "search",
+    "fetch",
+}
+_IMAP_CONSTRUCTORS = {"IMAPClient", "IMAP4", "IMAP4_SSL", "IMAP4_stream"}
+_PINNED_CLASSES = {"_PinnedClient": "_create_IMAP4", "_PinnedIMAP4": "_create_socket"}
+
 _NEVER_MARKS = {"RFC822.SIZE", "BODYSTRUCTURE", "BODY"}
 
 
@@ -34,18 +49,22 @@ def sources() -> dict[str, str]:
     return {path.name: path.read_text(encoding="utf-8") for path in SOURCE.glob("*.py")}
 
 
-def client_calls(text: str) -> set[str]:
-    """Methods called on the IMAP client (`self._client.<method>(...)`)."""
+def calls_on(text: str, attribute: str) -> set[str]:
+    """Methods called on `<anything>.<attribute>`, such as `self._client.fetch(...)`."""
     names = set()
     for node in ast.walk(ast.parse(text)):
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
             and isinstance(node.func.value, ast.Attribute)
-            and node.func.value.attr == "_client"
+            and node.func.value.attr == attribute
         ):
             names.add(node.func.attr)
     return names
+
+
+def client_calls(text: str) -> set[str]:
+    return calls_on(text, "_client")
 
 
 def code_words(text: str) -> list[str]:
@@ -87,6 +106,38 @@ def test_the_read_side_has_no_write_commands() -> None:
     called = client_calls(sources()["imap.py"])
     assert "fetch" in called  # the check finds client calls at all
     assert not called & FORBIDDEN_CALLS
+    assert called <= ALLOWED_CLIENT_CALLS, called - ALLOWED_CLIENT_CALLS
+
+
+def test_raw_imaplib_is_never_called() -> None:
+    """Nothing reaches past imapclient to send raw commands, such as `_imap.uid("STORE", ...)`."""
+    assert calls_on(sources()["imap.py"], "_imap") == set()
+
+
+def test_only_imap_touches_the_client() -> None:
+    for name, text in sources().items():
+        if name != "imap.py":
+            assert "_client" not in code_words(text), name
+
+
+def test_every_imap_connection_is_a_pinned_class() -> None:
+    """No IMAPClient or imaplib connection is built except through the pinned subclasses."""
+    tree = ast.parse(sources()["imap.py"])
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            assert name not in _IMAP_CONSTRUCTORS, ast.unparse(node)
+    defined = {node.name: node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}
+    for class_name, factory in _PINNED_CLASSES.items():
+        methods = {
+            item.name for item in defined[class_name].body if isinstance(item, ast.FunctionDef)
+        }
+        assert factory in methods, (class_name, factory)
+    for node in defined.values():
+        bases = {ast.unparse(base) for base in node.bases}
+        if bases & {"imapclient.IMAPClient", "imaplib.IMAP4"}:
+            assert node.name in _PINNED_CLASSES, node.name
 
 
 def test_only_imap_talks_imap() -> None:
@@ -123,6 +174,15 @@ def test_bodies_are_only_fetched_with_peek() -> None:
         and node.func.attr in {"get", "startswith"}
         for argument in node.args
     }
+    # The second argument of _search_text is a label for error messages, such as "body text".
+    reply_keys |= {
+        id(node.args[1])
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_search_text"
+        and len(node.args) > 1
+    }
     checked = 0
     for node in ast.walk(tree):
         if id(node) in reply_keys:
@@ -130,10 +190,11 @@ def test_bodies_are_only_fetched_with_peek() -> None:
         if isinstance(node, ast.Constant) and isinstance(node.value, str | bytes):
             value = node.value if isinstance(node.value, str) else node.value.decode("latin-1")
             upper = value.upper()
-            if value.startswith(("BODY", "RFC822")):  # IMAP items are written in capitals
+            if upper.startswith(("BODY", "RFC822", "BINARY")):  # IMAP is case-insensitive
                 checked += 1
                 # BODY and BODYSTRUCTURE (no brackets) never set \\Seen; BODY is also a search key.
-                if not upper.startswith("BODY.PEEK[") and upper not in _NEVER_MARKS:
+                peeks = upper.startswith(("BODY.PEEK[", "BINARY.PEEK["))
+                if not peeks and upper not in _NEVER_MARKS:
                     raise AssertionError(f"non-peek fetch item {value!r}")
     assert checked >= 3
 

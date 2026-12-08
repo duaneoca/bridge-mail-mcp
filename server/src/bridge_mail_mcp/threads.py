@@ -29,6 +29,7 @@ class Member:
     uid: int
     uidvalidity: int
     headers: Headers
+    size: int = 0
 
 
 def search_ids(start: Headers) -> list[str]:
@@ -57,12 +58,20 @@ def belongs(headers: Headers, ids: Iterable[str]) -> bool:
 def merge(found: Sequence[Member], start_folder: str) -> list[Member]:
     """One copy of each message, preferring the copy in the starting folder.
 
+    Copies are the same message only if the Message-ID, size, and Date all
+    match. A sender chooses the Message-ID, so an email that copies another
+    message's ID is kept as a separate message instead of replacing it.
     Messages without a Message-ID can't be matched across folders, so each
     folder's copy is kept.
     """
     chosen: dict[object, Member] = {}
     for member in found:
-        key: object = member.headers.message_id or (member.folder, member.uid)
+        headers = member.headers
+        key: object = (
+            (headers.message_id, member.size, headers.date)
+            if headers.message_id
+            else (member.folder, member.uid)
+        )
         current = chosen.get(key)
         if current is None or (member.folder == start_folder != current.folder):
             chosen[key] = member

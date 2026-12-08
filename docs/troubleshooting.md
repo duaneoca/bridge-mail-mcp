@@ -370,7 +370,7 @@ The folder changed since the assistant listed it, so the old message numbers can
 
 ### Folder not found
 
-The message starts `Folder not found:` and names the folder. The folder name doesn't exist. Folder names are shown by `list_folders`. Bridge puts your own folders under `Folders/` and labels under `Labels/`.
+The folder name the assistant used doesn't exist. Folder names are shown by `list_folders`. Bridge puts your own folders under `Folders/` and labels under `Labels/`.
 
 ### Message not found
 
@@ -416,6 +416,8 @@ The assistant sent the wrong kind of value for a `search` input, for example a n
 
 A `search` text input had a line break or other invisible character, was over 500 characters, or was empty. Nothing was searched. A line break in a search can mean an email tried to trick the assistant.
 
+`read_thread` never shows this message: it leaves out any ID from an email that is too long or has unusual characters, and searches for the rest.
+
 ### Marking as read isn't available in this version yet
 
 This build can read messages but can't mark them read yet. The assistant should read without `mark_as_read`. This message goes away when marking as read ships.
@@ -432,9 +434,29 @@ cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
 
 Bridge didn't reply within 60 seconds, or the connection dropped part way. Make sure Bridge is open and signed in, then ask the assistant to try again. If Bridge is still syncing your mailbox after you signed in, wait until it finishes.
 
-### Bridge reported a problem
+### Bridge refused the request
 
-Bridge answered with an error, quoted after the colon. Try again. If it keeps happening, quit and reopen Bridge, and run `check`.
+Bridge answered with an error. Its reply isn't shown, because it can repeat text from your mail. Try again. If it keeps happening, quit and reopen Bridge, and run `check`.
+
+### Bridge sent a reply that couldn't be read
+
+Bridge's reply was too long or too complicated to read, for example the list of messages in a very large folder, or the structure of a very unusual message. Try again. If it keeps happening with one message, use `read_message` on the others. If it happens everywhere, quit and reopen Bridge.
+
+### The stored password has characters Bridge passwords never contain
+
+The password in the Keychain has characters such as accented letters or emoji, which a Bridge password never has. It was probably pasted wrong. Copy the password again from Bridge's mailbox details and run setup:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
+```
+
+### Not read: the conversation is larger than one read_thread call can hold
+
+`read_thread` reads at most 32 MB of mail in one call, and this conversation is bigger, usually because of attachments. The messages before this one were read. Ask the assistant to read the rest with `read_message`.
+
+### This message couldn't be decoded, or has too many nested parts to read
+
+This appears in square brackets as a message body. The message is damaged or built in an unusual way, so its text couldn't be shown safely. Its headers are still shown. Open it in Proton Mail to read it.
 
 ### Bridge didn't say which version of the folder this is
 

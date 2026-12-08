@@ -61,7 +61,10 @@ These protect the hard rules in CLAUDE.md. A failure here blocks a merge with no
 | `mark_as_read` rejects non-boolean values such as `"true"` and `1` | 5 |
 | Peeks select folders with EXAMINE and fetch with BODY.PEEK; marking uses the same STORE path as `set_flags` | 4 |
 | A kill switch turned on between fetch and STORE results in nothing marked | 5 |
-| A body containing a literal closing marker, in any case, spacing, or full-width look-alike, can't end the untrusted block early (`tests/unit/test_tools.py`, and a prompt-injection fixture in `tests/integration/test_read_tools.py`) | 9 |
+| A body containing a literal closing marker, in any case or spacing, written with full-width look-alikes, or split by invisible characters (zero-width space, soft hyphen, word joiner), can't end the untrusted block early; the same check runs on subjects, addresses, and file names (`tests/unit/test_tools.py`, and a prompt-injection fixture in `tests/integration/test_read_tools.py`) | 9 |
+| Hostile mail can't crash or stall a read: unusable charsets, too many nested parts, a parser failure, a long run of spaces, a huge header, and a long whitespace run before a marker all return quickly with a result; one unreadable message in a thread doesn't fail the thread (`tests/unit/test_mime.py`, `tests/unit/test_tools.py`) | 9 |
+| Search values are always sent as IMAP literals, so `{100}`, brackets, and wildcards are searched for, never read as command syntax; the username is sent quoted (`tests/unit/test_imap.py`, `tests/integration/test_read_tools.py`) | 9 |
+| imap.py calls only an allowlist of client methods, never raw imaplib commands; no other module touches the client; every IMAP connection is one of the two pinned classes (`tests/security/test_imap_read_only.py`) | 1, 8 |
 | The password never appears in the argv of any process the server or CLI starts | 7 |
 
 ### Static checks

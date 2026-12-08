@@ -23,18 +23,27 @@ from bridge_mail_mcp.settings import Settings
 
 UNTRUSTED_OPEN: Final = "<untrusted_email_content>"
 UNTRUSTED_CLOSE: Final = "</untrusted_email_content>"
-_MARKER: Final = re.compile(r"<\s*/?\s*untrusted_email_content", re.IGNORECASE)
+# One optional slash between optional spaces, written so a long run of spaces
+# can't make the match slow.
+_MARKER: Final = re.compile(r"<\s*(?:/\s*)?untrusted_email_content", re.IGNORECASE)
 MARKER_REMOVED: Final = "[marker removed]"
 
 DEFAULT_THREAD_LIMIT: Final = 50
 DEFAULT_MESSAGE_CHARS: Final = 20_000
 DEFAULT_THREAD_CHARS: Final = 5_000
 MAX_BODY_CHARS: Final = 100_000
+# read_thread fetches at most this much of each message, and this much in all.
+THREAD_MESSAGE_BYTES: Final = 2 * 1024 * 1024
+THREAD_TOTAL_BYTES: Final = 32 * 1024 * 1024
 MAX_FOLDER_NAME: Final = 1000
 _DATE: Final = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 NOT_CONNECTED: Final = (
     "bridge-mail-mcp doesn't have a Bridge account yet. The user can run: bridge-mail-mcp setup"
+)
+THREAD_TOO_LARGE: Final = (
+    "Not read: the conversation is larger than one read_thread call can hold. "
+    "Use read_message for this message."
 )
 MARKING_NOT_READY: Final = (
     "Marking as read isn't available in this version yet. Read without mark_as_read to peek."
@@ -293,16 +302,33 @@ def _mark_as_read(args: Mapping[str, Any]) -> bool:
 # Output
 
 
-def wrap_untrusted(text: str) -> str:
-    """Put email text inside the untrusted block, so it can't close the block early.
+def neutralize(text: str) -> str:
+    """Replace anything that spells an untrusted-block marker.
 
-    Markers are also looked for after Unicode compatibility folding, so
-    look-alike characters can't spell one.
+    Markers are also looked for after Unicode compatibility folding and with
+    invisible format characters (such as zero-width spaces) removed, so
+    look-alike text can't spell one. Text without a marker is unchanged.
     """
-    folded = unicodedata.normalize("NFKC", text)
-    if _MARKER.search(folded):
-        text = _MARKER.sub(MARKER_REMOVED, folded)
-    return f"{UNTRUSTED_OPEN}\n{text}\n{UNTRUSTED_CLOSE}"
+    if not _MARKER.search(text):
+        folded = unicodedata.normalize("NFKC", text)
+        folded = "".join(ch for ch in folded if unicodedata.category(ch) != "Cf")
+        if not _MARKER.search(folded):
+            return text
+        text = folded
+    return _MARKER.sub(MARKER_REMOVED, text)
+
+
+def wrap_untrusted(text: str) -> str:
+    """Put email text inside the untrusted block, so it can't close the block early."""
+    return f"{UNTRUSTED_OPEN}\n{neutralize(text)}\n{UNTRUSTED_CLOSE}"
+
+
+def _plain(text: str | None) -> str | None:
+    return None if text is None else neutralize(text)
+
+
+def _plain_list(items: list[str]) -> list[str]:
+    return [neutralize(item) for item in items]
 
 
 def _summary_json(ref: Ref, summary: imap.Summary) -> dict[str, Any]:
@@ -310,10 +336,10 @@ def _summary_json(ref: Ref, summary: imap.Summary) -> dict[str, Any]:
     return {
         "ref": ref.as_json(),
         "date": headers.date,
-        "from": headers.from_,
-        "to": headers.to,
-        "cc": headers.cc,
-        "subject": headers.subject,
+        "from": _plain(headers.from_),
+        "to": _plain_list(headers.to),
+        "cc": _plain_list(headers.cc),
+        "subject": neutralize(headers.subject),
         "flags": list(summary.flags),
         "has_attachments": summary.has_attachments,
     }
@@ -328,10 +354,10 @@ def _message_json(ref: Ref, raw: bytes, cut_short: bool, max_chars: int) -> dict
         "ref": ref.as_json(),
         "headers": {
             "date": headers.date,
-            "from": headers.from_,
-            "to": headers.to,
-            "cc": headers.cc,
-            "subject": headers.subject,
+            "from": _plain(headers.from_),
+            "to": _plain_list(headers.to),
+            "cc": _plain_list(headers.cc),
+            "subject": neutralize(headers.subject),
             "message_id": headers.message_id,
             "in_reply_to": headers.in_reply_to,
             "references": headers.references,
@@ -341,12 +367,13 @@ def _message_json(ref: Ref, raw: bytes, cut_short: bool, max_chars: int) -> dict
         "attachments": [
             {
                 "index": item.index,
-                "filename": item.filename,
+                "filename": _plain(item.filename),
                 "content_type": item.content_type,
                 "size": item.size,
             }
             for item in parsed.attachments
         ],
+        "attachments_omitted": parsed.attachments_omitted,
         "marked_read": False,
     }
 
@@ -368,10 +395,8 @@ def list_folders(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
     check_arguments("list_folders", args)
     with _bridge(call) as mailbox:
         folders = []
-        for folder in mailbox.folders():
-            counts = (
-                mailbox.counts(folder.name) if folder.selectable else imap.FolderCounts(None, None)
-            )
+        for folder in _run(mailbox.folders):
+            counts = _counts(mailbox, folder)
             folders.append(
                 {
                     "name": folder.name,
@@ -389,7 +414,7 @@ def list_recent(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
     limit = _limit(args.get("limit"), policy.DEFAULT_LIMIT)
     with _bridge(call) as mailbox:
         validity = _examine(mailbox, folder)
-        uids = _run(mailbox.search, imap.SearchQuery())
+        uids = _run(mailbox.newest_uids, limit)
         return {"messages": _summaries(mailbox, folder, validity, uids[-limit:])}
 
 
@@ -440,16 +465,26 @@ def read_thread(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
             raise ToolError("Message not found. It may have been moved or deleted; search again.")
         start_headers = mime.parse_headers(start.header, start.received)
         ids = threads.search_ids(start_headers)
-        members = [threads.Member(ref.folder, ref.uid, ref.uidvalidity, start_headers)]
+        members = [threads.Member(ref.folder, ref.uid, ref.uidvalidity, start_headers, start.size)]
         if ids:
             for folder in _thread_folders(mailbox, ref.folder):
                 members += _gather(mailbox, folder, ids)
         chosen, left_out = threads.newest(threads.merge(members, ref.folder), limit)
         messages = []
+        budget = THREAD_TOTAL_BYTES
         for member in chosen:
             member_ref = Ref(member.folder, member.uid, member.uidvalidity)
-            _run(mailbox.examine_at, member_ref.folder, member_ref.uidvalidity)
-            raw, cut_short = _run(mailbox.message, member_ref.uid)
+            if budget <= 0:
+                messages.append(_unread(member_ref, THREAD_TOO_LARGE))
+                continue
+            try:
+                _run(mailbox.examine_at, member_ref.folder, member_ref.uidvalidity)
+                limit_bytes = min(THREAD_MESSAGE_BYTES, budget)
+                raw, cut_short = _run(mailbox.message, member_ref.uid, limit_bytes)
+            except _ItemError as exc:
+                messages.append(_unread(member_ref, str(exc)))
+                continue
+            budget -= len(raw)
             messages.append(_message_json(member_ref, raw, cut_short, max_chars))
     result: dict[str, Any] = {"messages": messages}
     if left_out:
@@ -488,12 +523,36 @@ class _bridge:  # noqa: N801 - reads like a function at the call site
             self._mailbox.close()
 
 
+class _ItemError(ToolError):
+    """One message of a thread couldn't be read; the rest still can."""
+
+
 def _run[**P, T](action: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
-    """Call an IMAP action, turning its errors into ToolError."""
+    """Call an IMAP action, turning its errors into ToolError.
+
+    A lost connection ends the call. Other errors affect one item, so
+    callers that read many items may catch _ItemError and go on.
+    """
     try:
         return action(*args, **kwargs)
-    except imap.ImapError as exc:
+    except imap.ConnectionLostError as exc:
         raise ToolError(str(exc)) from exc
+    except imap.ImapError as exc:
+        raise _ItemError(str(exc)) from exc
+
+
+def _unread(ref: Ref, reason: str) -> dict[str, Any]:
+    return {"ref": ref.as_json(), "error": reason}
+
+
+def _counts(mailbox: Mailbox, folder: imap.Folder) -> imap.FolderCounts:
+    """Message counts, or none if the folder can't be opened or Bridge won't say."""
+    if not folder.selectable:
+        return imap.FolderCounts(None, None)
+    try:
+        return _run(mailbox.counts, folder.name)
+    except _ItemError:
+        return imap.FolderCounts(None, None)
 
 
 def _examine(mailbox: Mailbox, folder: str) -> int:
@@ -544,5 +603,5 @@ def _gather(mailbox: Mailbox, folder: str, ids: list[str]) -> list[threads.Membe
     for uid, summary in _run(mailbox.summaries, ordered).items():
         headers = mime.parse_headers(summary.header, summary.received)
         if threads.belongs(headers, ids):
-            found.append(threads.Member(folder, uid, validity, headers))
+            found.append(threads.Member(folder, uid, validity, headers, summary.size))
     return found

@@ -9,6 +9,7 @@ import ssl
 
 import pytest
 from imapclient import exceptions as imap_errors
+from imapclient.imapclient import literal
 
 from bridge_mail_mcp import imap, tls
 from bridge_mail_mcp.imap import Mailbox
@@ -71,15 +72,22 @@ def test_imapclient_never_logs_mail() -> None:
         (imaplib.IMAP4.abort("gone"), "Lost the connection"),
         (ConnectionResetError(), "Lost the connection"),
         (ssl.SSLError(), "Lost the connection"),
-        (
-            imap_errors.IMAPClientError("NO  [X]\n  odd"),
-            "Bridge reported a problem: NO \\[X\\] odd",
-        ),
-        (ValueError(""), "Bridge reported a problem: ValueError"),
+        (imap_errors.IMAPClientError("NO [X] <echoed@example.test>"), "Bridge refused"),
+        (ValueError("odd"), "couldn't be read"),
+        (RecursionError(), "couldn't be read"),
     ],
 )
 def test_errors_are_plain(error: Exception, message: str) -> None:
-    with pytest.raises(imap.ImapError, match=message), imap._plain_errors():
+    with pytest.raises(imap.ImapError, match=message) as raised, imap._plain_errors():
+        raise error
+    # The server's reply text is never repeated.
+    assert "echoed" not in str(raised.value)
+    assert "odd" not in str(raised.value)
+
+
+@pytest.mark.parametrize("error", [TimeoutError(), imaplib.IMAP4.abort("gone"), OSError()])
+def test_lost_connections_are_their_own_kind(error: Exception) -> None:
+    with pytest.raises(imap.ConnectionLostError), imap._plain_errors():
         raise error
 
 
@@ -112,7 +120,10 @@ def test_connection_failure_after_tls_closes_the_socket(
 
 
 def test_search_text_rules() -> None:
-    assert imap._search_text("ok", "subject") == "ok"
+    sent = imap._search_text("ok", "subject")
+    assert sent == b"ok"
+    assert isinstance(sent, literal)  # never sent as a bare atom
+    assert imap._search_text("Grüße", "subject") == "Grüße".encode()
     for bad, why in (("", "empty"), ("a\x00", "control"), ("x" * 501, "too long")):
         with pytest.raises(imap.ImapError, match=why):
             imap._search_text(bad, "subject")
@@ -124,12 +135,12 @@ def test_criteria() -> None:
     assert imap._criteria(query) == [
         "OR",
         "TO",
-        "a",
+        b"a",
         "OR",
         "CC",
-        "a",
+        b"a",
         "BCC",
-        "a",
+        b"a",
         "UNSEEN",
         "FLAGGED",
     ]
@@ -149,9 +160,9 @@ def test_header_search_is_one_or_chain(monkeypatch: pytest.MonkeyPatch) -> None:
     assert mailbox.search_headers([("Message-ID", "<a>")]) == [3, 1]
     mailbox.search_headers([("Message-ID", "<a>"), ("References", "<a>"), ("In-Reply-To", "<b>")])
     assert sent == [
-        ["HEADER", "Message-ID", "<a>"],
-        ["OR", "HEADER", "Message-ID", "<a>", "OR", "HEADER", "References", "<a>",
-         "HEADER", "In-Reply-To", "<b>"],
+        ["HEADER", "Message-ID", b"<a>"],
+        ["OR", "HEADER", "Message-ID", b"<a>", "OR", "HEADER", "References", b"<a>",
+         "HEADER", "In-Reply-To", b"<b>"],
     ]  # fmt: skip
     with pytest.raises(ValueError, match="too many"):
         mailbox.search_headers([("References", "<a>")] * (imap.MAX_HEADER_TERMS + 1))
@@ -191,3 +202,147 @@ def test_too_many_summaries_at_once() -> None:
 def test_replayed_greeting_is_an_untagged_ok() -> None:
     assert imap._REPLAYED_GREETING.startswith(b"* OK ")
     assert imap._REPLAYED_GREETING.endswith(b"\r\n")
+
+
+# Findings from the PR 6 reviews
+
+
+def test_has_attachments_matches_read_message() -> None:
+    leaf = (b"text", b"plain", (b"charset", b"utf-8"), None, None, b"7bit", 5, 1)
+    image = (b"image", b"png", None, None, None, b"base64", 5)
+    forwarded = (b"message", b"rfc822", None, None, None, b"7bit", 5)
+    encoded_name = (b"text", b"plain", (b"name*", b"utf-8''a.txt"), None, None, b"7bit", 5)
+    assert imap._has_attachments(([leaf, image], b"related"))
+    assert imap._has_attachments(([leaf, forwarded], b"mixed"))
+    assert imap._has_attachments(encoded_name)
+    assert not imap._has_attachments(([leaf, leaf], b"alternative"))
+    assert not imap._has_attachments(())
+
+
+class LoginClient:
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+
+    def login(self, _user: str, _password: str) -> None:
+        raise self.error
+
+
+def wrapped_login_error(cause: BaseException) -> imap_errors.LoginError:
+    """What imapclient raises: a LoginError made inside `except cause`."""
+    error = imap_errors.LoginError(str(cause))
+    error.__context__ = cause
+    return error
+
+
+@pytest.mark.parametrize(
+    ("error", "kind", "message"),
+    [
+        (wrapped_login_error(imaplib.IMAP4.error("NO bad")), imap.LoginRejectedError, "rejected"),
+        (wrapped_login_error(imaplib.IMAP4.abort("EOF")), imap.ConnectionLostError, "Lost"),
+        (imaplib.IMAP4.abort("EOF"), imap.ConnectionLostError, "Lost"),
+        (UnicodeEncodeError("ascii", PASSWORD + "é", 14, 15, "no"), imap.ImapError, "characters"),
+        (RecursionError(), imap.ImapError, "couldn't be read"),
+    ],
+)
+def test_login_failures_are_told_apart(
+    error: BaseException, kind: type[imap.ImapError], message: str
+) -> None:
+    mailbox = Mailbox(client=LoginClient(error))
+    with pytest.raises(kind, match=message) as raised:
+        mailbox._login("user@example.test", Secret(PASSWORD))
+    assert raised.value.__context__ is None
+    assert raised.value.__cause__ is None
+    assert PASSWORD not in str(raised.value)
+
+
+class SelectClient:
+    def __init__(self, error: BaseException | None = None, exists: int = 0) -> None:
+        self.error = error
+        self.exists = exists
+        self.searched: list[list[object]] = []
+
+    def select_folder(self, _folder: str, readonly: bool) -> dict[bytes, int]:
+        assert readonly
+        if self.error is not None:
+            raise self.error
+        return {b"UIDVALIDITY": 7, b"EXISTS": self.exists}
+
+    def search(self, criteria: list[object], charset: str | None) -> list[int]:
+        self.searched.append(criteria)
+        return [12, 11]
+
+
+def test_a_dropped_connection_is_not_a_missing_folder() -> None:
+    mailbox = Mailbox(client=SelectClient(imaplib.IMAP4.abort("EOF")))
+    with pytest.raises(imap.ConnectionLostError):
+        mailbox.examine("INBOX")
+    missing = Mailbox(client=SelectClient(imaplib.IMAP4.error("NO no such folder")))
+    with pytest.raises(imap.FolderNotFoundError):
+        missing.examine("Nope")
+
+
+def test_newest_uids_search_by_position() -> None:
+    client = SelectClient(exists=150_000)
+    mailbox = Mailbox(client=client)
+    mailbox.examine("All Mail")
+    assert mailbox.newest_uids(20) == [11, 12]
+    assert client.searched == [["149981:150000"]]
+    assert mailbox.newest_uids(0) == []
+    empty = Mailbox(client=SelectClient(exists=0))
+    empty.examine("INBOX")
+    assert empty.newest_uids(20) == []
+
+
+def test_long_reply_lines_are_read_up_to_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Lines:
+        def __init__(self, data: bytes) -> None:
+            self.data = data
+
+        def readline(self, size: int) -> bytes:
+            return self.data[:size]
+
+    imap4 = imap._PinnedIMAP4.__new__(imap._PinnedIMAP4)
+    imap4._replay = b""
+    monkeypatch.setattr(imap, "MAX_LINE", 3_000_000)
+    imap4.file = Lines(b"* SEARCH" + b" 1234567" * 200_000 + b"\r\n")  # type: ignore[assignment]  # well over imaplib's 1 MB
+    assert imap4.readline().endswith(b"\r\n")
+    imap4.file = Lines(b"x" * 3_000_001)  # type: ignore[assignment]
+    with pytest.raises(imaplib.IMAP4.error, match="too long"):
+        imap4.readline()
+
+
+@pytest.mark.parametrize(
+    "name", ["imapclient", "imapclient.imapclient", "imapclient.imaplib", "imapclient.util"]
+)
+def test_imapclient_debug_lines_are_dropped_even_at_debug(
+    name: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    logger = logging.getLogger(name)
+    old = logger.level
+    logger.setLevel(logging.DEBUG)
+    try:
+        with caplog.at_level(logging.DEBUG):
+            logger.debug("< * 1 FETCH (BODY[] {9} SECRET BODY)")
+            logger.warning("kept")
+    finally:
+        logger.setLevel(old)
+    assert "SECRET BODY" not in caplog.text
+    assert "kept" in caplog.text
+
+
+def test_pinned_client_turns_off_imaplib_tracing(
+    bridge_cert: BridgeCertificate,
+) -> None:
+    with (
+        FakeBridge(bridge_cert, "ssl", imap=True) as bridge,
+        Mailbox.connect(account(bridge.port, "ssl"), bridge_cert.der, Secret(PASSWORD)) as box,
+    ):
+        client = box._client
+        assert client._imap.debug == 0
+        assert client._imap._mesg is imap._no_debug_output
+        assert client.normalise_times is False
+
+
+def test_username_is_sent_quoted() -> None:
+    assert imap._quoted("user@example.test") == '"user@example.test"'
+    assert imap._quoted('a "b" \\c') == '"a \\"b\\" \\\\c"'
