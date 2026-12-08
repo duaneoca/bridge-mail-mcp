@@ -1,6 +1,9 @@
+import contextlib
 import os
 import ssl
 import stat
+import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -81,6 +84,7 @@ def test_nothing_listening(monkeypatch: pytest.MonkeyPatch) -> None:
         ("close_at_once", "starttls", "closed the connection"),
         ("chatty", "starttls", "didn't answer STARTTLS"),
         ("starttls", "ssl", "the secure connection failed"),
+        ("ssl", "starttls", "didn't send an IMAP greeting.*choose ssl"),
     ],
 )
 def test_fetch_failures_are_plain(
@@ -98,7 +102,24 @@ def test_fetch_gives_up_on_a_silent_port(bridge_cert: BridgeCertificate) -> None
         FakeBridge(bridge_cert, "silent") as bridge,
         pytest.raises(tls.BridgeUnreachableError, match="no answer in time"),
     ):
+        tls.fetch_certificate(bridge.host, bridge.port, "ssl", timeout=0.3)
+
+
+def test_starttls_on_a_silent_port_suggests_ssl(bridge_cert: BridgeCertificate) -> None:
+    with (
+        FakeBridge(bridge_cert, "silent") as bridge,
+        pytest.raises(tls.BridgeUnreachableError, match=r"IMAP greeting in time.*reopen"),
+    ):
         tls.fetch_certificate(bridge.host, bridge.port, "starttls", timeout=0.3)
+
+
+def test_fetch_has_an_overall_deadline(bridge_cert: BridgeCertificate) -> None:
+    """A peer that keeps sending a byte at a time can't hold setup open."""
+    with (
+        FakeBridge(bridge_cert, "drip") as bridge,
+        pytest.raises(tls.BridgeUnreachableError, match="no answer in time"),
+    ):
+        tls.fetch_certificate(bridge.host, bridge.port, "starttls", timeout=1, total=0.5)
 
 
 def test_fetch_reports_other_socket_errors(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -132,8 +153,13 @@ def test_fetch_without_a_certificate(monkeypatch: pytest.MonkeyPatch) -> None:
         def __exit__(self, *_args: object) -> None:
             pass
 
+    @contextlib.contextmanager
+    def no_deadline(*_args: object) -> Iterator[threading.Event]:
+        yield threading.Event()
+
     monkeypatch.setattr("socket.create_connection", lambda *_a, **_k: Plain())
     monkeypatch.setattr(tls, "client_context", Context)
+    monkeypatch.setattr(tls, "_deadline", no_deadline)
     with pytest.raises(tls.BridgeUnreachableError, match="didn't present a certificate"):
         tls.fetch_certificate("127.0.0.1", 1143, "ssl")
 
@@ -208,6 +234,36 @@ def test_pin_owned_by_someone_else(
     monkeypatch.setattr(os, "getuid", lambda: pin.stat().st_uid + 1)
     with pytest.raises(tls.PinUnreadableError, match="isn't a plain file you own"):
         tls.load_pin(pin)
+
+
+@pytest.mark.parametrize(
+    "der",
+    [b"\x00\x00\x00", b"\x30", b"\x30\x05ab", b"\x30\x81", b"\x30\x85" + b"\x00" * 8],
+)
+def test_pin_that_only_looks_like_pem(tmp_path: Path, der: bytes) -> None:
+    pin = tmp_path / "bridge-cert.pem"
+    pin.write_text(ssl.DER_cert_to_PEM_cert(der), encoding="ascii")
+    with pytest.raises(tls.PinUnreadableError, match="isn't a certificate"):
+        tls.load_pin(pin)
+
+
+def test_pin_others_can_change(tmp_path: Path, bridge_cert: BridgeCertificate) -> None:
+    pin = tmp_path / "home" / "bridge-cert.pem"
+    tls.save_pin(pin, bridge_cert.der)
+    pin.chmod(0o666)
+    with pytest.raises(tls.PinUnreadableError, match="other accounts on this Mac can change it"):
+        tls.load_pin(pin)
+
+
+def test_pin_in_a_folder_others_can_change(tmp_path: Path, bridge_cert: BridgeCertificate) -> None:
+    pin = tmp_path / "home" / "bridge-cert.pem"
+    tls.save_pin(pin, bridge_cert.der)
+    pin.parent.chmod(0o777)
+    try:
+        with pytest.raises(tls.PinUnreadableError, match="can change its folder"):
+            tls.load_pin(pin)
+    finally:
+        pin.parent.chmod(0o700)
 
 
 # Comparing

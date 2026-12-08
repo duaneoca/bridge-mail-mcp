@@ -26,6 +26,7 @@ Mode = Literal[
     "silent",
     "close_at_once",
     "chatty",
+    "drip",
 ]
 
 
@@ -139,6 +140,11 @@ class FakeBridge:
             self._handshake(connection)
             return
         if mode == "close_at_once":
+            return
+        if mode == "drip":
+            # One byte at a time, each well inside the client's read timeout.
+            while not self._stop.wait(0.05):
+                connection.sendall(b"*")
             return
         if mode == "silent":
             self._stop.wait(3)

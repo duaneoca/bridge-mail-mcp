@@ -6,7 +6,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
-- `setup`: asks for the Bridge account details, stores the Bridge password in the macOS Keychain (macOS prompts for it, so it never appears on a command line or in a file), and pins Bridge's certificate after you type `yes`. Each part is saved as soon as it's done. `setup --repin` trusts Bridge's new certificate after it changes.
+- `setup`: asks for the Bridge account details, stores the Bridge password in the macOS Keychain (macOS prompts for it, so it never appears on a command line or in a file), and pins Bridge's certificate only after you compare its fingerprint with the copy Bridge exports and type the whole word `yes`. Each part is saved as soon as it's done. `setup --repin` trusts Bridge's new certificate after it changes.
 - `check`: one `OK` or `FIX` line each for settings, Keychain password, pinned certificate, Bridge reachable, and certificate matches the pin. It never logs in.
 - `client-config`: prints the block to add to your MCP app's settings, with this install's command path.
 

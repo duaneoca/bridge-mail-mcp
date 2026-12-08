@@ -103,19 +103,24 @@ def read_password(service: str, account: str) -> Secret:
     if result.returncode != 0:
         raise _failed("read", result.returncode)
     value = result.stdout.removesuffix(b"\n")
+    del result
     try:
-        text = value.decode("utf-8")
+        secret = Secret(value.decode("utf-8"))
     except UnicodeDecodeError:
+        secret = None
+    del value  # keep the plaintext out of any traceback's local variables
+    if secret is None:
         raise KeychainError(
             "The Bridge password in the Keychain isn't readable text. Run: bridge-mail-mcp setup"
-        ) from None
-    if not text:
+        )
+    if not secret.reveal():
         raise _missing(service, account)
-    return Secret(text)
+    return secret
 
 
 def _run(arguments: list[str]) -> subprocess.CompletedProcess[bytes]:
     """Run security without a terminal. Output is captured, never shown or logged."""
+    timed_out = False
     try:
         return subprocess.run(  # noqa: S603 - fixed program and fixed options
             [SECURITY, *arguments],
@@ -126,9 +131,13 @@ def _run(arguments: list[str]) -> subprocess.CompletedProcess[bytes]:
             timeout=TIMEOUT,
         )
     except subprocess.TimeoutExpired:
-        raise KeychainError(
-            "The Keychain didn't answer in time. If macOS is asking for permission, "
-            "answer it and try again"
-        ) from None  # the timeout exception carries captured output; drop it
+        # The timeout exception carries the captured output, which may be the
+        # password. Raise outside this block so it isn't kept as __context__.
+        timed_out = True
     except OSError as exc:
         raise KeychainError(f"Couldn't run {SECURITY} ({exc.strerror or exc})") from exc
+    assert timed_out  # noqa: S101 - the try returns otherwise
+    raise KeychainError(
+        "The Keychain didn't answer in time. If macOS is asking for permission, "
+        "answer it and try again"
+    )

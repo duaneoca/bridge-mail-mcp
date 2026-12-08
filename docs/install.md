@@ -60,7 +60,22 @@ Setup asks you for:
 1. **Bridge username.** Copy it from the Bridge window.
 2. **Host, port, and security.** Press Return to accept the value in brackets, or type the one Bridge shows. Security is `starttls` or `ssl`.
 3. **Bridge password.** Copy it from the Bridge window. macOS asks for it twice (`password data for new item` and `retype password`); paste it each time and press Return. Nothing appears while you paste; that is normal. The password goes straight into your Mac's Keychain. It is never saved to a file.
-4. **Certificate check.** Setup connects to Bridge and shows its certificate fingerprint, a long string of letters and numbers in pairs. Bridge runs on your own Mac, so this connection never leaves your computer, and on a Mac that only you use, accepting is the expected step. Type `yes` to trust it. From then on, bridge-mail-mcp refuses to connect if that certificate changes.
+4. **Certificate check.** Setup connects to Bridge and shows its certificate fingerprint, a long string of letters and numbers in pairs. Before you trust it, check that it really is Bridge's certificate and not another program on the same port (see below). Type the whole word `yes` to trust it; anything else, including `y`, leaves it untrusted. From then on, bridge-mail-mcp refuses to connect if that certificate changes.
+
+### Check the certificate fingerprint
+
+Bridge can save a copy of its certificate for you to compare:
+
+1. In Bridge, open **Settings**, then **Advanced settings**, and choose **Export TLS certificates**. Save them to your Downloads folder.
+2. In a second Terminal window, run:
+
+   ```bash
+   openssl x509 -in ~/Downloads/cert.pem -noout -fingerprint -sha256
+   ```
+
+3. The line it prints starts with `sha256 Fingerprint=`. The pairs after it must be exactly the ones setup shows. If they match, type `yes` in setup. If they don't, or you aren't sure, type `no` and see [Bridge's certificate changed](troubleshooting.md#bridges-certificate-changed).
+
+You can delete the exported files afterward.
 
 Setup saves each answer as soon as it has it, so if something goes wrong part way, run setup again: it offers your earlier answers in brackets. New installs start **read-only**: the assistant can read and search, but can't write drafts or move anything.
 

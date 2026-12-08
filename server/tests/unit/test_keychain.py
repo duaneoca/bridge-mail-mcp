@@ -106,6 +106,7 @@ def test_read_failures_never_show_the_password(
         keychain.read_password("svc", "user@example.test")
     assert PASSWORD not in str(raised.value)
     assert raised.value.__cause__ is None or PASSWORD not in repr(raised.value.__cause__)
+    assert raised.value.__context__ is None  # a decode error would hold the password bytes
 
 
 def test_a_hung_keychain_times_out_without_keeping_output(
@@ -116,7 +117,20 @@ def test_a_hung_keychain_times_out_without_keeping_output(
     with pytest.raises(KeychainError, match="didn't answer in time") as raised:
         keychain.read_password("svc", "user@example.test")
     assert raised.value.__cause__ is None
-    assert raised.value.__suppress_context__
+    assert raised.value.__context__ is None  # the timeout held the captured output
+
+
+def test_security_gets_only_a_fixed_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DYLD_INSERT_LIBRARIES", "/nonexistent/evil.dylib")
+    monkeypatch.setenv("HOME", "/nonexistent/home")
+    output = tmp_path / "environment"
+    fake_security(tmp_path, monkeypatch, f"env > {output}; echo pw")
+    keychain.read_password("svc", "u")
+    lines = sorted(output.read_text(encoding="utf-8").splitlines())
+    lines = [line for line in lines if not line.startswith(("PWD=", "SHLVL=", "_="))]
+    assert lines == ["LANG=C", "PATH=/usr/bin:/bin"]
 
 
 def test_security_gets_no_terminal_input_when_reading(

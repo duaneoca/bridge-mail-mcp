@@ -9,9 +9,11 @@ decision 0004). The password goes straight from the user to `security` and
 never passes through this program (hard rule 7).
 """
 
+import contextlib
 import json
 import re
 import sys
+import termios
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -43,16 +45,30 @@ class SetupError(Exception):
     """Setup or check can't go on. The message is shown to the user."""
 
 
+def _no_flush() -> None:
+    return None
+
+
 @dataclass(frozen=True)
 class Console:
-    """How setup talks to the user. `ask` raises EOFError when input ends."""
+    """How setup talks to the user. `ask` raises EOFError when input ends.
+
+    `flush` throws away anything typed ahead, so an answer meant for an
+    earlier question can't answer the certificate question.
+    """
 
     ask: Callable[[str], str]
     say: Callable[[str], None]
+    flush: Callable[[], None] = _no_flush
+
+
+def _flush_terminal() -> None:
+    with contextlib.suppress(OSError, termios.error, ValueError, AttributeError):
+        termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
 
 
 def terminal() -> Console:
-    return Console(ask=input, say=print)
+    return Console(ask=input, say=print, flush=_flush_terminal)
 
 
 # Questions
@@ -92,7 +108,7 @@ def _check_host(answer: str) -> str:
 
 
 def _check_port(answer: str) -> str:
-    if not answer.isdigit() or not 1 <= int(answer) <= 65535:  # noqa: PLR2004 - port range
+    if not (answer.isascii() and answer.isdigit()) or not 1 <= int(answer) <= 65535:  # noqa: PLR2004 - port range
         raise ValueError("Enter the port number Bridge shows, such as 1143.")
     return answer
 
@@ -108,8 +124,18 @@ def _ask_yes(console: Console, question: str) -> bool:
     try:
         answer = console.ask(question).strip().lower()
     except EOFError:
-        return False
+        raise SetupError("Setup was cancelled. Nothing more was changed.") from None
     return answer in ("y", "yes")
+
+
+def _ask_trust(console: Console) -> bool:
+    """Only the full word yes trusts a certificate."""
+    console.flush()
+    try:
+        answer = console.ask("Trust this certificate? Type yes to trust it: ").strip().lower()
+    except EOFError:
+        return False
+    return answer == "yes"
 
 
 # Settings
@@ -201,29 +227,35 @@ def _pin(console: Console, account: Account, pin_path: Path) -> bool:
         )
         return False
     new = tls.fingerprint(der)
+    damaged: str | None = None
     try:
         old: str | None = tls.fingerprint(tls.load_pin(pin_path))
     except tls.NoPinError:
         old = None
     except tls.PinUnreadableError as exc:
-        console.say(str(exc))
-        old = None
+        old, damaged = None, exc.why
     if old == new:
         console.say("Bridge's certificate is already trusted.")
         return True
     console.say(f"Bridge's certificate fingerprint (SHA-256):\n  {new}")
-    if old is not None:
+    if damaged is not None:
         console.say(
-            f"This is different from the certificate you trusted before:\n  {old}\n"
-            "That's expected after Bridge updates or is reinstalled. If neither happened, "
-            "type no and see the troubleshooting guide."
+            f"WARNING: a certificate was trusted before, but its file can't be used: "
+            f"{damaged}. Unless you changed that file yourself, treat this like a "
+            f"changed certificate."
         )
-    else:
+    elif old is not None:
         console.say(
-            "Bridge runs on this Mac, so this connection never left your computer. "
-            "From now on bridge-mail-mcp refuses to connect if this certificate changes."
+            f"WARNING: this is different from the certificate you trusted before:\n  {old}\n"
+            "A new certificate is normal only after Bridge was updated, reinstalled, or "
+            "reset. A program pretending to be Bridge would also show a new one."
         )
-    if not _ask_yes(console, "Trust this certificate? Type yes to trust it: "):
+    console.say(
+        "Before you answer, check that this is Bridge's certificate: in Bridge, export "
+        "its TLS certificate and compare the fingerprint, as the install guide shows "
+        "(step 4). If they don't match, or you aren't sure, type no."
+    )
+    if not _ask_trust(console):
         console.say(
             "The certificate wasn't trusted, so bridge-mail-mcp won't connect to Bridge. "
             "To try again: bridge-mail-mcp setup --repin"

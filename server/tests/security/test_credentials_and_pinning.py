@@ -26,9 +26,18 @@ def test_only_keychain_runs_security() -> None:
     assert users == ["keychain.py"]
 
 
+def test_only_keychain_starts_programs() -> None:
+    users = sorted(name for name, text in sources().items() if "subprocess" in text)
+    assert users == ["keychain.py"]
+
+
 def test_no_module_passes_a_password_option_with_a_value() -> None:
     """`-w` must be the last argument, so security prompts for it."""
-    tree = ast.parse(sources()["keychain.py"])
+    for text in sources().values():
+        _check_w_is_last(ast.parse(text))
+
+
+def _check_w_is_last(tree: ast.AST) -> None:
     for node in ast.walk(tree):
         if isinstance(node, ast.List):
             items = [item.value for item in node.elts if isinstance(item, ast.Constant)]
@@ -43,17 +52,23 @@ def test_setup_never_reads_the_password() -> None:
     assert "reveal" not in sources()["setup_flow.py"]
 
 
-def test_only_setup_saves_a_pin_and_only_after_yes() -> None:
+def test_only_setup_saves_a_pin() -> None:
+    """Behavior (only the word yes saves a pin) is tested in test_setup_flow.py."""
     users = sorted(name for name, text in sources().items() if "save_pin(" in text)
     assert sorted(users) == ["setup_flow.py", "tls.py"]
-    pin_step = inspect.getsource(setup_flow._pin)
-    assert pin_step.index("_ask_yes(") < pin_step.index("tls.save_pin(")
+    assert inspect.getsource(setup_flow).count("tls.save_pin(") == 1
+    assert "tls.save_pin(" in inspect.getsource(setup_flow._pin)
 
 
 def test_reading_the_certificate_never_logs_in() -> None:
     text = inspect.getsource(tls)
     for word in ("LOGIN", "AUTHENTICATE", "reveal", "keychain"):
         assert word not in text
+
+
+def test_only_tls_wraps_sockets() -> None:
+    users = sorted(name for name, text in sources().items() if "wrap_socket" in text)
+    assert users == ["tls.py"]
 
 
 def test_unverified_context_is_made_in_one_place() -> None:

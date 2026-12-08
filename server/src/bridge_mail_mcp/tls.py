@@ -13,6 +13,7 @@ Reading the certificate never logs in and never sends a password. Only
 loopback addresses are contacted.
 """
 
+import contextlib
 import hashlib
 import hmac
 import ipaddress
@@ -21,6 +22,8 @@ import secrets
 import socket
 import ssl
 import stat
+import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Final, Literal
 
@@ -29,10 +32,12 @@ from bridge_mail_mcp import paths
 Security = Literal["starttls", "ssl"]
 
 CONNECT_TIMEOUT: Final = 5.0
+TOTAL_TIMEOUT: Final = 15.0
 MAX_LINE: Final = 8192
 MAX_GREETING_LINES: Final = 20
 MAX_PIN_BYTES: Final = 64 * 1024
 _TAG: Final = b"bmm1"
+_OTHERS_WRITE: Final = stat.S_IWGRP | stat.S_IWOTH
 
 
 class TlsError(Exception):
@@ -48,7 +53,14 @@ class NoPinError(TlsError):
 
 
 class PinUnreadableError(TlsError):
-    """The pin file exists but can't be used."""
+    """The pin file exists but can't be used. `why` says what's wrong with it."""
+
+    def __init__(self, path: Path, why: str) -> None:
+        super().__init__(
+            f"The pinned certificate at {path} can't be used: {why}. "
+            f"Run: bridge-mail-mcp setup --repin"
+        )
+        self.why = why
 
 
 class PinMismatchError(TlsError):
@@ -119,7 +131,15 @@ class _LineReader:
 def _start_tls(sock: socket.socket) -> None:
     """Run IMAP STARTTLS on a fresh connection. Sends nothing else."""
     reader = _LineReader(sock)
-    greeting = reader.line()
+    try:
+        greeting = reader.line()
+    except TimeoutError:
+        # A port set to SSL waits silently for the TLS handshake.
+        raise BridgeUnreachableError(
+            "Bridge didn't send an IMAP greeting in time. If Bridge's mailbox details show "
+            "SSL as the security, run setup again and choose ssl. Otherwise quit and "
+            "reopen Bridge"
+        ) from None
     if not greeting.startswith(b"* OK"):
         raise BridgeUnreachableError("the program on Bridge's port didn't answer like Bridge")
     sock.sendall(_TAG + b" STARTTLS\r\n")
@@ -139,31 +159,71 @@ def _start_tls(sock: socket.socket) -> None:
     raise BridgeUnreachableError("Bridge didn't answer STARTTLS")
 
 
+@contextlib.contextmanager
+def _deadline(sock: socket.socket, seconds: float) -> Iterator[threading.Event]:
+    """Shut the connection down if the whole exchange takes longer than `seconds`.
+
+    Socket timeouts apply to each read, so a peer sending one byte at a time
+    could otherwise hold the connection open for hours. Shutdown acts on the
+    socket itself, so it also ends a TLS handshake on the same connection.
+    """
+    expired = threading.Event()
+    watch = socket.socket(fileno=os.dup(sock.fileno()))
+
+    def expire() -> None:
+        expired.set()
+        with contextlib.suppress(OSError):
+            watch.shutdown(socket.SHUT_RDWR)
+
+    timer = threading.Timer(seconds, expire)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield expired
+    finally:
+        timer.cancel()
+        watch.close()
+
+
 def fetch_certificate(
-    host: str, port: int, security: Security, timeout: float = CONNECT_TIMEOUT
+    host: str,
+    port: int,
+    security: Security,
+    timeout: float = CONNECT_TIMEOUT,
+    total: float = TOTAL_TIMEOUT,
 ) -> bytes:
     """Connect to Bridge, complete the TLS handshake, and return its certificate (DER).
 
-    Never logs in. Raises BridgeUnreachableError.
+    Never logs in. Gives up after `total` seconds. Raises BridgeUnreachableError.
     """
     _require_loopback(host)
+    expired = threading.Event()
     try:
-        with socket.create_connection((host, port), timeout=timeout) as plain:
+        with (
+            socket.create_connection((host, port), timeout=timeout) as plain,
+            _deadline(plain, total) as expired,
+        ):
             if security == "starttls":
                 _start_tls(plain)
             with client_context().wrap_socket(plain) as secure:
                 der = secure.getpeercert(binary_form=True)
-    except TlsError:
-        raise
-    except (OSError, ssl.SSLError) as exc:
-        raise BridgeUnreachableError(
-            f"Can't reach Proton Mail Bridge at {host} port {port} ({_reason(exc)}). "
-            f"Make sure Bridge is open and signed in, and that the port and security "
-            f"match Bridge's mailbox details"
-        ) from exc
+    except (TlsError, OSError, ssl.SSLError) as exc:
+        if expired.is_set():
+            raise _unreachable(host, port, "no answer in time") from exc
+        if isinstance(exc, TlsError):
+            raise
+        raise _unreachable(host, port, _reason(exc)) from exc
     if not der:
         raise BridgeUnreachableError("Bridge didn't present a certificate")
     return der
+
+
+def _unreachable(host: str, port: int, reason: str) -> BridgeUnreachableError:
+    return BridgeUnreachableError(
+        f"Can't reach Proton Mail Bridge at {host} port {port} ({reason}). "
+        f"Make sure Bridge is open and signed in, and that the port and security "
+        f"match Bridge's mailbox details"
+    )
 
 
 def _reason(exc: BaseException) -> str:
@@ -206,25 +266,51 @@ def load_pin(path: Path) -> bytes:
             "No pinned certificate for Bridge yet. Run: bridge-mail-mcp setup"
         ) from exc
     except OSError as exc:
-        raise PinUnreadableError(_unreadable(path, exc.strerror or "it can't be opened")) from exc
+        raise PinUnreadableError(path, exc.strerror or "it can't be opened") from exc
     info = os.fstat(fd)
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
         os.close(fd)
-        raise PinUnreadableError(_unreadable(path, "it isn't a plain file you own"))
+        raise PinUnreadableError(path, "it isn't a plain file you own")
+    if info.st_mode & _OTHERS_WRITE:
+        os.close(fd)
+        raise PinUnreadableError(path, "other accounts on this Mac can change it")
+    try:
+        folder = os.stat(path.parent)
+    except OSError as exc:  # pragma: no cover - the file was just opened inside it
+        os.close(fd)
+        raise PinUnreadableError(path, exc.strerror or "its folder is missing") from exc
+    if folder.st_uid != os.getuid() or folder.st_mode & _OTHERS_WRITE:
+        os.close(fd)
+        raise PinUnreadableError(path, "other accounts on this Mac can change its folder")
     with os.fdopen(fd, "rb") as handle:
         data = handle.read(MAX_PIN_BYTES + 1)
     if len(data) > MAX_PIN_BYTES:
-        raise PinUnreadableError(_unreadable(path, "it's too large"))
+        raise PinUnreadableError(path, "it's too large")
     try:
-        return ssl.PEM_cert_to_DER_cert(data.decode("ascii"))
+        der = ssl.PEM_cert_to_DER_cert(data.decode("ascii"))
     except (UnicodeDecodeError, ValueError) as exc:
-        raise PinUnreadableError(_unreadable(path, "it isn't a certificate")) from exc
+        raise PinUnreadableError(path, "it isn't a certificate") from exc
+    if not _looks_like_der(der):
+        raise PinUnreadableError(path, "it isn't a certificate")
+    return der
 
 
-def _unreadable(path: Path, why: str) -> str:
-    return (
-        f"The pinned certificate at {path} can't be used: {why}. Run: bridge-mail-mcp setup --repin"
-    )
+def _looks_like_der(der: bytes) -> bool:
+    """True if `der` is one complete DER SEQUENCE, as every certificate is.
+
+    PEM decoding only undoes base64, so this catches a damaged pin file before
+    it's mistaken for a changed certificate.
+    """
+    if len(der) < 2 or der[0] != 0x30:  # noqa: PLR2004 - tag and length bytes
+        return False
+    first = der[1]
+    if first < 0x80:  # noqa: PLR2004 - short-form length
+        return len(der) == 2 + first
+    count = first & 0x7F
+    if not 1 <= count <= 4 or len(der) < 2 + count:  # noqa: PLR2004 - long-form length
+        return False
+    length = int.from_bytes(der[2 : 2 + count], "big")
+    return len(der) == 2 + count + length
 
 
 def verify_pin(der: bytes, pinned: bytes) -> None:

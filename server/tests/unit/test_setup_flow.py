@@ -86,7 +86,7 @@ def test_fresh_setup_saves_each_part(
     assert tls.load_pin(pin) == bridge_cert.der
     assert tls.fingerprint(bridge_cert.der) in script.text
     assert "start read-only" in script.text
-    assert "never left your computer" in script.text
+    assert "export its TLS certificate" in script.text
     assert script.text.endswith("Next, run: bridge-mail-mcp check")
 
 
@@ -119,6 +119,16 @@ def test_replacing_a_stored_password(
     assert setup_flow.setup(script.console, *files) is True
     assert keys.store_calls == [("bridge_mail_mcp", USER)]
     assert "macOS asks for it twice" in script.text
+
+
+def test_no_answer_about_replacing_the_password_cancels(
+    files: tuple[Path, Path], keys: FakeKeychain
+) -> None:
+    keys.stored = True
+    with pytest.raises(SetupError, match="Setup was cancelled"):
+        setup_flow.setup(Script(USER, "", "", "").console, *files)
+    assert keys.store_calls == []
+    assert not files[1].exists()
 
 
 def test_invalid_settings_stop_setup_before_any_question(
@@ -218,6 +228,59 @@ def test_declining_the_certificate_pins_nothing(
     assert load(settings_file).settings.account is not None  # earlier answers kept
 
 
+@pytest.mark.parametrize("answer", ["y", "Y", "yes please", "yess", "no", "sure"])
+def test_only_the_word_yes_trusts_a_certificate(
+    files: tuple[Path, Path],
+    bridge_cert: BridgeCertificate,
+    other_cert: BridgeCertificate,
+    answer: str,
+) -> None:
+    settings_file, pin = files
+    tls.save_pin(pin, other_cert.der)
+    with FakeBridge(bridge_cert, "starttls") as bridge:
+        save(settings_file, replace(DEFAULT_SETTINGS, account=account(bridge.port)))
+        assert setup_flow.repin(Script(answer).console, settings_file, pin) is False
+    assert tls.load_pin(pin) == other_cert.der
+
+
+@pytest.mark.parametrize("answer", ["yes", " YES ", "Yes"])
+def test_yes_in_any_case_trusts_a_certificate(
+    files: tuple[Path, Path], bridge_cert: BridgeCertificate, answer: str
+) -> None:
+    settings_file, pin = files
+    with FakeBridge(bridge_cert, "starttls") as bridge:
+        save(settings_file, replace(DEFAULT_SETTINGS, account=account(bridge.port)))
+        assert setup_flow.repin(Script(answer).console, settings_file, pin) is True
+    assert tls.load_pin(pin) == bridge_cert.der
+
+
+def test_typed_ahead_input_is_thrown_away_before_the_certificate_question(
+    files: tuple[Path, Path], bridge_cert: BridgeCertificate
+) -> None:
+    settings_file, pin = files
+    events: list[str] = []
+    script = Script("yes")
+
+    def ask(prompt: str) -> str:
+        events.append("ask")
+        return script.ask(prompt)
+
+    console = Console(ask=ask, say=script.said.append, flush=lambda: events.append("flush"))
+    with FakeBridge(bridge_cert, "starttls") as bridge:
+        save(settings_file, replace(DEFAULT_SETTINGS, account=account(bridge.port)))
+        assert setup_flow.repin(console, settings_file, pin) is True
+    assert events == ["flush", "ask"]
+    assert "export its TLS certificate" in script.text
+
+
+def test_flushing_a_terminal_that_isnt_there_is_harmless(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "stdin", None)
+    setup_flow._flush_terminal()
+    assert setup_flow.terminal().flush is setup_flow._flush_terminal
+
+
 def test_no_answer_to_the_certificate_question_is_no(
     files: tuple[Path, Path], keys: FakeKeychain, bridge_cert: BridgeCertificate
 ) -> None:
@@ -293,7 +356,8 @@ def test_unreadable_pin_is_replaced_after_yes(
         save(settings_file, replace(DEFAULT_SETTINGS, account=account(bridge.port)))
         script = Script("yes")
         assert setup_flow.repin(script.console, settings_file, pin) is True
-    assert "can't be used" in script.text
+    assert "a certificate was trusted before, but its file can't be used" in script.text
+    assert "Run: bridge-mail-mcp setup --repin" not in script.text
     assert tls.load_pin(pin) == bridge_cert.der
 
 
@@ -457,6 +521,18 @@ def test_client_config_prints_this_install(monkeypatch: pytest.MonkeyPatch, tmp_
     }
 
 
+@pytest.mark.xfail(strict=True, reason="the serve command arrives in M1 step 8")
+def test_client_config_runs_a_real_command(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The block users paste must start a command that exists. Remove the xfail in step 8."""
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "bridge-mail-mcp").write_text("", encoding="utf-8")
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    script = Script()
+    setup_flow.client_config(script.console)
+    args = json.loads(script.text)["mcpServers"]["bridge-mail-mcp"]["args"]
+    cli.build_parser().parse_args(args)
+
+
 def test_client_config_without_an_install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(sys, "prefix", str(tmp_path))
     with pytest.raises(SetupError, match="Couldn't find the installed command"):
@@ -467,7 +543,10 @@ def test_client_config_without_an_install(monkeypatch: pytest.MonkeyPatch, tmp_p
 
 
 @pytest.mark.usefixtures("data_home")
-def test_cli_setup_needs_a_terminal(capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_setup_needs_a_terminal(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
     assert cli.main(["setup"]) == cli.EXIT_REFUSED
     assert "run it in Terminal" in capsys.readouterr().err
 

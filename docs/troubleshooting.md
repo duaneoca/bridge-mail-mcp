@@ -34,7 +34,7 @@ Setup was started without a terminal, for example by another app or with input p
 
 ### Setup was cancelled, or Stopped. Anything already saved was kept
 
-Setup ended before it finished, because input ended or you pressed Control and C. Whatever setup had already saved (account details, password, certificate) is kept. Run setup again to finish; it offers your earlier answers in brackets.
+Setup ended before it finished, because you pressed Control and D at a question, input ended, or you pressed Control and C. Whatever setup had already saved (account details, password, certificate) is kept. Run setup again to finish; it offers your earlier answers in brackets.
 
 ### Too many tries
 
@@ -63,16 +63,20 @@ Then turn the kill switch off with `uv run bridge-mail-mcp resume`.
 bridge-mail-mcp couldn't connect to Bridge at the host and port in your settings. The words in brackets say why:
 
 - **nothing is listening there**: Bridge isn't running, or it uses a different port.
-- **no answer in time**: something is on that port but didn't answer. Quit and reopen Bridge.
+- **no answer in time**: something is on that port but didn't answer within 5 seconds (15 seconds for the whole exchange). Quit and reopen Bridge.
 - **the secure connection failed; the security setting may be wrong**: Bridge's security setting (STARTTLS or SSL) doesn't match yours.
 
 1. Make sure Proton Mail Bridge is open and signed in.
 2. In Bridge, check the IMAP port and security setting in your mailbox details.
 3. If they differ from your settings, run setup again and enter the values Bridge shows.
 
+### Bridge didn't send an IMAP greeting in time
+
+Your settings say `starttls`, and nothing on Bridge's port started the conversation. The usual cause is that Bridge is set to SSL, which waits for an encrypted connection instead. Check the security setting in Bridge's mailbox details. If it says SSL, run setup again and enter `ssl` for security. If it says STARTTLS, quit and reopen Bridge, then run `check` again.
+
 ### Bridge refused STARTTLS
 
-Your settings say `starttls`, but Bridge is set to SSL. Run setup again and enter `ssl` for security, or change Bridge's setting back to STARTTLS.
+Your settings say `starttls`, but the program on Bridge's port turned it down. Check the security setting in Bridge's mailbox details. If it says SSL, run setup again and enter `ssl` for security.
 
 ### The program on Bridge's port didn't answer like Bridge
 
@@ -122,7 +126,7 @@ Setup hasn't saved Bridge's certificate yet, or the file was removed. Run setup 
 
 ### The certificate wasn't trusted
 
-You didn't type `yes` at the certificate step, so bridge-mail-mcp won't connect to Bridge. Your other answers were saved. When you're ready, trust the certificate:
+You didn't type `yes` at the certificate step (only the whole word counts; `y` doesn't), so bridge-mail-mcp won't connect to Bridge. Your other answers were saved. When you're ready, trust the certificate:
 
 ```bash
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup --repin
@@ -134,7 +138,9 @@ Setup couldn't reach Bridge, so it skipped the certificate step. Your other answ
 
 ### The pinned certificate can't be used
 
-The file `bridge-cert.pem` in the data folder is damaged, isn't a plain file you own, or isn't a certificate. Run `setup --repin` and type `yes` to replace it.
+The file `bridge-cert.pem` in the data folder is damaged, isn't a plain file you own, isn't a certificate, or other accounts on this Mac could change it or its folder. Unless you changed the file yourself, treat this like [a changed certificate](#bridges-certificate-changed): check the fingerprint before you trust a new one. Then run `setup --repin`, check the fingerprint as [install step 4](install.md#check-the-certificate-fingerprint) shows, and type `yes` to replace it. Setup saves the new file with the right permissions.
+
+When setup itself finds this, it says `WARNING: a certificate was trusted before, but its file can't be used`.
 
 ### Couldn't save the certificate
 
@@ -144,13 +150,13 @@ Setup couldn't write `bridge-cert.pem`, usually because the disk is full. Free s
 
 bridge-mail-mcp saw a different certificate than the one you trusted during setup, so it refused to connect. This usually happens after Bridge updates itself.
 
-If you just updated or reinstalled Bridge, trust the new certificate:
+If you just updated, reinstalled, or reset Bridge, trust the new certificate. Setup shows a warning with the old and new fingerprints; check the new one against Bridge's own copy as [install step 4](install.md#check-the-certificate-fingerprint) shows, and type `yes` only if they match:
 
 ```bash
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup --repin
 ```
 
-If Bridge didn't change recently, something else may be answering on Bridge's port. Quit and reopen Bridge, then run `check` again before you re-pin.
+If Bridge didn't change recently, something else may be answering on Bridge's port, pretending to be Bridge to get your Bridge password. Don't re-pin. Quit and reopen Bridge, then run `check` again. If the certificate still doesn't match Bridge's exported copy, restart your Mac and check again before you trust anything.
 
 ### bridge-mail-mcp only connects to Bridge on this Mac
 
