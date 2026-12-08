@@ -5,8 +5,9 @@
 --
 -- Never stored here: message bodies, attachment contents, passwords, or the
 -- text of settings problems. Subjects only when activity.include_subjects is on.
-
-PRAGMA user_version = 1;
+--
+-- The server runs this whole file in one transaction, so user_version is set
+-- last and only together with the tables.
 
 -- One row per tool call. The row is written before the tool runs and
 -- completed afterwards, so nothing happens that isn't logged.
@@ -48,3 +49,5 @@ CREATE TABLE IF NOT EXISTS heartbeat (
     bridge_reachable INTEGER CHECK (bridge_reachable IS NULL OR bridge_reachable IN (0, 1)),
     bridge_checked_at TEXT
 ) STRICT;
+
+PRAGMA user_version = 1;

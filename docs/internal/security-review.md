@@ -15,6 +15,7 @@ A PR touching any of these needs the security review:
 - `server/src/bridge_mail_mcp/server.py` (the guard and tool registration)
 - `server/src/bridge_mail_mcp/activity.py` and `shared/activity.sql`
 - `server/src/bridge_mail_mcp/logs.py`
+- `server/src/bridge_mail_mcp/paths.py` (private file creation: symlink, owner, and mode checks)
 - `server/src/bridge_mail_mcp/tools.py` when it changes what a tool can reach
 - `shared/settings.schema.json`
 - `server/tests/security/` (weakening a security test is a security change)

@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -37,14 +37,21 @@ ACCOUNT = Account("user@example.test", "127.0.0.1", 1143, "starttls")
 
 
 class FakeClock:
+    """Wall clock and monotonic clock, moved together unless a test says otherwise."""
+
     def __init__(self, now: datetime = START) -> None:
         self.now = now
+        self.elapsed = 1000.0
 
     def __call__(self) -> datetime:
         return self.now
 
+    def monotonic(self) -> float:
+        return self.elapsed
+
     def advance(self, seconds: float) -> None:
         self.now += timedelta(seconds=seconds)
+        self.elapsed += seconds
 
 
 @pytest.fixture
@@ -83,6 +90,21 @@ def test_clean_escapes_and_caps() -> None:
     assert clean("Inbox", 10) == "Inbox"
     assert clean("a\nb\x1b\N{RIGHT-TO-LEFT OVERRIDE}\ud800", 100) == "a\\nb\\x1b\\u202e\\ud800"
     assert clean("x" * 20, 10) == "x" * 10 + "..."
+
+
+def test_clean_escapes_backslashes_so_text_cant_fake_an_escape() -> None:
+    assert clean("a\\nb", 10) == "a\\\\nb"
+    assert clean("\\", 10) != clean("\n", 10)
+
+
+def test_clean_never_cuts_inside_an_escape() -> None:
+    assert clean("abc\x1b", 5) == "abc..."
+    assert clean("abc\x1b", 7) == "abc\\x1b"
+
+
+def test_clean_work_is_bounded_by_the_limit() -> None:
+    huge = "\x00" * 50_000_000
+    assert clean(huge, 8) == "\\x00\\x00..."
 
 
 # Opening
@@ -124,6 +146,39 @@ def test_open_tightens_loose_permissions(tmp_path: Path, clock: FakeClock) -> No
     opened.close()
 
 
+def test_loose_companion_files_are_tightened(tmp_path: Path, clock: FakeClock) -> None:
+    path = tmp_path / "activity.db"
+    first = ActivityLog(path, clock=clock)
+    first.open()
+    first.begin_call(LOCAL_STDIO, "search", allowed=True, is_write=False)
+    first.close()
+    for companion in (path.with_name("activity.db-wal"), path.with_name("activity.db-shm")):
+        companion.touch()
+        companion.chmod(0o644)
+    second = ActivityLog(path, clock=clock)
+    second.open()
+    for companion in (path.with_name("activity.db-wal"), path.with_name("activity.db-shm")):
+        assert companion.stat().st_mode & 0o777 == 0o600
+    second.close()
+
+
+def test_symlinked_database_is_refused(tmp_path: Path, clock: FakeClock) -> None:
+    target = tmp_path / "somewhere-else.db"
+    target.write_bytes(b"")
+    target.chmod(0o644)
+    (tmp_path / "activity.db").symlink_to(target)
+    with pytest.raises(ActivityError, match="isn't a regular file"):
+        ActivityLog(tmp_path / "activity.db", clock=clock).open()
+    assert target.stat().st_mode & 0o777 == 0o644
+    assert target.read_bytes() == b""
+
+
+def test_folder_in_place_of_database_is_refused(tmp_path: Path, clock: FakeClock) -> None:
+    (tmp_path / "activity.db").mkdir()
+    with pytest.raises(ActivityError, match="can't be opened"):
+        ActivityLog(tmp_path / "activity.db", clock=clock).open()
+
+
 def test_newer_format_is_refused(tmp_path: Path, clock: FakeClock) -> None:
     path = tmp_path / "activity.db"
     connection = sqlite3.connect(path)
@@ -148,6 +203,182 @@ def test_damaged_database_is_set_aside(
     opened.close()
 
 
+def corrupt_a_page(path: Path) -> None:
+    """Keep the header valid but scribble over a table page."""
+    data = bytearray(path.read_bytes())
+    page_size = int.from_bytes(data[16:18], "big")
+    for offset in range(page_size, len(data)):
+        data[offset] = 0xA5
+    path.write_bytes(bytes(data))
+
+
+def test_damage_behind_a_valid_header_is_set_aside(tmp_path: Path, clock: FakeClock) -> None:
+    path = tmp_path / "activity.db"
+    first = ActivityLog(path, clock=clock)
+    first.open()
+    for _ in range(200):
+        first.begin_call(LOCAL_STDIO, "search", allowed=True, is_write=False)
+    first.close()
+    corrupt_a_page(path)
+    second = ActivityLog(path, clock=clock)
+    second.open()
+    assert len(list(tmp_path.glob("activity.db.damaged-*"))) == 1
+    assert rows(second) == []
+    second.close()
+
+
+def test_version_without_tables_is_set_aside(tmp_path: Path, clock: FakeClock) -> None:
+    path = tmp_path / "activity.db"
+    connection = sqlite3.connect(path)
+    connection.execute("PRAGMA user_version = 1")
+    connection.close()
+    opened = ActivityLog(path, clock=clock)
+    opened.open()
+    assert len(list(tmp_path.glob("activity.db.damaged-*"))) == 1
+    opened.begin_call(LOCAL_STDIO, "search", allowed=True, is_write=False)
+    opened.close()
+
+
+def test_only_three_damaged_copies_are_kept(tmp_path: Path, clock: FakeClock) -> None:
+    for day in range(1, 6):
+        stamp = f"2026120{day}T000000000000Z"
+        (tmp_path / f"activity.db.damaged-{stamp}").write_bytes(b"x")
+        (tmp_path / f"activity.db-wal.damaged-{stamp}").write_bytes(b"x")
+    (tmp_path / "activity.db.damaged-folder").mkdir()
+    opened = ActivityLog(tmp_path / "activity.db", clock=clock)
+    opened.open()
+    opened.close()
+    left = sorted(item.name for item in tmp_path.glob("*.damaged-2026*"))
+    assert left == sorted(
+        f"activity.db{suffix}.damaged-2026120{day}T000000000000Z"
+        for day in (3, 4, 5)
+        for suffix in ("", "-wal")
+    )
+    assert (tmp_path / "activity.db.damaged-folder").is_dir()
+
+
+def test_schema_is_all_or_nothing(
+    tmp_path: Path, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "activity.db"
+    good = activity._schema_sql()
+    monkeypatch.setattr(
+        "bridge_mail_mcp.activity._schema_sql",
+        lambda: good.replace("PRAGMA user_version = 1;", "CREATE TABLE broken (;"),
+    )
+    with pytest.raises(ActivityError, match="can't be opened"):
+        ActivityLog(path, clock=clock).open()
+    connection = sqlite3.connect(path)
+    try:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 0
+        assert connection.execute("SELECT name FROM sqlite_master").fetchall() == []
+    finally:
+        connection.close()
+    monkeypatch.setattr("bridge_mail_mcp.activity._schema_sql", lambda: good)
+    opened = ActivityLog(path, clock=clock)
+    opened.open()
+    opened.close()
+
+
+def test_two_processes_creating_the_log_at_once(tmp_path: Path, clock: FakeClock) -> None:
+    path = tmp_path / "activity.db"
+    errors: list[BaseException] = []
+
+    def open_one() -> None:
+        opened = ActivityLog(path, clock=clock)
+        try:
+            opened.open()
+            opened.begin_call(LOCAL_STDIO, "search", allowed=True, is_write=False)
+        except BaseException as exc:  # noqa: BLE001 - collected and asserted below
+            errors.append(exc)
+        finally:
+            opened.close()
+
+    threads = [threading.Thread(target=open_one) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    assert len(rows(ActivityLog(path))) == 6
+
+
+class BusyConnection:
+    def __init__(self, failures: int, code: int = sqlite3.SQLITE_BUSY) -> None:
+        self.failures = failures
+        self.code = code
+        self.calls = 0
+
+    def execute(self, _sql: str) -> None:
+        self.calls += 1
+        if self.calls <= self.failures:
+            error = sqlite3.OperationalError("database is locked")
+            error.sqlite_errorcode = self.code
+            raise error
+
+
+def test_wal_switch_retries_while_busy(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("bridge_mail_mcp.activity._sleep", lambda _seconds: None)
+    busy_twice = BusyConnection(failures=2)
+    activity._use_wal(busy_twice)  # type: ignore[arg-type]
+    assert busy_twice.calls == 3
+    always_busy = BusyConnection(failures=99)
+    with pytest.raises(sqlite3.OperationalError):
+        activity._use_wal(always_busy)  # type: ignore[arg-type]
+    assert always_busy.calls == activity.WAL_ATTEMPTS
+    other = BusyConnection(failures=1, code=sqlite3.SQLITE_IOERR)
+    with pytest.raises(sqlite3.OperationalError):
+        activity._use_wal(other)  # type: ignore[arg-type]
+    assert other.calls == 1
+
+
+class Answers:
+    def __init__(self, row: tuple[str, ...]) -> None:
+        self.row = row
+
+    def execute(self, _sql: str) -> "Answers":
+        return self
+
+    def fetchone(self) -> tuple[str, ...]:
+        return self.row
+
+
+def test_failed_integrity_check_counts_as_damage() -> None:
+    activity._check_integrity(Answers(("ok",)))  # type: ignore[arg-type]
+    with pytest.raises(activity._DamagedError, match="integrity check"):
+        activity._check_integrity(Answers(("*** in database main ***",)))  # type: ignore[arg-type]
+
+
+def test_schema_failure_after_sqlite_rolled_back_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def rolled_back(connection: sqlite3.Connection) -> None:
+        connection.execute("ROLLBACK")  # as SQLite does itself on some errors
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr("bridge_mail_mcp.activity._create_or_check", rolled_back)
+    connection = sqlite3.connect(tmp_path / "x.db", isolation_level=None)
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="disk is full"):
+            activity._apply_schema(connection)
+        assert not connection.in_transaction
+    finally:
+        connection.close()
+
+
+def test_errors_after_connecting_close_the_log(
+    tmp_path: Path, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken_prune(self: ActivityLog, *args: object) -> int:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(ActivityLog, "prune", broken_prune)
+    opened = ActivityLog(tmp_path / "activity.db", clock=clock)
+    with pytest.raises(ActivityError, match="disk I/O error"):
+        opened.open()
+    assert opened._connection is None
+
+
 def test_damaged_database_that_stays_damaged_raises(
     tmp_path: Path, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -155,7 +386,9 @@ def test_damaged_database_that_stays_damaged_raises(
     path.write_bytes(b"x" * 4096)
 
     def always_damaged(self: ActivityLog) -> sqlite3.Connection:
-        raise sqlite3.DatabaseError("file is not a database")
+        error = sqlite3.DatabaseError("file is not a database")
+        error.sqlite_errorcode = sqlite3.SQLITE_NOTADB
+        raise error
 
     monkeypatch.setattr(ActivityLog, "_connect", always_damaged)
     with pytest.raises(ActivityError, match="can't be opened"):
@@ -282,6 +515,13 @@ def test_finish_call_updates_count_only_when_given(log: ActivityLog) -> None:
     assert (row["outcome"], row["duration_ms"], row["message_count"]) == ("error", 0, 2)
 
 
+def test_huge_numbers_are_clamped(log: ActivityLog) -> None:
+    call = log.begin_call(LOCAL_STDIO, "search", allowed=True, is_write=False, message_count=10**30)
+    log.finish_call(call, outcome="ok", duration_ms=10**30, include_subjects=False)
+    [row] = rows(log)
+    assert (row["message_count"], row["duration_ms"]) == (activity.MAX_INTEGER,) * 2
+
+
 def test_begin_call_failure_raises_activity_error(
     log: ActivityLog, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -337,6 +577,14 @@ def test_prune_removes_only_old_calls(log: ActivityLog, clock: FakeClock) -> Non
     assert [row["tool"] for row in rows(log)] == ["list_recent"]
 
 
+def test_prune_keeps_only_the_newest_rows(log: ActivityLog) -> None:
+    for tool in ("a", "b", "c", "d", "e"):
+        log.begin_call(LOCAL_STDIO, tool, allowed=True, is_write=False)
+    assert log.prune(max_rows=2) == 3
+    assert [row["tool"] for row in rows(log)] == ["d", "e"]
+    assert log.prune(max_rows=2) == 0
+
+
 def test_open_prunes_old_calls(tmp_path: Path, clock: FakeClock) -> None:
     first = ActivityLog(tmp_path / "activity.db", clock=clock)
     first.open()
@@ -377,6 +625,14 @@ def test_heartbeat_row_is_one_per_process(log: ActivityLog, clock: FakeClock) ->
     assert rows(log, "heartbeat") == []
 
 
+def test_reused_pid_gets_the_new_start_time(log: ActivityLog) -> None:
+    log.write_heartbeat(beat(os.getpid()))
+    later = timestamp(START + timedelta(hours=1))
+    log.write_heartbeat(beat(os.getpid(), started_at=later))
+    [row] = rows(log, "heartbeat")
+    assert row["started_at"] == later
+
+
 def test_prune_heartbeats_removes_dead_processes(
     log: ActivityLog, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -384,15 +640,20 @@ def test_prune_heartbeats_removes_dead_processes(
     log.write_heartbeat(beat(0))
     log.write_heartbeat(beat(999_999))
     log.write_heartbeat(beat(1))  # launchd: exists, owned by root
+    log.write_heartbeat(beat(2**62))  # too big for the system: can't be running
+
+    original_kill = os.kill
 
     def fake_kill(pid: int, signal: int) -> None:
         if pid == 999_999:
             raise ProcessLookupError
         if pid == 1:
             raise PermissionError
+        if pid == 2**62:
+            original_kill(pid, signal)
 
     monkeypatch.setattr(os, "kill", fake_kill)
-    assert log.prune_heartbeats() == 2
+    assert log.prune_heartbeats() == 3
     assert sorted(row["pid"] for row in rows(log, "heartbeat")) == sorted([1, os.getpid()])
 
 
@@ -429,9 +690,20 @@ def test_bridge_probe_connects_without_sending_anything() -> None:
 
 
 def test_bridge_probe_reports_closed_port() -> None:
-    with socket.create_server(("127.0.0.1", 0)) as server:
-        port = server.getsockname()[1]
-    assert bridge_reachable("127.0.0.1", port, timeout=0.5) is False
+    # Bound but not listening: the port stays ours, so nothing else can take it.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as held:
+        held.bind(("127.0.0.1", 0))
+        port = held.getsockname()[1]
+        assert bridge_reachable("127.0.0.1", port, timeout=0.5) is False
+
+
+@pytest.mark.parametrize("host", ["192.0.2.1", "example.test", "localhost", "0.0.0.0"])  # noqa: S104
+def test_bridge_probe_only_tries_loopback(host: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_connect(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("must not connect")
+
+    monkeypatch.setattr(socket, "create_connection", no_connect)
+    assert bridge_reachable(host, 1143) is False
 
 
 # Heartbeat
@@ -452,6 +724,7 @@ def make_heartbeat(
 ) -> tuple[Heartbeat, list[frozenset[str]], Probe]:
     changes: list[frozenset[str]] = []
     probe = kwargs.pop("probe", Probe())
+    kwargs.setdefault("monotonic", cast(FakeClock, log.clock).monotonic)
     heartbeat = Heartbeat(
         log=log,
         store=SettingsStore(settings_file),
@@ -548,12 +821,16 @@ def test_settings_problems_are_logged_once_per_change(
     assert messages == [
         "Every tool refuses because the settings file doesn't exist yet. "
         "Run: bridge-mail-mcp setup",
+        "Every tool refuses: the settings file is missing. Run: bridge-mail-mcp settings show",
         "Every tool refuses because the settings file isn't valid JSON: "
         "line 1, column 2: Expecting property name enclosed in double quotes",
+        "Every tool refuses: the settings file is invalid. Run: bridge-mail-mcp settings show",
         "Paused by the user: every tool refuses",
         "Settings are valid",
     ]
     assert caplog.records[0].levelno == logging.WARNING
+    audiences = [getattr(record, "bridge_mail_mcp_audience", None) for record in caplog.records]
+    assert audiences == ["file", "stderr", "file", "stderr", None, None]
 
 
 def test_bridge_is_checked_every_ten_seconds_not_every_beat(
@@ -568,6 +845,36 @@ def test_bridge_is_checked_every_ten_seconds_not_every_beat(
     assert len(probe.calls) == 1
     heartbeat.tick()
     assert len(probe.calls) == 2
+
+
+def test_bridge_interval_ignores_wall_clock_jumps(
+    log: ActivityLog, clock: FakeClock, tmp_path: Path
+) -> None:
+    settings_file = tmp_path / "settings.json"
+    save(settings_file, replace(DEFAULT_SETTINGS, account=ACCOUNT))
+    heartbeat, _, probe = make_heartbeat(log, settings_file)
+    heartbeat.tick()
+    clock.now -= timedelta(days=1)  # the user set the clock back
+    clock.elapsed += 10
+    heartbeat.tick()
+    assert len(probe.calls) == 2
+    clock.now += timedelta(days=2)  # and forward again
+    heartbeat.tick()
+    assert len(probe.calls) == 2
+
+
+def test_old_calls_are_pruned_daily(log: ActivityLog, clock: FakeClock, tmp_path: Path) -> None:
+    settings_file = tmp_path / "settings.json"
+    save(settings_file, DEFAULT_SETTINGS)
+    heartbeat, _, _ = make_heartbeat(log, settings_file)
+    log.begin_call(LOCAL_STDIO, "search", allowed=True, is_write=False)
+    heartbeat.tick()
+    clock.advance(timedelta(days=31).total_seconds() - activity.PRUNE_SECONDS)
+    heartbeat.tick()
+    assert len(rows(log)) == 1  # not a day since the last prune yet
+    clock.advance(activity.PRUNE_SECONDS)
+    heartbeat.tick()
+    assert rows(log) == []
 
 
 def test_bridge_isnt_checked_without_account_or_when_locked(
@@ -588,14 +895,34 @@ def test_bridge_isnt_checked_without_account_or_when_locked(
     )
 
 
-def test_tick_survives_errors(
-    log: ActivityLog, tmp_path: Path, caplog: pytest.LogCaptureFixture
+def test_tick_survives_errors_and_logs_them_sparingly(
+    log: ActivityLog, clock: FakeClock, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     heartbeat, _, _ = make_heartbeat(log, tmp_path / "settings.json")
     log.close()
-    with caplog.at_level(logging.ERROR, logger="bridge_mail_mcp"):
+    with caplog.at_level(logging.INFO, logger="bridge_mail_mcp"):
+        for _ in range(10):
+            heartbeat.tick()
+            clock.advance(2)
+        failures = [r for r in caplog.records if r.getMessage().startswith("Heartbeat")]
+        assert [r.getMessage() for r in failures] == [
+            "Heartbeat failed; trying again every 2.0 seconds"
+        ]
+        assert failures[0].exc_info is not None
+        caplog.clear()
+        clock.advance(activity.ERROR_REPEAT_SECONDS)
         heartbeat.tick()
-    assert "Heartbeat failed" in caplog.text
+        heartbeat.tick()
+        assert [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR] == [
+            "Heartbeat still failing (ActivityError)"
+        ]
+        assert caplog.records[-1].exc_info is None
+        caplog.clear()
+        log.open()
+        heartbeat.tick()
+        heartbeat.tick()
+        assert "Heartbeat recovered" in [r.getMessage() for r in caplog.records]
+    assert len(rows(log, "heartbeat")) == 1
 
 
 def test_thread_beats_and_stop_removes_row(log: ActivityLog, tmp_path: Path) -> None:
@@ -616,6 +943,54 @@ def test_thread_beats_and_stop_removes_row(log: ActivityLog, tmp_path: Path) -> 
     assert len(rows(log, "heartbeat")) == 1
     heartbeat.stop()
     assert rows(log, "heartbeat") == []
+
+
+def test_no_row_is_written_after_stop(log: ActivityLog, tmp_path: Path) -> None:
+    settings_file = tmp_path / "settings.json"
+    save(settings_file, DEFAULT_SETTINGS)
+    heartbeat, _, _ = make_heartbeat(log, settings_file, interval=60)
+    heartbeat.start()
+    heartbeat.stop()
+    heartbeat.tick()  # a beat that was already under way when stop() ran
+    assert rows(log, "heartbeat") == []
+
+
+def test_start_twice_runs_one_thread_and_restart_works(log: ActivityLog, tmp_path: Path) -> None:
+    settings_file = tmp_path / "settings.json"
+    save(settings_file, DEFAULT_SETTINGS)
+    heartbeat, _, _ = make_heartbeat(log, settings_file, interval=60)
+    heartbeat.start()
+    first = heartbeat._thread
+    heartbeat.start()
+    assert heartbeat._thread is first
+    heartbeat.stop()
+    assert heartbeat._thread is None
+    heartbeat.start()
+    assert len(rows(log, "heartbeat")) == 1
+    heartbeat.stop()
+    assert rows(log, "heartbeat") == []
+
+
+def test_stuck_thread_leaves_its_row(
+    log: ActivityLog, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    settings_file = tmp_path / "settings.json"
+    save(settings_file, DEFAULT_SETTINGS)
+    heartbeat, _, _ = make_heartbeat(log, settings_file)
+    heartbeat.tick()
+
+    class StuckThread:
+        def join(self, timeout: float) -> None:
+            pass
+
+        def is_alive(self) -> bool:
+            return True
+
+    heartbeat._thread = StuckThread()  # type: ignore[assignment]
+    with caplog.at_level(logging.WARNING, logger="bridge_mail_mcp"):
+        heartbeat.stop()
+    assert "didn't stop in time" in caplog.text
+    assert len(rows(log, "heartbeat")) == 1
 
 
 def test_stop_without_start_and_failed_removal(

@@ -162,7 +162,7 @@ These appear in `logs/server.log`, and in your MCP client's log for this server.
 
 ### The activity log was damaged. It was set aside and a new one started
 
-SQLite couldn't read `activity.db`, so bridge-mail-mcp renamed it to `activity.db.damaged-` plus the date and time and started a new, empty log. Nothing else changed. Earlier entries are in the damaged copy; you can delete it once you no longer need them.
+SQLite couldn't read `activity.db`, so bridge-mail-mcp renamed it to `activity.db.damaged-` plus the date and time and started a new, empty log. Nothing else changed. Earlier entries are in the damaged copy; you can delete it once you no longer need them. bridge-mail-mcp keeps only the three newest damaged copies and deletes older ones.
 
 ### The activity log was made by a different version of bridge-mail-mcp
 
@@ -171,6 +171,34 @@ SQLite couldn't read `activity.db`, so bridge-mail-mcp renamed it to `activity.d
 ```bash
 mv ~/Library/Application\ Support/BridgeMailMCP/activity.db ~/Desktop/old-activity.db
 ```
+
+### The activity log can't be opened
+
+bridge-mail-mcp couldn't open or create `activity.db`, so it can't log calls, and it refuses them until it can. The text in brackets after the message says why. Common causes:
+
+- **"isn't a regular file"**: something other than a plain file is at `activity.db`, `activity.db-wal`, `activity.db-shm`, or `logs/server.log`, such as a folder or a shortcut (symlink) to another file. bridge-mail-mcp won't write through it. Quit your MCP client, move the item out of the data folder, and start the client again. To see what's there:
+
+  ```bash
+  ls -la ~/Library/Application\ Support/BridgeMailMCP/ ~/Library/Application\ Support/BridgeMailMCP/logs/
+  ```
+
+- **"belongs to another user"**: the file was created by a different macOS user, for example by running a command with `sudo`. Quit your MCP client, move the file out of the data folder, and start the client again. A new one is created.
+- **"database is locked"**: another program is holding `activity.db` open for writing. Quit anything you opened it with, such as a database browser, and try again.
+- **"disk I/O error"** or **"database or disk is full"**: free some disk space, then start your MCP client again.
+
+### Every tool refuses: the settings file is invalid
+
+This line appears in your MCP client's log. The details stay in `logs/server.log`, because they can quote your settings file. See what's wrong with:
+
+```bash
+uv run bridge-mail-mcp settings show
+```
+
+The same applies to "the settings file is missing": run `uv run bridge-mail-mcp setup`.
+
+### Heartbeat failed; trying again every 2.0 seconds
+
+Something stopped the server from updating its heartbeat row, usually one of the problems under [the activity log can't be opened](#the-activity-log-cant-be-opened). The next line in `server.log` explains the cause. While it keeps failing, a short "Heartbeat still failing" line appears every 5 minutes. "Heartbeat recovered" means it's working again.
 
 ## Tool refusals
 
