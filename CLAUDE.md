@@ -27,7 +27,7 @@ These are product decisions, not suggestions. Do not change them unless the owne
 2. No unrestricted send. There is no general send tool. The assistant writes drafts; the human sends. (A send-to-self allowlist is an open decision in the SPEC. Do not build it until it is decided.)
 3. Move cannot reach Trash or Spam. The server rejects any move whose destination is the Trash or Spam folder, matched by IMAP special-use attribute and by name.
 4. Enforcement happens at call time, in Python. Hiding a tool from the tool list is cosmetic. Every tool checks settings when it runs.
-5. Fail closed. Missing, unreadable, or invalid settings mean read-only. The kill switch means every tool refuses.
+5. Fail closed. Missing, unreadable, or invalid settings mean every tool refuses, with the reason logged. The kill switch also means every tool refuses.
 6. Fresh installs start read-only.
 7. Secrets stay in the macOS Keychain. Never write the Bridge password to a file, a log, a tool result, or any MCP client's config file.
 8. TLS to Bridge is pinned to Bridge's own certificate. Pinning happens only when the user confirms it. Never fall back to unverified TLS silently.

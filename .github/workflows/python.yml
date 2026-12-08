@@ -49,6 +49,8 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: uv run pytest --cov=bridge_mail_mcp --cov-branch --cov-report=term-missing
+      - name: 100% branch coverage on the permission code
+        run: uv run coverage report --include='*/settings.py,*/policy.py' --fail-under=100
 
   audit:
     # macOS, so the audit sees the same dependency resolution that ships.

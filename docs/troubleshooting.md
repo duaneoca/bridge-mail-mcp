@@ -68,13 +68,81 @@ The `account.imap_host` setting points somewhere other than this Mac. bridge-mai
 
 ## Settings
 
-### Settings file is invalid, so bridge-mail-mcp is running read-only
+### bridge-mail-mcp's settings file has a problem, so every tool refuses until it's fixed
 
-The settings file has a mistake. The server keeps working, read-only, until it's fixed. The message includes the reason, and `check` shows it too.
+The settings file has a mistake, so the server refuses every tool and the assistant gets no mail until it's fixed. Run this to see exactly what's wrong:
 
-- If you edited the file by hand, look for curly quotes, a missing comma, or a misspelled setting name. See [configuration](configuration.md).
-- If the problem is in the `account` section, the assistant can't read mail either. Run `uv run bridge-mail-mcp setup` again to rewrite it.
-- To fix it with commands instead, use `uv run bridge-mail-mcp settings show` to see what was read, then set each value again with the `settings` commands.
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp settings show
+```
+
+It lists up to five problems, each with where it is. For example:
+
+```text
+Settings file is invalid, so every tool refuses until it's fixed.
+2 problems:
+- unknown setting 'profle'. Check the spelling against docs/configuration.md
+- account.imap_port: should be a whole number, without quotes or a decimal point, but is 1143.0
+```
+
+- A name like `account.imap_port` means the `imap_port` setting inside the `account` section.
+- If the file isn't valid JSON at all (a missing comma or bracket, or curly quotes), the message gives the line and column where reading stopped, such as `line 5, column 3`. The mistake is usually at the end of the line before.
+- If a setting appears twice, the message names it and the line of the second one. If the same name is used in more than one section, it lists every line where the name appears, so you can find the section that has it twice.
+
+- If you edited the file by hand, open it in a plain text editor and look for curly quotes, a missing or extra comma, a number written with quotes or a decimal point, or a misspelled setting name. See [configuration](configuration.md).
+- If the problem is in the `account` section, run `uv run bridge-mail-mcp setup` again to rewrite it.
+- The `settings` commands can't repair a broken file. They refuse to change it, so they can't make it worse.
+- To start over from a clean file, run `uv run bridge-mail-mcp pause`. It saves a copy of the broken file and writes a new, paused, read-only file that keeps a correct `account` section. Everything else goes back to the defaults, including blocked folders, and `pause` lists what it reset. Copy back what you want from the saved copy or set it again with the `settings` commands, then run `uv run bridge-mail-mcp resume`.
+
+### bridge-mail-mcp isn't set up yet
+
+There's no settings file, so every tool refuses. Run setup, which creates a read-only settings file:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
+```
+
+### There's no settings file yet, so nothing was changed
+
+The `settings` commands and `resume` only change an existing file. Run setup first, which creates a read-only settings file:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
+```
+
+### Settings file is invalid, so it wasn't changed
+
+A `settings` command found a mistake in the settings file and left it alone. Fix the mistake by hand (see [configuration](configuration.md)), or run `uv run bridge-mail-mcp pause` to replace the file with a clean, paused one. `pause` keeps a copy of the broken file next to it.
+
+### Not saved, because the result would be invalid
+
+The change you asked for would break a rule in the settings file, so nothing was saved. The message says which rule. The usual cause is `block-folder` with more than 200 folders, or a folder name longer than 512 characters. Unblock some folders, or use a shorter name.
+
+### Couldn't write the settings file
+
+bridge-mail-mcp couldn't save the settings file, so nothing changed. The message gives the reason, such as a full disk or a folder you can't write to. Free some disk space, or check that you own the settings folder:
+
+```bash
+ls -ld ~/Library/Application\ Support/BridgeMailMCP
+```
+
+The first column should start with `drwx` and the owner should be you. Then run the command again.
+
+### Couldn't change the settings file
+
+The same as above, but bridge-mail-mcp couldn't even open the settings folder to make the change. Check the folder with the command above.
+
+### The settings file is invalid and couldn't be backed up
+
+`pause` found a broken settings file and couldn't save a copy of it, so it left the file alone rather than lose it. While the file is broken, every tool refuses anyway. Fix the cause in the message (usually a full disk) and run `pause` again.
+
+### Unknown tool
+
+You named a tool that `settings tool` can't switch. The tools you can switch are `create_draft`, `move_message`, and `set_flags`.
+
+### Trash and Spam are always blocked and can't be unblocked
+
+That's a fixed rule. See [move](configuration.md#move) for the full list of always-blocked names.
 
 ### bridge-mail-mcp is paused by the user
 
@@ -104,6 +172,18 @@ This is a fixed rule and can't be turned off. Move the message yourself in Proto
 
 The folder is in your `move.blocked_folders` setting. Remove it with `settings unblock-folder` if you want to allow it.
 
+### Folder names can't contain control characters
+
+The assistant sent a folder name with an invisible control character, such as a line break. Nothing was moved. This can mean an email tried to trick the assistant. Ask it to pick the folder from `list_folders` again.
+
+### Unknown argument. Use mark_as_read
+
+The assistant misspelled the `mark_as_read` option, for example as `markAsRead`. Nothing was read or changed. It should try again with the exact name.
+
+### Tool arguments must be an object of named values
+
+The assistant's MCP client sent the tool's inputs in the wrong shape. Nothing happened. If it keeps happening, the client may not follow the MCP standard; try another client or report it.
+
 ### Only \Seen and \Flagged can be changed
 
 The assistant asked to set some other flag. bridge-mail-mcp only allows marking read or unread and flagged or unflagged.
@@ -123,6 +203,22 @@ The message was moved or deleted (by you, in Proton Mail) since the assistant li
 ### This mail server can't move messages without deleting them, so moving is turned off
 
 The server didn't advertise the IMAP MOVE feature. bridge-mail-mcp never deletes mail, so it won't move messages any other way. Proton Mail Bridge supports MOVE, so this should only happen with a different mail server.
+
+### Give at least one flag to add or remove
+
+The assistant called `set_flags` without saying what to change. It should try again with a flag.
+
+### mark_as_read must be true or false
+
+The assistant sent something other than `true` or `false` for `mark_as_read`. Nothing was read or changed. It should try again.
+
+### limit must be a whole number
+
+The assistant sent a limit that isn't a number. Numbers that are too big or too small are adjusted automatically; only the wrong kind of value is refused.
+
+### There is no tool named
+
+The assistant tried a tool that doesn't exist, such as a delete or send tool. bridge-mail-mcp has no such tools.
 
 ### Reply and forward can't be combined
 

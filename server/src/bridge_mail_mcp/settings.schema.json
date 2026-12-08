@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/duaneoca/bridge-mail-mcp/blob/main/shared/settings.schema.json",
+  "title": "bridge-mail-mcp settings",
+  "description": "Contract between the Python server and every settings writer. Anything not allowed here makes the file invalid, and an invalid file makes every tool refuse.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "kill_switch", "profile"],
+  "properties": {
+    "_about": {
+      "description": "A note for people reading the file. Ignored by bridge-mail-mcp. Settings writers fill it in with a pointer to the configuration docs.",
+      "type": "string",
+      "maxLength": 1000
+    },
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "kill_switch": {
+      "type": "boolean"
+    },
+    "profile": {
+      "enum": ["read_only", "organize", "custom"]
+    },
+    "tools": {
+      "description": "Per-tool switches, used only by the custom profile. A missing entry means off.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create_draft": { "type": "boolean" },
+        "move_message": { "type": "boolean" },
+        "set_flags": { "type": "boolean" },
+        "download_attachment": {
+          "description": "Reserved. Accepted but has no effect, and dropped the next time settings are saved, until the tool ships.",
+          "type": "boolean"
+        }
+      }
+    },
+    "account": {
+      "$ref": "#/$defs/account"
+    },
+    "move": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "blocked_folders": {
+          "description": "Extra folders the assistant may not move mail into. Trash and Spam are always blocked.",
+          "type": "array",
+          "maxItems": 200,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        }
+      }
+    },
+    "activity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "include_subjects": { "type": "boolean" }
+      }
+    },
+    "attachments": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "download_dir": {
+          "description": "Reserved for the attachment download tool.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      }
+    }
+  },
+  "$defs": {
+    "account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bridge_user", "imap_host", "imap_port", "imap_security", "keychain_service"],
+      "properties": {
+        "bridge_user": {
+          "description": "No control characters, including line breaks.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 320
+        },
+        "imap_host": {
+          "description": "Must be this Mac, so the Bridge password never leaves it.",
+          "enum": ["127.0.0.1", "::1"]
+        },
+        "imap_port": {
+          "description": "A whole number written without a decimal point.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "imap_security": {
+          "enum": ["starttls", "ssl"]
+        },
+        "keychain_service": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+        }
+      }
+    }
+  }
+}

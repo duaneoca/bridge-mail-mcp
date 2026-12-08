@@ -64,7 +64,7 @@ Returns what the assistant may do right now, so it can explain its limits to you
 }
 ```
 
-`blocked_folders` lists Trash and Spam plus any folders in your `move.blocked_folders` setting. When paused, this tool refuses like every other tool.
+`blocked_folders` lists Trash and Spam plus any folders in your `move.blocked_folders` setting. When paused, or when the settings file is missing or has a problem, this tool refuses like every other tool.
 
 ## `list_folders`
 
@@ -233,8 +233,9 @@ Moves messages from one folder to another.
 
 **Refused when:**
 
-- The destination is Trash or Spam, matched by the folder's role or by name, ignoring case
-- The destination is in your `move.blocked_folders` setting
+- The destination is Trash or Spam, matched by the folder's role or by name anywhere in its path, ignoring case
+- The destination is in your `move.blocked_folders` setting, or inside a folder that is
+- The destination name contains a control character, such as a line break
 - The mail server can't move messages without deleting them
 - More than 100 messages, or messages from more than one folder
 

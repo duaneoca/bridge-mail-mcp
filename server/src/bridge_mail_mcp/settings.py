@@ -1,0 +1,513 @@
+"""Load, validate, and save settings.json.
+
+Fail closed (hard rule 5): if the file is missing, unreadable, or invalid,
+the settings come back locked and every tool refuses. Nothing from a bad
+file is trusted to grant access. The `account` block is kept when that block
+on its own is valid, only so `pause` can write a clean file that keeps the
+connection details. It grants nothing, because a locked server runs no tool.
+
+Every writer validates before saving, holds the settings lock while it reads
+and writes, and writes atomically.
+"""
+
+import fcntl
+import json
+import os
+import re
+import tempfile
+import threading
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
+from importlib import resources
+from pathlib import Path
+from typing import Any, Final, Literal, cast
+
+from jsonschema import Draft202012Validator, validators
+
+Profile = Literal["read_only", "organize", "custom"]
+ImapSecurity = Literal["starttls", "ssl"]
+LockReason = Literal["missing", "invalid"]
+
+SCHEMA_VERSION: Final = 1
+MAX_SETTINGS_BYTES: Final = 64 * 1024
+DEFAULT_KEYCHAIN_SERVICE: Final = "bridge_mail_mcp"
+DEFAULT_DOWNLOAD_DIR: Final = "~/Downloads/BridgeMailMCP"
+MAX_NESTING: Final = 8
+# JSON has no comments, so every saved file starts with this note instead.
+# It is ignored on load; a hand-edited note is harmless.
+ABOUT: Final = (
+    "Settings for bridge-mail-mcp. Every setting is explained at "
+    "https://github.com/duaneoca/bridge-mail-mcp/blob/main/docs/configuration.md "
+    "Edit with care: if this file has any mistake, every tool refuses until it is fixed. "
+    "To change settings safely, use: bridge-mail-mcp settings"
+)
+LOCK_FILE_NAME: Final = ".settings.lock"
+_MAX_PROBLEM_CHARS: Final = 200
+# Tools the schema reserves but that haven't shipped. Their switches are
+# ignored on load, so a hand-edited `true` can't arm a tool in a later release.
+RESERVED_TOOLS: Final = frozenset({"download_attachment"})
+_KEYCHAIN_SERVICE: Final = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+_CONTROL_CHARACTER: Final = re.compile(r"[\x00-\x1f\x7f]")
+
+
+@dataclass(frozen=True)
+class Account:
+    bridge_user: str
+    imap_host: str
+    imap_port: int
+    imap_security: ImapSecurity
+    keychain_service: str = DEFAULT_KEYCHAIN_SERVICE
+
+
+@dataclass(frozen=True)
+class Settings:
+    kill_switch: bool = False
+    profile: Profile = "read_only"
+    enabled_tools: frozenset[str] = frozenset()
+    account: Account | None = None
+    blocked_folders: tuple[str, ...] = ()
+    include_subjects: bool = False
+    download_dir: str = DEFAULT_DOWNLOAD_DIR
+    # Set only by load() when the file is missing or bad. Never read from or
+    # written to the file. A locked server refuses every tool.
+    locked: LockReason | None = None
+
+
+DEFAULT_SETTINGS: Final = Settings()
+
+
+@dataclass(frozen=True)
+class LoadedSettings:
+    """The settings the server should act on, and why, if they aren't the file's."""
+
+    settings: Settings
+    problem: str | None = None
+    missing: bool = False
+
+    def __post_init__(self) -> None:
+        # Fail closed by construction: a problem always comes with a lock, and
+        # a lock always comes with a problem.
+        if (self.problem is None) != (self.settings.locked is None):
+            raise ValueError("LoadedSettings must be locked exactly when there is a problem")
+
+    @property
+    def valid(self) -> bool:
+        return self.problem is None
+
+
+class SettingsError(Exception):
+    """A settings file couldn't be saved. The message is shown to the user."""
+
+
+def _load_schema() -> dict[str, Any]:
+    text = resources.files("bridge_mail_mcp").joinpath("settings.schema.json").read_text("utf-8")
+    return cast(dict[str, Any], json.loads(text))
+
+
+def _is_strict_integer(_checker: Any, instance: Any) -> bool:
+    # JSON Schema counts 1143.0 as an integer. Settings never hold fractions,
+    # so a number written with a decimal point or exponent is the wrong type.
+    return isinstance(instance, int) and not isinstance(instance, bool)
+
+
+_StrictValidator: Final = validators.extend(  # type: ignore[no-untyped-call]
+    Draft202012Validator,
+    type_checker=Draft202012Validator.TYPE_CHECKER.redefine("integer", _is_strict_integer),
+)
+SCHEMA: Final = _load_schema()
+_VALIDATOR: Final = _StrictValidator(SCHEMA)
+_ACCOUNT_VALIDATOR: Final = _StrictValidator({"$defs": SCHEMA["$defs"], "$ref": "#/$defs/account"})
+
+
+class _DuplicateKeyError(ValueError):
+    def __init__(self, key: str) -> None:
+        super().__init__(f"the setting {_shorten(key)!r} appears more than once")
+        self.key = key
+
+
+def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise _DuplicateKeyError(key)
+        result[key] = value
+    return result
+
+
+def _reject_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not allowed")
+
+
+def _duplicate_location(text: str, key: str) -> str:
+    """Where a duplicated setting name is written, as precisely as the text allows.
+
+    With exactly two places it names the second. With more (the same name can
+    be used in different sections) it lists them all, so it never points at
+    the wrong one. If the name was written with escapes, it says nothing.
+    """
+    pattern = re.compile(re.escape(json.dumps(key)) + r"\s*:")
+    lines = [text.count("\n", 0, match.start()) + 1 for match in pattern.finditer(text)]
+    if len(lines) < 2:  # noqa: PLR2004 - a duplicate means at least two
+        return ""
+    if len(lines) == 2:  # noqa: PLR2004
+        return f" (again on line {lines[1]})"
+    shown = ", ".join(str(line) for line in lines[:MAX_PROBLEMS_SHOWN])
+    more = ", and more" if len(lines) > MAX_PROBLEMS_SHOWN else ""
+    return f" (it's written on lines {shown}{more})"
+
+
+def parse_json(text: str) -> Any:
+    """Parse JSON strictly: no duplicate keys, no NaN or Infinity.
+
+    Raises ValueError with a message that says where the problem is.
+    """
+    try:
+        return json.loads(
+            text, object_pairs_hook=_reject_duplicate_keys, parse_constant=_reject_constant
+        )
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"line {exc.lineno}, column {exc.colno}: {exc.msg}") from exc
+    except _DuplicateKeyError as exc:
+        raise ValueError(f"{exc}{_duplicate_location(text, exc.key)}") from exc
+    except ValueError as exc:
+        if "integer string conversion" in str(exc):
+            raise ValueError("a number in the file is far too long") from exc
+        raise
+
+
+def nesting_depth(document: Any) -> int:
+    """How deeply objects and arrays nest. Iterative, so it can't overflow the stack."""
+    deepest = 0
+    pending: list[tuple[Any, int]] = [(document, 0)]
+    while pending:
+        value, depth = pending.pop()
+        if isinstance(value, Mapping):
+            children: Any = value.values()
+        elif isinstance(value, list):
+            children = value
+        else:
+            continue
+        deepest = max(deepest, depth + 1)
+        pending.extend((child, depth + 1) for child in children)
+    return deepest
+
+
+def _shorten(message: str) -> str:
+    if len(message) > _MAX_PROBLEM_CHARS:
+        return message[:_MAX_PROBLEM_CHARS] + "..."
+    return message
+
+
+def _account_text_problem(account: Mapping[str, Any]) -> str | None:
+    """Checks the schema's regex dialect can't express exactly."""
+    if _CONTROL_CHARACTER.search(account["bridge_user"]):
+        return "account.bridge_user: contains a control character or line break"
+    if not _KEYCHAIN_SERVICE.fullmatch(account["keychain_service"]):
+        return "account.keychain_service: use 1 to 64 letters, digits, dots, dashes, or underscores"
+    return None
+
+
+_PLAIN_TYPES: Final = {
+    "boolean": "true or false, without quotes",
+    "integer": "a whole number, without quotes or a decimal point",
+    "string": "text in double quotes",
+    "object": "a section in { }",
+    "array": "a list in [ ]",
+}
+MAX_PROBLEMS_SHOWN: Final = 5
+MAX_MESSAGE_CHARS: Final = 1500
+
+
+def _show_value(value: Any) -> str:
+    # ASCII escapes, so no control, bidi, or unpaired surrogate character from
+    # the file reaches a terminal or log as itself.
+    return _shorten(json.dumps(value))
+
+
+def safe_message(text: str) -> str:
+    """Escape anything unprintable (except line breaks) and cap the length.
+
+    Problem messages can echo text from the settings file. This keeps them
+    encodable, keeps terminal control and bidi characters out, and keeps a
+    hostile file from producing a huge log line.
+    """
+    escaped = "".join(
+        char
+        if char == "\n" or char.isprintable()
+        else char.encode("unicode_escape").decode("ascii")
+        for char in text
+    )
+    if len(escaped) > MAX_MESSAGE_CHARS:
+        return escaped[:MAX_MESSAGE_CHARS] + "..."
+    return escaped
+
+
+def _plain_error(error: Any) -> str:  # noqa: PLR0911 - one wording per rule
+    """Say what a schema error means in words someone editing the file will follow."""
+    rule, expected, value = error.validator, error.validator_value, error.instance
+    if rule == "additionalProperties":
+        known = error.schema.get("properties", {})
+        extras = sorted(key for key in value if key not in known)
+        names = ", ".join(repr(_shorten(key)) for key in extras[:MAX_PROBLEMS_SHOWN])
+        if len(extras) > MAX_PROBLEMS_SHOWN:
+            names += f", and {len(extras) - MAX_PROBLEMS_SHOWN} more"
+        noun = "setting" if len(extras) == 1 else "settings"
+        return f"unknown {noun} {names}. Check the spelling against docs/configuration.md"
+    if rule == "required":
+        missing = [repr(key) for key in expected if key not in value]
+        noun = "setting" if len(missing) == 1 else "settings"
+        return f"missing the required {noun} {', '.join(missing)}"
+    if rule == "type":
+        return f"should be {_PLAIN_TYPES.get(expected, expected)}, but is {_show_value(value)}"
+    if rule == "enum":
+        choices = ", ".join(json.dumps(choice) for choice in expected)
+        return f"should be one of {choices}, but is {_show_value(value)}"
+    if rule == "const":
+        return f"should be {json.dumps(expected)}, but is {_show_value(value)}"
+    if rule in ("minimum", "maximum"):
+        low, high = error.schema.get("minimum"), error.schema.get("maximum")
+        return f"should be from {low} to {high}, but is {_show_value(value)}"
+    if rule in ("minLength", "maxLength"):
+        return f"should be 1 to {_max_length(error)} characters long"
+    if rule == "maxItems":
+        return f"has more than {expected} entries"
+    if rule == "uniqueItems":
+        return "lists the same entry more than once"
+    if rule == "pattern":
+        # The value isn't echoed: someone who misreads this field might have
+        # pasted a password into it, and these messages go to the log.
+        return (
+            "has characters that aren't allowed. Use letters, digits, dots, dashes, or underscores"
+        )
+    return _shorten(error.message)
+
+
+def _max_length(error: Any) -> Any:
+    return error.schema.get("maxLength", "the allowed number of")
+
+
+def _path_order(error: Any) -> list[tuple[int, int, str]]:
+    # List positions sort as numbers, so item 2 comes before item 10.
+    return [(1, part, "") if isinstance(part, int) else (0, 0, str(part)) for part in error.path]
+
+
+def _where(error: Any) -> str:
+    return ".".join(str(part) for part in error.absolute_path)
+
+
+def validation_problems(document: Any) -> list[str]:
+    """Every reason the document is invalid, in plain language. Empty if valid."""
+    if nesting_depth(document) > MAX_NESTING:
+        return ["the settings file is nested too deeply"]
+    errors = sorted(_VALIDATOR.iter_errors(document), key=_path_order)
+    problems: list[str] = []
+    seen: set[str] = set()
+    for error in errors:
+        where = _where(error)
+        text = _plain_error(error)
+        problem = f"{where}: {text}" if where else text
+        if problem not in seen:  # one "required" error arrives per missing key
+            seen.add(problem)
+            problems.append(problem)
+    account_has_errors = any(e.absolute_path and e.absolute_path[0] == "account" for e in errors)
+    if isinstance(document, Mapping) and "account" in document and not account_has_errors:
+        text_problem = _account_text_problem(document["account"])
+        if text_problem is not None:
+            problems.append(text_problem)
+    return problems
+
+
+def validation_problem(document: Any) -> str | None:
+    """Every reason the document is invalid as one message, or None if it is valid."""
+    problems = validation_problems(document)
+    if not problems:
+        return None
+    if len(problems) == 1:
+        return safe_message(problems[0])
+    shown = problems[:MAX_PROBLEMS_SHOWN]
+    lines = [f"{len(problems)} problems:", *(f"- {problem}" for problem in shown)]
+    if len(problems) > len(shown):
+        lines.append(f"- and {len(problems) - len(shown)} more")
+    return safe_message("\n".join(lines))
+
+
+def _account_problem(raw: Any) -> bool:
+    if nesting_depth(raw) > MAX_NESTING:
+        return True
+    if any(True for _ in _ACCOUNT_VALIDATOR.iter_errors(raw)):
+        return True
+    return _account_text_problem(raw) is not None
+
+
+def _account_from(document: Any) -> Account | None:
+    if not isinstance(document, Mapping):
+        return None
+    raw = document.get("account")
+    if raw is None or _account_problem(raw):
+        return None
+    return Account(
+        bridge_user=raw["bridge_user"],
+        imap_host=raw["imap_host"],
+        imap_port=raw["imap_port"],
+        imap_security=raw["imap_security"],
+        keychain_service=raw["keychain_service"],
+    )
+
+
+def from_document(document: Mapping[str, Any]) -> Settings:
+    """Build Settings from a document that has already passed validation."""
+    tools = document.get("tools", {})
+    return Settings(
+        kill_switch=document["kill_switch"],
+        profile=document["profile"],
+        enabled_tools=frozenset(
+            name for name, on in tools.items() if on and name not in RESERVED_TOOLS
+        ),
+        account=_account_from(document),
+        blocked_folders=tuple(document.get("move", {}).get("blocked_folders", [])),
+        include_subjects=document.get("activity", {}).get("include_subjects", False),
+        download_dir=document.get("attachments", {}).get("download_dir", DEFAULT_DOWNLOAD_DIR),
+    )
+
+
+def to_document(settings: Settings) -> dict[str, Any]:
+    """Turn Settings into the JSON document written to disk."""
+    document: dict[str, Any] = {
+        "_about": ABOUT,
+        "schema_version": SCHEMA_VERSION,
+        "kill_switch": settings.kill_switch,
+        "profile": settings.profile,
+        "tools": {name: True for name in sorted(settings.enabled_tools)},
+    }
+    if settings.account is not None:
+        document["account"] = {
+            "bridge_user": settings.account.bridge_user,
+            "imap_host": settings.account.imap_host,
+            "imap_port": settings.account.imap_port,
+            "imap_security": settings.account.imap_security,
+            "keychain_service": settings.account.keychain_service,
+        }
+    document["move"] = {"blocked_folders": list(settings.blocked_folders)}
+    document["activity"] = {"include_subjects": settings.include_subjects}
+    document["attachments"] = {"download_dir": settings.download_dir}
+    return document
+
+
+def _fail_closed(problem: str, document: Any = None) -> LoadedSettings:
+    try:
+        account = _account_from(document)
+    except Exception:  # noqa: BLE001 - an account we can't check is no account
+        account = None
+    fallback = replace(DEFAULT_SETTINGS, account=account, locked="invalid")
+    return LoadedSettings(settings=fallback, problem=safe_message(problem))
+
+
+def _read(path: Path) -> bytes | LoadedSettings:
+    """The file's bytes, or the locked result if it can't be read."""
+    try:
+        with path.open("rb") as handle:
+            return handle.read(MAX_SETTINGS_BYTES + 1)
+    except FileNotFoundError:
+        return LoadedSettings(
+            settings=replace(DEFAULT_SETTINGS, locked="missing"),
+            problem="the settings file doesn't exist yet. Run: bridge-mail-mcp setup",
+            missing=True,
+        )
+    except OSError as exc:
+        return _fail_closed(f"the settings file can't be read ({exc.strerror or 'unknown error'})")
+
+
+def _parse(raw: bytes) -> LoadedSettings:
+    """Turn the file's bytes into settings. Never raises; any problem locks."""
+    if len(raw) > MAX_SETTINGS_BYTES:
+        return _fail_closed(f"the settings file is larger than {MAX_SETTINGS_BYTES} bytes")
+    try:
+        document = parse_json(raw.decode("utf-8"))
+    except UnicodeDecodeError:
+        return _fail_closed("the settings file isn't UTF-8 text")
+    except RecursionError:
+        return _fail_closed("the settings file is nested too deeply")
+    except ValueError as exc:
+        return _fail_closed(f"the settings file isn't valid JSON: {exc}")
+    try:
+        problem = validation_problem(document)
+        if problem is None:
+            return LoadedSettings(settings=from_document(document))
+    except Exception as exc:  # noqa: BLE001 - fail closed on anything unexpected
+        problem = f"the settings file couldn't be checked ({type(exc).__name__})"
+    return _fail_closed(problem, document)
+
+
+def load(path: Path) -> LoadedSettings:
+    """Read settings from `path`. Never raises; any problem locks."""
+    raw = _read(path)
+    if isinstance(raw, LoadedSettings):
+        return raw
+    return _parse(raw)
+
+
+@contextmanager
+def settings_lock(path: Path) -> Iterator[None]:
+    """Hold the writers' lock for `path` so read-modify-write edits don't interleave.
+
+    Every settings writer (the CLI now, the menu bar app later) takes this
+    exclusive lock around its load and save. The server only reads, and needs
+    no lock because saves replace the file atomically.
+    """
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path.with_name(LOCK_FILE_NAME), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def save(path: Path, settings: Settings) -> None:
+    """Validate and write settings atomically, readable only by the user."""
+    document = to_document(settings)
+    problem = validation_problem(document)
+    if problem is not None:
+        raise SettingsError(f"Not saved, because the result would be invalid.\n{problem}")
+    text = json.dumps(document, indent=2) + "\n"
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=".settings.", suffix=".tmp")
+    temp_path = Path(temp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        temp_path.chmod(0o600)
+        temp_path.replace(path)
+    except BaseException:
+        temp_path.unlink(missing_ok=True)
+        raise
+
+
+@dataclass
+class SettingsStore:
+    """Settings for a running server, reloaded whenever the file changes.
+
+    `current()` is called at the start of every tool call (hard rule 4). It
+    reads the file (64 KB at most) every time and re-parses only when the
+    bytes differ, so no timestamp quirk can leave stale settings in force.
+    """
+
+    path: Path
+    _loaded: LoadedSettings | None = field(default=None, init=False)
+    _raw: bytes | None = field(default=None, init=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
+
+    def current(self) -> LoadedSettings:
+        with self._lock:
+            raw = _read(self.path)
+            if isinstance(raw, LoadedSettings):
+                self._loaded = None
+                self._raw = None
+                return raw
+            if self._loaded is None or raw != self._raw:
+                self._loaded = _parse(raw)
+                self._raw = raw
+            return self._loaded

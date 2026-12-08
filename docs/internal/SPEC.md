@@ -79,8 +79,15 @@ Everything lives in `~/Library/Application Support/BridgeMailMCP/`. The environm
 Rules:
 
 - Every writer writes `settings.json` atomically (write to a temp file in the same folder, then rename).
-- The server reloads settings when the file's modification time changes, checked at the start of every tool call.
-- Both sides validate against `shared/settings.schema.json`. The server treats a validation failure as read-only and logs why. Writers refuse to save an invalid file.
+- Every writer holds an exclusive `flock` on `.settings.lock` in the data folder around its read, change, and save, so two writers can't overwrite each other's edits. The server only reads and takes no lock.
+- At the start of every tool call the server reads the file (64 KB at most) and re-parses it when the bytes differ from the last read. It doesn't rely on modification times, which can miss an edit.
+- Both sides validate against `shared/settings.schema.json`. The server treats a validation failure as locked (every tool refuses) and logs why. Writers refuse to save an invalid file. Problem messages are plain language and name where each problem is: a line and column for JSON syntax, the line of the second copy for a duplicate key, and the setting path (such as `account.imap_port`) for schema problems. Up to five are listed, and up to five unknown names per section. They can echo values from the file, so they are shown only in the terminal and `server.log`, never in a tool result. Before a message leaves the settings module, unprintable, control, and bidi characters are escaped and it is capped at 1,500 characters. The value of `keychain_service` is never echoed, in case a password was pasted there. The Python package carries a copy of the schema, and a test fails if the two differ.
+- Parsing is strict: files over 64 KB, non-UTF-8 text, duplicate keys, `NaN` or `Infinity`, nesting deeper than 8 levels, unknown keys, and wrong types (`1` for `true`, `"1143"` or `1143.0` for a port) all make the file invalid. Integers must be written without a decimal point or exponent. `bridge_user` may not contain control characters, and `keychain_service` must match its pattern exactly, with no trailing newline.
+- A missing, unreadable, or invalid file locks the server: every tool refuses, including `get_permissions`, and nothing from the file is trusted. A missing file refuses with "bridge-mail-mcp isn't set up yet, so every tool refuses. The user can run: bridge-mail-mcp setup". A bad file refuses with "bridge-mail-mcp's settings file has a problem, so every tool refuses until it's fixed. The user can see why with: bridge-mail-mcp settings show". The lock is checked before the kill switch. The guard logs the reason to `server.log` and records each refusal in `activity.db`. Loading never raises; any unexpected error while checking the file also locks. See `decisions/0008-lock-on-bad-settings.md`.
+- The only thing read from an invalid file is the `account` block, if that block on its own is valid, so `pause` can write a clean file without losing the connection details. It grants nothing, because a locked server runs no tool.
+- `_about` is a string of up to 1,000 characters for human readers. The server ignores it. Python writers set it to a fixed note pointing to `docs/configuration.md`, because JSON has no comments.
+- Only `setup` and `pause` create a settings file. Other settings commands, including `resume`, refuse when the file is missing, so no edit can turn a locked server into a working one by accident.
+- Settings commands refuse to edit an invalid file, except `pause`. It copies the invalid file to a new `settings.json.invalid-<time>` (mode 0600, never overwriting an earlier copy), then atomically replaces the original with a valid, paused, read-only file that keeps a valid account block. It tells the user which account it kept and that every other setting was reset to the defaults. If the copy fails, it changes nothing and says so. Every command reports write failures as a plain message, never a traceback.
 - The data folder must never be one the user connects to an AI as a working folder. The install guide and threat model say so.
 
 ### Command line
@@ -94,7 +101,7 @@ The `bridge-mail-mcp` command is the M1 user interface and stays available after
 | `setup --repin` | Replaces the pinned certificate after the user confirms the new fingerprint |
 | `check` | Reports settings, Keychain, pin, and Bridge reachability in plain language, one `OK` or fix per line |
 | `client-config` | Prints the MCP client config snippet with this install's absolute command path |
-| `settings show` | Prints the effective settings, and why if they resolved to read-only |
+| `settings show` | Prints the effective settings, or why every tool is refusing if the file is missing or invalid |
 | `settings profile <read_only\|organize\|custom>` | Sets the profile |
 | `settings tool <name> <on\|off>` | Sets a per-tool toggle for the custom profile. Refuses tools that don't exist or haven't shipped |
 | `settings block-folder <name>` / `settings unblock-folder <name>` | Edits `move.blocked_folders`. Trash and Spam can't be unblocked |
@@ -105,6 +112,7 @@ The `bridge-mail-mcp` command is the M1 user interface and stays available after
 
 ```json
 {
+  "_about": "Settings for bridge-mail-mcp. Every setting is explained at https://github.com/duaneoca/bridge-mail-mcp/blob/main/docs/configuration.md Edit with care: if this file has any mistake, every tool refuses until it is fixed. To change settings safely, use: bridge-mail-mcp settings",
   "schema_version": 1,
   "kill_switch": false,
   "profile": "read_only",
@@ -133,7 +141,7 @@ The `bridge-mail-mcp` command is the M1 user interface and stays available after
 }
 ```
 
-`profile` is one of `read_only`, `organize`, or `custom`. With `custom`, per-tool booleans under `tools` decide, and a missing entry means off. Profile definitions are in section 5. `imap_security` is `starttls` (Bridge's default) or `ssl`. `imap_host` must be a loopback address (`127.0.0.1`, `::1`, or `localhost`); anything else fails validation, so the password is never sent off the Mac. Trash and Spam are always blocked and do not need to appear in `blocked_folders`. M3 adds a `remote` block; `schema_version` changes when it does.
+`profile` is one of `read_only`, `organize`, or `custom`. With `custom`, per-tool booleans under `tools` decide, and a missing entry means off. Profile definitions are in section 5. `imap_security` is `starttls` (Bridge's default) or `ssl`. `imap_host` must be a loopback address (`127.0.0.1` or `::1`). Host names, including `localhost`, fail validation because a resolver or hosts file could point them elsewhere, so the password is never sent off the Mac. Trash and Spam are always blocked and do not need to appear in `blocked_folders`. M3 adds a `remote` block; `schema_version` changes when it does.
 
 ## 4. Tools
 
@@ -163,7 +171,7 @@ There is no delete tool and no general send tool. These are not disabled; they d
 - Remote images and external links in HTML are never fetched.
 - `read_message` and `read_thread` fetch with `BODY.PEEK`, so reading alone never marks a message as read (a peek).
 - Read tools select folders with IMAP `EXAMINE` (read-only), so a peek can't change mailbox state even by accident.
-- Both take `mark_as_read` (default `false`). It must be a JSON boolean; any other type is refused, never coerced.
+- Both take `mark_as_read` (default `false`). It must be a JSON boolean; any other type is refused, never coerced. Near spellings such as `markAsRead` are refused, not ignored. The guard passes the exact argument object the handler receives, refuses arguments that aren't an object, and refuses argument names a tool doesn't declare.
 - Permissions depend on the tool **and its arguments**. The guard asks `policy.required_permissions(tool, args)` before the handler runs. For `read_message` or `read_thread` with `mark_as_read: true`, that adds `set_flags`. If any required permission is missing, the call is refused with no IMAP command sent: "Marking as read isn't allowed by the current profile. Read without mark_as_read to peek." The kill switch takes precedence over this message.
 - Marking is a separate, explicit `UID STORE +FLAGS (\Seen)` through the same code path as `set_flags`, issued after the fetch. It never works by switching from `BODY.PEEK` to `BODY[]`.
 - Settings are checked again immediately before the STORE. If the kill switch went on or permission was removed in between, the content is returned and nothing is marked.
@@ -172,7 +180,7 @@ There is no delete tool and no general send tool. These are not disabled; they d
 - Tool descriptions tell the assistant to peek by default and use `mark_as_read` only when the user asks.
 - `create_draft` accepts any recipient, because a draft does nothing until a person sends it. The result tells the assistant to tell the user where the draft is. Forwarding quotes the original inline; forwarding attachments is deferred past M1.
 - `move_message` uses IMAP `UID MOVE` only. If the server does not advertise the MOVE capability, the tool refuses. It never falls back to copy plus delete.
-- `move_message` resolves the destination by IMAP special-use attribute (`\Trash`, `\Junk`) and by name, case-insensitively. A match against either is rejected. The user can add folders to `blocked_folders` but cannot remove Trash or Spam.
+- `move_message` resolves the destination by IMAP special-use attribute (`\Trash`, `\Junk`) and by name. Names are compared after Unicode compatibility folding and case folding, against the whole name and every segment of its path (split on `/` or `.`): Trash, Spam, Junk, Bin, Deleted, Deleted Items, Deleted Messages, Junk Email, Junk E-mail. A match against any of them is rejected. Names with control characters are rejected. The user can add folders to `blocked_folders` but cannot remove these, and a blocked folder also blocks every folder inside it. The policy checks the decoded name and special-use attributes of the folder's own LIST entry, never the raw text the assistant sent, and the IMAP layer sends the re-encoding of that exact LIST entry.
 - In Bridge, folders under `Labels/` are labels. Moving a message into one adds the label rather than moving the message. `docs/tools.md` explains this.
 - `set_flags` rejects `\Deleted`, `\Draft`, and any custom keyword.
 - Every rejection returns a plain-language reason the assistant can relay ("Moving to Trash or Spam is disabled in bridge-mail-mcp").
@@ -183,11 +191,13 @@ There is no delete tool and no general send tool. These are not disabled; they d
 |---|---|
 | `read_only` (default) | get_permissions, list_folders, list_recent, search, read_message, read_thread |
 | `organize` | read_only plus create_draft, move_message, set_flags |
-| `custom` | read_only plus the tools switched on under `tools`. Cannot enable tools that don't exist. `download_attachment: true` is valid in the file but has no effect until the tool ships, so it can't make the file invalid |
+| `custom` | read_only plus the tools switched on under `tools`. Cannot enable tools that don't exist. `download_attachment: true` is valid in the file but has no effect until the tool ships, so it can't make the file invalid. It is ignored on load and dropped on the next save, so it can't arm the tool in a later release |
 
 Kill switch on: every tool, including `get_permissions`, returns "bridge-mail-mcp is paused by the user."
 
-The heartbeat loop checks the settings file's modification time every 2 seconds. When the set of allowed tools changes, the server sends an MCP `tools/list_changed` notification. Clients may not refresh mid-session, so call-time checks are the real enforcement.
+Settings missing, unreadable, or invalid: every tool, including `get_permissions`, refuses with the messages in section 3. No profile applies.
+
+The heartbeat loop reads the settings file every 2 seconds. When the set of allowed tools changes, the server sends an MCP `tools/list_changed` notification. Clients may not refresh mid-session, so call-time checks are the real enforcement.
 
 ## 6. Security model
 
@@ -222,6 +232,7 @@ The log never stores message bodies or attachment contents. Subjects are off by 
 
 - Green: heartbeat fresh, Bridge reachable, cert valid
 - Yellow: read-only or paused, or a call was rejected in the last few minutes
+- Red also covers a locked server: settings missing (not set up) or invalid, so every tool refuses
 - Red: no heartbeat (MCP client closed or server crashed), Bridge unreachable, or cert mismatch
 
 ### Window
@@ -252,7 +263,7 @@ The log never stores message bodies or attachment contents. Subjects are off by 
 
 - **Unit (Python):** settings parsing and fail-closed behavior, profile resolution, move blocking, flag filtering, MIME and header decoding, HTML to text, threading, draft building
 - **Integration (Python, CI):** GreenMail in Docker with Trash, Spam, and Drafts folders. Covers every tool, every rejection path, and draft creation
-- **Security invariants (Python, CI):** every tool passes through the guard; no delete or expunge route exists; random and corrupt settings are never more permissive than read-only; a canary password and body never reach logs, the activity log, or error text; prompt-injection fixtures always come back inside the untrusted block; hostile MIME never crashes or hangs the server
+- **Security invariants (Python, CI):** every tool passes through the guard; no delete or expunge route exists; random and corrupt settings make every tool refuse; a canary password and body never reach logs, the activity log, or error text; prompt-injection fixtures always come back inside the untrusted block; hostile MIME never crashes or hangs the server
 - **Static checks (CI):** ruff with security rules, mypy strict, dependency audit, runtime license check (no GPL family), secret scanning, CodeQL
 - **Unit (Swift):** settings read/write and schema validation, config merge (including a config with other servers and odd formatting), status derivation from heartbeat
 - **Docs (CI):** markdown lint, link check, tool list in `docs/tools.md` matches registered tools, changelog updated
@@ -275,6 +286,7 @@ CI cannot run Bridge. The docs state what CI covers and what the manual checklis
 | Remote access | M3: HTTP on loopback, tunnel, OAuth resource server, any OIDC provider | `decisions/0006-remote-access.md` |
 | Subjects in activity log | Off by default | this section |
 | HTML to text and dependency licenses | Python's built-in HTML parser; runtime dependencies permissive or MPL-2.0 only | `decisions/0007-html-to-text-and-licenses.md` |
+| Bad or missing settings | Every tool refuses, rather than falling back to read-only | `decisions/0008-lock-on-bad-settings.md` |
 
 ### Open
 
@@ -283,7 +295,7 @@ CI cannot run Bridge. The docs state what CI covers and what the manual checklis
 | Send to self | Build or skip | Allowlist of the user's own addresses, enforced in Python, off by default. Lets the assistant email the user a summary |
 | Minimum macOS | 14 or 15 | Affects SwiftUI APIs available. Decide in M2 |
 | Remote OAuth client registration | Pre-registered client or dynamic client registration | Decide in M3. Pre-registered is a smaller surface; some clients require dynamic registration |
-| Optional high-risk tools | Never, or later behind a hardware-gated tier | Not for v1. Some users may want delete or send. If built: enabling them requires settings signed by the app with a Secure Enclave key that needs Touch ID, and the server falls back to read-only on a missing or bad signature, so a hand-edited file or a computer-use click cannot turn them on. Delete would mean move to Trash, never EXPUNGE; send would have an allowlist, a daily cap, and a delayed send the user can cancel. Possibly a separate install option so default installs never contain the code. Does not address the Bridge password exposure in section 6 |
+| Optional high-risk tools | Never, or later behind a hardware-gated tier | Not for v1. Some users may want delete or send. If built: enabling them requires settings signed by the app with a Secure Enclave key that needs Touch ID, and the server refuses every tool on a missing or bad signature, so a hand-edited file or a computer-use click cannot turn them on. Delete would mean move to Trash, never EXPUNGE; send would have an allowlist, a daily cap, and a delayed send the user can cancel. Possibly a separate install option so default installs never contain the code. Does not address the Bridge password exposure in section 6 |
 
 ## 12. Documentation set
 

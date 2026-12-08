@@ -10,7 +10,7 @@ Settings, profiles, policy, MIME decoding, HTML to text, threading, and draft bu
 
 Coverage gates, enforced in CI (coverage is opt-in locally, so partial runs aren't failed by the gate):
 
-- 100% branch coverage on `settings.py`, `policy.py`, and the guard in `server.py` (the per-module check is added with those modules in M1 steps 3 and 8)
+- 100% branch coverage on `settings.py` and `policy.py` (enforced since step 3), and on the guard in `server.py` (added in step 8)
 - 90% line coverage overall
 
 ### Integration tests (`server/tests/integration/`, marker `integration`)
@@ -34,14 +34,17 @@ These protect the hard rules in CLAUDE.md. A failure here blocks a merge with no
 |---|---|
 | Every registered tool is wrapped by the guard | 4 |
 | The IMAP wrapper exposes no method that deletes, expunges, or sets `\Deleted`; a source scan finds `EXPUNGE` and `\Deleted` only in rejection lists | 1 |
-| Property-based (Hypothesis): random, truncated, and corrupt settings files never resolve to more than read-only | 5 |
-| A missing or invalid settings file resolves to read-only, not to the last good settings | 5, 6 |
+| Property-based (Hypothesis): random bytes, random JSON, plausible but wrong documents, and truncated files make every tool refuse, never enable an unshipped tool, and a valid `kill_switch: true` refuses everything. Valid documents with zero or one mutation are judged by a hand-written validity check (not the code under test): only those it calls valid may allow any tool, and the test asserts both kinds occur (`tests/security/test_settings_fail_closed.py`) | 5 |
+| Hostile nesting inside otherwise valid JSON locks the server, and `pause` and `settings show` still work | 5 |
+| A missing or invalid settings file makes every tool refuse, and never serves the last good settings. `LoadedSettings` can't be built with a problem and no lock | 5, 6 |
+| No settings command except `pause` creates a file, so none can unlock a missing-file server | 5 |
+| The guard logs the settings problem to `server.log` only, never in a tool result, because it can echo file content (added with the guard in step 8) | 5, 9 |
 | Canary: a known fake password and a known body string go through a full GreenMail run and never appear in `server.log`, `activity.db`, or any error text | 7 |
 | A pin mismatch or missing pin stops the connection before LOGIN | 8 |
 | Prompt-injection fixtures always come back inside the untrusted block and never change settings or behavior | 9 |
 | Hostile MIME (bad encodings, huge headers, deep nesting, malformed boundaries) never crashes or hangs the server (Hypothesis, with timeouts) | 9 |
 | `imap_host` values that aren't loopback fail validation | 7 |
-| `mark_as_read: true` is refused with zero IMAP commands under `read_only`, under `custom` without `set_flags`, and with missing or invalid settings; the kill switch message wins over the permission message | 4, 5 |
+| `mark_as_read: true` is refused with zero IMAP commands under `read_only`, under `custom` without `set_flags`, and with missing or invalid settings; the settings-problem message wins over the kill switch, which wins over the permission message | 4, 5 |
 | `mark_as_read` rejects non-boolean values such as `"true"` and `1` | 5 |
 | Peeks select folders with EXAMINE and fetch with BODY.PEEK; marking uses the same STORE path as `set_flags` | 4 |
 | A kill switch turned on between fetch and STORE results in nothing marked | 5 |

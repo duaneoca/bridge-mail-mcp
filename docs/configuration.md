@@ -31,7 +31,11 @@ You can also edit the file in a plain text editor. If you use TextEdit, turn off
 
 ## If the file is missing or broken
 
-bridge-mail-mcp **fails closed**. If the settings file is missing, can't be read, or has a mistake in it, the server runs **read-only** and logs the reason. `uv run bridge-mail-mcp check` shows what's wrong.
+bridge-mail-mcp **fails closed**. If the settings file is missing, can't be read, or has any mistake in it, **every tool refuses**, so the assistant gets no mail at all, and the server logs the reason. Nothing in a broken file is trusted, not even settings that look correct. The assistant is told the settings have a problem, and `uv run bridge-mail-mcp settings show` lists what's wrong, with the line number or setting name for each problem. See [troubleshooting](troubleshooting.md#bridge-mail-mcps-settings-file-has-a-problem-so-every-tool-refuses-until-its-fixed) for how to read it.
+
+The settings commands won't edit a broken file, so they can't make it worse. The exception is `pause`: it saves a copy of the broken file (named `settings.json.invalid-` plus the date and time) and then replaces it with a new, paused, read-only file. It keeps your `account` section if that section on its own is correct, so you don't have to run setup again. It resets everything else to the defaults (read-only profile, no tool switches, no blocked folders, subjects off) and tells you so. Copy any settings you want back from the saved copy, or set them again with the `settings` commands, then run `resume`. `pause` works with a broken file as long as the settings folder can be written to. If it can't save the copy, it changes nothing and tells you why.
+
+The file must be strict JSON: no duplicate settings, `true` and `false` rather than `1` and `0`, whole numbers without quotes or a decimal point (`1143`, not `"1143"` or `1143.0`), and no settings that aren't listed on this page.
 
 ## Profiles
 
@@ -63,6 +67,7 @@ cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp resume
 
 | Setting | Default | What it does |
 |---|---|---|
+| `_about` | a note pointing to this page | A note for people reading the file. bridge-mail-mcp ignores it, so you can change it, as long as it stays text of up to 1,000 characters. JSON doesn't allow comments, so this is where the file explains itself. The `settings` commands and `pause` rewrite it each time they save. |
 | `schema_version` | `1` | Version of the settings format. Don't change it. |
 | `kill_switch` | `false` | `true` pauses every tool. |
 | `profile` | `"read_only"` | `read_only`, `organize`, or `custom`. See [profiles](#profiles). |
@@ -76,7 +81,7 @@ Used only when `profile` is `custom`. Each entry is `true` (allowed) or `false` 
 | `tools.create_draft` | `false` | Write drafts, replies, and forwards |
 | `tools.move_message` | `false` | Move messages between folders |
 | `tools.set_flags` | `false` | Mark messages read, unread, flagged, or unflagged, including the `mark_as_read` option when reading |
-| `tools.download_attachment` | `false` | Not available yet. The file accepts `true` but it has no effect until the tool ships. The `settings tool` command refuses to switch it on. |
+| `tools.download_attachment` | `false` | Not available yet. The file accepts `true` but it has no effect, and it is dropped the next time settings are saved, so you'll switch it on again once the tool ships. The `settings tool` command refuses to switch it on. |
 
 ### `account`
 
@@ -84,8 +89,8 @@ Used only when `profile` is `custom`. Each entry is `true` (allowed) or `false` 
 
 | Setting | Default | What it does |
 |---|---|---|
-| `account.bridge_user` | none | Your Bridge IMAP username |
-| `account.imap_host` | `"127.0.0.1"` | Where Bridge listens. Only loopback addresses are accepted. |
+| `account.bridge_user` | none | Your Bridge IMAP username. Up to 320 characters, on one line. |
+| `account.imap_host` | `"127.0.0.1"` | Where Bridge listens. Only `"127.0.0.1"` or `"::1"` (this Mac) is accepted. Names such as `localhost` aren't, because a name could point somewhere else. |
 | `account.imap_port` | `1143` | Bridge's IMAP port |
 | `account.imap_security` | `"starttls"` | `starttls` or `ssl`. Must match the security setting Bridge shows. |
 | `account.keychain_service` | `"bridge_mail_mcp"` | Name of the Keychain entry holding the Bridge password |
@@ -96,9 +101,9 @@ The Bridge password is never in this file. It is in your Mac's Keychain. To chan
 
 | Setting | Default | What it does |
 |---|---|---|
-| `move.blocked_folders` | `[]` | Extra folders the assistant may not move mail into, matched by name, ignoring case |
+| `move.blocked_folders` | `[]` | Extra folders the assistant may not move mail into, matched by name, ignoring case. Folders inside a blocked folder are blocked too. Up to 200 folders, each up to 512 characters. |
 
-Trash and Spam are always blocked, whether or not they're listed. You can't unblock them.
+Trash and Spam are always blocked, whether or not they're listed. You can't unblock them. So are folders named Junk, Bin, Deleted, Deleted Items, Deleted Messages, Junk Email, or Junk E-mail, including any folder with one of those names anywhere in its path, such as `Folders/Trash` or `Trash/Old`. Case doesn't matter.
 
 ### `activity`
 
@@ -116,6 +121,7 @@ Trash and Spam are always blocked, whether or not they're listed. You can't unbl
 
 ```json
 {
+  "_about": "Settings for bridge-mail-mcp. Every setting is explained at https://github.com/duaneoca/bridge-mail-mcp/blob/main/docs/configuration.md Edit with care: if this file has any mistake, every tool refuses until it is fixed. To change settings safely, use: bridge-mail-mcp settings",
   "schema_version": 1,
   "kill_switch": false,
   "profile": "organize",
