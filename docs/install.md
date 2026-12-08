@@ -95,9 +95,10 @@ OK    Keychain password
 OK    Pinned certificate
 OK    Bridge reachable
 OK    Certificate matches the pin
+OK    Bridge accepts the login
 ```
 
-A line that starts with `FIX` says what to do. The [troubleshooting guide](troubleshooting.md#setup-and-connection) has more detail on each message. `check` never logs in to Bridge and never reads your password.
+A line that starts with `FIX` says what to do. The [troubleshooting guide](troubleshooting.md#setup-and-connection) has more detail on each message. `check` logs in to Bridge once and logs straight out, to prove the password works. It reads the password from the Keychain only for that, and sends it only after Bridge's certificate matches the pin.
 
 ## Step 6: add it to your AI app
 

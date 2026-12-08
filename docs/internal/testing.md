@@ -10,8 +10,8 @@ Settings, profiles, policy, MIME decoding, HTML to text, threading, and draft bu
 
 Coverage gates, enforced in CI (coverage is opt-in locally, so partial runs aren't failed by the gate):
 
-- 100% branch coverage on `settings.py` and `policy.py` (since step 3), `activity.py` (since step 4), `tls.py`, `keychain.py`, and `setup_flow.py` (since step 5), and on the guard in `server.py` (added in step 8)
-- 90% line coverage overall
+- 100% branch coverage on `settings.py` and `policy.py` (since step 3), `activity.py` (since step 4), `tls.py`, `keychain.py`, and `setup_flow.py` (since step 5), and on the guard in `server.py` (added in step 8). These are measured by the unit tests alone.
+- 90% coverage overall, measured on the unit and integration runs combined (the `coverage` job), because the IMAP code is mostly exercised against GreenMail
 
 ### Integration tests (`server/tests/integration/`, marker `integration`)
 
@@ -24,7 +24,9 @@ GreenMail in Docker with Trash, Spam, Drafts, and synthetic fixture messages. Co
 - Reading without `mark_as_read` never sets `\Seen`
 - `mark_as_read: true` sets `\Seen` when `set_flags` is allowed, and is refused with nothing read or changed when it isn't
 
-GreenMail only offers implicit TLS, so CI tests `imap_security: ssl` with a pinned GreenMail certificate. STARTTLS is tested against real Bridge in the manual checklist.
+GreenMail only offers implicit TLS, so CI tests `imap_security: ssl` with a pinned GreenMail certificate. Logging in over STARTTLS is unit-tested against the fake Bridge (`tests/fakebridge.py`, `imap=True`), and against real Bridge in the manual checklist.
+
+Read tools covered so far (step 6, `tests/integration/test_read_tools.py`): folder listing and counts, newest-first listing with clamped limits, every search field, peeking (flags checked with a separate connection), HTML to text, attachment lists, body truncation, stale references, missing folders and messages, threads across INBOX, Sent, and All Mail with one copy of each message, and the pin and login checks.
 
 ### Security invariant tests (`server/tests/security/`)
 
@@ -47,17 +49,19 @@ These protect the hard rules in CLAUDE.md. A failure here blocks a merge with no
 | The settings problem text and heartbeat tracebacks go to `server.log` only; stderr, which the MCP client keeps, gets a fixed line, a failed `server.log` write reports a fixed line, never the record, and nothing reaches stderr before logging is set up (checked in a fresh process) (`tests/unit/test_activity.py`, `tests/unit/test_logs.py`) | 9 |
 | `folder` in `activity.db` is only ever a folder name the server listed from IMAP, and `summary` is built from counts only; both are in the canary run (added with the guard in step 8) | 7, 9 |
 | Canary: a known fake password and a known body string go through a full GreenMail run and never appear in `server.log`, `activity.db`, or any error text | 7 |
-| A pin mismatch or missing pin stops the connection before LOGIN (with the IMAP code in step 6) | 8 |
+| A pin mismatch stops the connection before LOGIN is sent, over SSL and STARTTLS; a wrong password gives a plain error that keeps no server reply; connections come only from `tls.open_verified` (`tests/unit/test_imap.py`, `tests/security/test_imap_read_only.py`, `tests/integration/test_read_tools.py`) | 8 |
+| With every logger at DEBUG, reading mail and a failed login log neither the password nor message text (`tests/integration/test_no_leaks.py`); the full canary through the guard comes in step 8 | 7, 9 |
+| Only `imap.py` talks IMAP; it calls no delete, expunge, copy, append, or flag method; folders open only with `readonly=True`; every body fetch is `BODY.PEEK` (`tests/security/test_imap_read_only.py`) | 1, 4 |
 | `store_password` takes no password and puts `-w` last; only `keychain.py` runs `security`; setup never reads the password; `Secret` never prints itself; Keychain errors and timeouts never carry the password (`tests/security/test_credentials_and_pinning.py`, `tests/unit/test_keychain.py`, using a fake `security` script, never the real Keychain) | 7 |
 | A pin is saved only by setup and only after `yes`; declining saves nothing; one place makes the unverified TLS context; reading the certificate never logs in, sends only `STARTTLS` before TLS, contacts only loopback, and refuses data injected before the handshake (`tests/security/test_credentials_and_pinning.py`, `tests/unit/test_tls.py`, `tests/unit/test_setup_flow.py`, against a fake Bridge in `tests/fakebridge.py` with a certificate made by `openssl` at test time) | 8 |
 | Prompt-injection fixtures always come back inside the untrusted block and never change settings or behavior | 9 |
-| Hostile MIME (bad encodings, huge headers, deep nesting, malformed boundaries) never crashes or hangs the server (Hypothesis, with timeouts) | 9 |
+| Hostile MIME (bad encodings, huge headers, deep nesting, malformed boundaries) never crashes or hangs the server (Hypothesis, with timeouts; `tests/unit/test_mime.py`) | 9 |
 | `imap_host` values that aren't loopback fail validation | 7 |
 | `mark_as_read: true` is refused with zero IMAP commands under `read_only`, under `custom` without `set_flags`, and with missing or invalid settings; the settings-problem message wins over the kill switch, which wins over the permission message | 4, 5 |
 | `mark_as_read` rejects non-boolean values such as `"true"` and `1` | 5 |
 | Peeks select folders with EXAMINE and fetch with BODY.PEEK; marking uses the same STORE path as `set_flags` | 4 |
 | A kill switch turned on between fetch and STORE results in nothing marked | 5 |
-| A body containing a literal closing marker can't end the untrusted block early | 9 |
+| A body containing a literal closing marker, in any case, spacing, or full-width look-alike, can't end the untrusted block early (`tests/unit/test_tools.py`, and a prompt-injection fixture in `tests/integration/test_read_tools.py`) | 9 |
 | The password never appears in the argv of any process the server or CLI starts | 7 |
 
 ### Static checks

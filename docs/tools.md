@@ -137,6 +137,8 @@ Finds messages in one folder. Every input is optional; the ones you give are com
 
 **Returns:** the same message list as `list_recent`, plus `total_matches`, the number of matches before the limit was applied.
 
+Text inputs can be up to 500 characters and can't contain control characters such as line breaks. Dates must be real dates written `YYYY-MM-DD`.
+
 ## `read_message`
 
 Reads one message. Peeks by default, so the message stays unread.
@@ -146,7 +148,7 @@ Reads one message. Peeks by default, so the message stays unread.
 | Name | Type | Default | Notes |
 |---|---|---|---|
 | `ref` | message reference | | Required |
-| `max_body_chars` | number | `20000` | Longer bodies are cut off, and `body_truncated` is `true` |
+| `max_body_chars` | number | `20000` | 1 to 100000. Longer bodies are cut off, and `body_truncated` is `true` |
 | `mark_as_read` | true or false | `false` | `true` also marks the message read. Needs `set_flags` permission |
 
 **Returns:**
@@ -173,11 +175,11 @@ Reads one message. Peeks by default, so the message stays unread.
 }
 ```
 
-HTML email is converted to plain text. `marked_read` is `true` only when `mark_as_read` was used and marking succeeded.
+HTML email is converted to plain text: scripts, styles, and images are dropped, and a link shows its text with the address in brackets. Nothing is loaded. A message larger than 32 MB is read only up to 32 MB, and `body_truncated` is `true`. `marked_read` is `true` only when `mark_as_read` was used and marking succeeded.
 
 ## `read_thread`
 
-Reads every message in a conversation, oldest first. It finds related messages in the message's own folder, in Sent, and in All Mail.
+Reads every message in a conversation, oldest first. It finds related messages in the message's own folder, in Sent, and in All Mail, and returns each message once, preferring the copy in the message's own folder. If the conversation has more messages than `limit`, it returns the newest ones and says so in `note`.
 
 **Inputs:**
 
@@ -185,7 +187,7 @@ Reads every message in a conversation, oldest first. It finds related messages i
 |---|---|---|---|
 | `ref` | message reference | | Any message in the conversation |
 | `limit` | number | `50` | 1 to 200 |
-| `max_body_chars` | number | `5000` | Per message |
+| `max_body_chars` | number | `5000` | Per message, 1 to 100000 |
 | `mark_as_read` | true or false | `false` | `true` also marks every returned message read. Needs `set_flags` permission |
 
 **Returns:** `{ "messages": [ ... ] }`, each item shaped like a `read_message` result, with its own `marked_read`. When some messages couldn't be marked, the result also has a `note` saying which.

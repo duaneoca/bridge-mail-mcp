@@ -1,0 +1,17 @@
+# GreenMail, a fake mail server, for the integration tests. Synthetic data only.
+# Start: docker compose -f server/tests/docker-compose.yml up -d
+services:
+  greenmail:
+    image: greenmail/standalone:2.1.8
+    environment:
+      # Auth stays on (the image's default turns it off), so login failures can be tested.
+      GREENMAIL_OPTS: >-
+        -Dgreenmail.setup.test.all
+        -Dgreenmail.hostname=0.0.0.0
+        -Dgreenmail.tls.keystore.file=/home/greenmail/greenmail.p12
+        -Dgreenmail.tls.keystore.password=changeit
+        -Dgreenmail.users=tester:greenmail-test-only@example.test
+        -Dgreenmail.users.login=email
+    ports:
+      - "127.0.0.1:3993:3993"
+      - "127.0.0.1:8080:8080"

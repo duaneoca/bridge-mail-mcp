@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 
-from bridge_mail_mcp import keychain, paths, tls
+from bridge_mail_mcp import imap, keychain, paths, tls
 from bridge_mail_mcp.settings import (
     DEFAULT_KEYCHAIN_SERVICE,
     DEFAULT_SETTINGS,
@@ -332,6 +332,7 @@ def check(console: Console, settings_path: Path, pin_path: Path) -> bool:
 
 def _check_account(account: Account, pin_path: Path) -> list[Result]:
     results: list[Result] = []
+    stored = False
     try:
         stored = keychain.has_password(account.keychain_service, account.bridge_user)
     except keychain.KeychainError as exc:
@@ -352,14 +353,28 @@ def _check_account(account: Account, pin_path: Path) -> list[Result]:
         results.append(("Bridge reachable", False, str(exc)))
         return results
     results.append(("Bridge reachable", True, None))
-    if pinned is not None:
-        try:
-            tls.verify_pin(der, pinned)
-        except tls.PinMismatchError as exc:
-            results.append(("Certificate matches the pin", False, str(exc)))
-        else:
-            results.append(("Certificate matches the pin", True, None))
+    if pinned is None:
+        return results
+    try:
+        tls.verify_pin(der, pinned)
+    except tls.PinMismatchError as exc:
+        results.append(("Certificate matches the pin", False, str(exc)))
+        return results
+    results.append(("Certificate matches the pin", True, None))
+    if stored:
+        results.append(_check_login(account, pinned))
     return results
+
+
+def _check_login(account: Account, pinned: bytes) -> Result:
+    """Log in and out again. The password goes only to the pinned Bridge."""
+    name = "Bridge accepts the login"
+    try:
+        password = keychain.read_password(account.keychain_service, account.bridge_user)
+        imap.Mailbox.connect(account, pinned, password).close()
+    except (keychain.KeychainError, tls.TlsError, imap.ImapError) as exc:
+        return (name, False, str(exc))
+    return (name, True, None)
 
 
 def command_path() -> Path:

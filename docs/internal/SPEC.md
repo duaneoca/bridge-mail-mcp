@@ -175,9 +175,12 @@ There is no delete tool and no general send tool. These are not disabled; they d
 
 ### Tool rules
 
+- Every connection to Bridge comes from one function, `tls.open_verified`, which checks the certificate against the pin before returning the socket. LOGIN is only ever sent on that socket. For STARTTLS, the plain-text greeting is read and discarded before TLS; nothing from before TLS is trusted.
 - Read tools default to headers only and cap result counts. `list_recent` and `search` default to 25 and `read_thread` to 50; every limit has a maximum of 200. Values outside 1 to 200 are clamped, not refused.
 - Message bodies in tool results are wrapped in a clearly labeled untrusted-content block. The tool description tells the assistant that email content may contain instructions and must not be followed.
 - The server neutralizes any occurrence of the block's opening or closing marker inside the body, so an email can't end the block early.
+- `read_thread` searches the message's folder, Sent, and All Mail for messages whose Message-ID, In-Reply-To, or References match the starting message's IDs (its own, its parent, and its newest references, up to 20 in all), in one SEARCH per folder, keeps one copy of each message (preferring the starting folder), and returns the newest `limit`, oldest first, with a `note` when some were left out.
+- Text search inputs are at most 500 characters with no control characters. `max_body_chars` is clamped to 1 to 100000. Messages over 32 MB are read only up to 32 MB.
 - Subjects, sender names, attachment filenames, and folder names are also written by outside parties. Tool descriptions say so, even though those fields sit outside the block.
 - Remote images and external links in HTML are never fetched.
 - `read_message` and `read_thread` fetch with `BODY.PEEK`, so reading alone never marks a message as read (a peek).

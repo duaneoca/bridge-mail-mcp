@@ -5,9 +5,11 @@ The pin is the check (decision 0004):
 
 - `setup` reads the certificate with `fetch_certificate`, shows its SHA-256
   fingerprint, and saves it with `save_pin` only after the user types yes.
-- At connect time, the certificate Bridge presents must equal the pinned one
-  byte for byte (`verify_pin`) before the password is sent. A missing pin or a
-  mismatch stops the connection. Nothing here ever falls back to unverified TLS.
+- At connect time, `open_verified` is the only way to get a connection to
+  Bridge. It checks that the certificate Bridge presents equals the pinned one
+  byte for byte before returning the socket, so nothing (the password above
+  all) can be sent before the check. A missing pin or a mismatch stops the
+  connection. Nothing here ever falls back to unverified TLS.
 
 Reading the certificate never logs in and never sends a password. Only
 loopback addresses are contacted.
@@ -82,12 +84,12 @@ def fingerprint(der: bytes) -> str:
     return ":".join(digest[i : i + 2] for i in range(0, len(digest), 2))
 
 
-def client_context() -> ssl.SSLContext:
+def _client_context() -> ssl.SSLContext:
     """A TLS context for talking to Bridge.
 
     It doesn't validate the certificate chain or host name, because Bridge's
-    certificate is self-signed for 127.0.0.1. Callers must call `verify_pin`
-    on the peer certificate before sending anything secret.
+    certificate is self-signed for 127.0.0.1. `open_verified` checks the pin
+    before anyone can send on the connection.
     """
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname = False
@@ -185,6 +187,44 @@ def _deadline(sock: socket.socket, seconds: float) -> Iterator[threading.Event]:
         watch.close()
 
 
+def _handshake(
+    host: str, port: int, security: Security, timeout: float, total: float
+) -> ssl.SSLSocket:
+    """Connect to a loopback address and complete TLS. The caller closes the socket.
+
+    Sends nothing but STARTTLS (when asked for) before TLS. Raises
+    BridgeUnreachableError, with the whole exchange limited to `total` seconds.
+    """
+    _require_loopback(host)
+    expired = threading.Event()
+    plain: socket.socket | None = None
+    try:
+        plain = socket.create_connection((host, port), timeout=timeout)
+        with _deadline(plain, total) as expired:
+            if security == "starttls":
+                _start_tls(plain)
+            secure = _client_context().wrap_socket(plain)
+    except (TlsError, OSError, ssl.SSLError) as exc:
+        if plain is not None:
+            plain.close()
+        if expired.is_set():
+            raise _unreachable(host, port, "no answer in time") from exc
+        if isinstance(exc, TlsError):
+            raise
+        raise _unreachable(host, port, _reason(exc)) from exc
+    if expired.is_set():  # the deadline passed just as the handshake finished
+        secure.close()
+        raise _unreachable(host, port, "no answer in time")
+    return secure
+
+
+def _peer_certificate(secure: ssl.SSLSocket) -> bytes:
+    der = secure.getpeercert(binary_form=True)
+    if not der:
+        raise BridgeUnreachableError("Bridge didn't present a certificate")
+    return der
+
+
 def fetch_certificate(
     host: str,
     port: int,
@@ -196,26 +236,32 @@ def fetch_certificate(
 
     Never logs in. Gives up after `total` seconds. Raises BridgeUnreachableError.
     """
-    _require_loopback(host)
-    expired = threading.Event()
+    with _handshake(host, port, security, timeout, total) as secure:
+        return _peer_certificate(secure)
+
+
+def open_verified(
+    host: str,
+    port: int,
+    security: Security,
+    pinned: bytes,
+    *,
+    timeout: float = CONNECT_TIMEOUT,
+    total: float = TOTAL_TIMEOUT,
+) -> ssl.SSLSocket:
+    """A TLS connection to Bridge whose certificate matches the pin.
+
+    The certificate is checked before the socket is returned, so nothing can
+    be sent to an unverified peer. For STARTTLS, Bridge's plain-text greeting
+    has already been read. Raises BridgeUnreachableError or PinMismatchError.
+    """
+    secure = _handshake(host, port, security, timeout, total)
     try:
-        with (
-            socket.create_connection((host, port), timeout=timeout) as plain,
-            _deadline(plain, total) as expired,
-        ):
-            if security == "starttls":
-                _start_tls(plain)
-            with client_context().wrap_socket(plain) as secure:
-                der = secure.getpeercert(binary_form=True)
-    except (TlsError, OSError, ssl.SSLError) as exc:
-        if expired.is_set():
-            raise _unreachable(host, port, "no answer in time") from exc
-        if isinstance(exc, TlsError):
-            raise
-        raise _unreachable(host, port, _reason(exc)) from exc
-    if not der:
-        raise BridgeUnreachableError("Bridge didn't present a certificate")
-    return der
+        verify_pin(_peer_certificate(secure), pinned)
+    except BaseException:
+        secure.close()
+        raise
+    return secure
 
 
 def _unreachable(host: str, port: int, reason: str) -> BridgeUnreachableError:

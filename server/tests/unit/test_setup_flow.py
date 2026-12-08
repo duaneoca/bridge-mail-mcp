@@ -44,6 +44,9 @@ class FakeKeychain:
     def has_password(self, service: str, account: str) -> bool:
         return self.stored
 
+    def read_password(self, service: str, account: str) -> keychain.Secret:
+        return keychain.Secret("fake-bridge-pw")  # gitleaks:allow - synthetic
+
     def store_password(self, service: str, account: str) -> None:
         self.store_calls.append((service, account))
         self.stored = True
@@ -53,6 +56,7 @@ class FakeKeychain:
 def keys(monkeypatch: pytest.MonkeyPatch) -> FakeKeychain:
     fake = FakeKeychain()
     monkeypatch.setattr(keychain, "has_password", fake.has_password)
+    monkeypatch.setattr(keychain, "read_password", fake.read_password)
     monkeypatch.setattr(keychain, "store_password", fake.store_password)
     return fake
 
@@ -415,7 +419,7 @@ def test_check_all_ok(
     settings_file, pin = files
     keys.stored = True
     tls.save_pin(pin, bridge_cert.der)
-    with FakeBridge(bridge_cert, "starttls") as bridge:
+    with FakeBridge(bridge_cert, "starttls", imap=True) as bridge:
         save(settings_file, replace(DEFAULT_SETTINGS, account=account(bridge.port)))
         script = Script()
         assert setup_flow.check(script.console, settings_file, pin) is True
@@ -425,7 +429,35 @@ def test_check_all_ok(
         "OK    Pinned certificate",
         "OK    Bridge reachable",
         "OK    Certificate matches the pin",
+        "OK    Bridge accepts the login",
     ]
+    assert [line.split()[1] for line in bridge.after_tls][-1] == b"LOGOUT"
+
+
+def test_check_without_a_password_skips_the_login(
+    files: tuple[Path, Path], keys: FakeKeychain, bridge_cert: BridgeCertificate
+) -> None:
+    settings_file, pin = files
+    tls.save_pin(pin, bridge_cert.der)
+    with FakeBridge(bridge_cert, "starttls", imap=True) as bridge:
+        save(settings_file, replace(DEFAULT_SETTINGS, account=account(bridge.port)))
+        script = Script()
+        assert setup_flow.check(script.console, settings_file, pin) is False
+    assert script.said[-1] == "OK    Certificate matches the pin"
+    assert bridge.after_tls == []
+
+
+def test_check_reports_a_rejected_login(
+    files: tuple[Path, Path], keys: FakeKeychain, bridge_cert: BridgeCertificate
+) -> None:
+    settings_file, pin = files
+    keys.stored = True
+    tls.save_pin(pin, bridge_cert.der)
+    with FakeBridge(bridge_cert, "starttls", imap=True, accept_login=False) as bridge:
+        save(settings_file, replace(DEFAULT_SETTINGS, account=account(bridge.port)))
+        script = Script()
+        assert setup_flow.check(script.console, settings_file, pin) is False
+    assert script.said[-1].startswith("FIX   Bridge accepts the login: Bridge rejected")
 
 
 def test_check_paused_is_ok_with_a_note(
@@ -434,7 +466,7 @@ def test_check_paused_is_ok_with_a_note(
     settings_file, pin = files
     keys.stored = True
     tls.save_pin(pin, bridge_cert.der)
-    with FakeBridge(bridge_cert, "starttls") as bridge:
+    with FakeBridge(bridge_cert, "starttls", imap=True) as bridge:
         save(
             settings_file,
             replace(DEFAULT_SETTINGS, kill_switch=True, account=account(bridge.port)),
