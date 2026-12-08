@@ -44,6 +44,8 @@ When the kill switch is on, every tool refuses.
 
 To read and mark as read in one step, the assistant passes `mark_as_read: true`. Marking a message read changes your mailbox, so it needs the same permission as `set_flags` (the `organize` profile, or `custom` with `set_flags` switched on). Without that permission, the whole request is refused and nothing is read or changed.
 
+Only the messages actually returned are marked, and each one says whether it was. If marking fails partway, for example because the connection dropped, the assistant still gets the content, and the messages that weren't marked show `"marked_read": false` with a note.
+
 The assistant is told to peek unless you ask it to mark messages read, so summarizing your inbox doesn't clear your unread mail.
 
 ## `get_permissions`
@@ -171,7 +173,7 @@ Reads one message. Peeks by default, so the message stays unread.
 }
 ```
 
-HTML email is converted to plain text. `marked_read` is `true` only when `mark_as_read` was used.
+HTML email is converted to plain text. `marked_read` is `true` only when `mark_as_read` was used and marking succeeded.
 
 ## `read_thread`
 
@@ -186,7 +188,7 @@ Reads every message in a conversation, oldest first. It finds related messages i
 | `max_body_chars` | number | `5000` | Per message |
 | `mark_as_read` | true or false | `false` | `true` also marks every returned message read. Needs `set_flags` permission |
 
-**Returns:** `{ "messages": [ ... ], "marked_read": false }`, each item shaped like a `read_message` result.
+**Returns:** `{ "messages": [ ... ] }`, each item shaped like a `read_message` result, with its own `marked_read`. When some messages couldn't be marked, the result also has a `note` saying which.
 
 ## `create_draft`
 

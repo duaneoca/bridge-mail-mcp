@@ -16,4 +16,4 @@ Status: accepted, 2026-12-07
 ## Consequences
 
 - `mime.py` owns HTML to text, including dropping scripts, styles, and images, and keeping link text without following links. It is covered by the hostile MIME fuzz tests.
-- Adding a dependency means checking its license and its own dependencies' licenses. The `audit` CI job enforces the rule for everything installed at run time.
+- Adding a dependency means checking its license and its own dependencies' licenses. The `audit` CI job checks every runtime Python dependency in the locked macOS resolution against an allowlist, so an unknown or missing license fails too. It does not cover the Python interpreter or other files bundled in the M4 DMG; M4 adds that.

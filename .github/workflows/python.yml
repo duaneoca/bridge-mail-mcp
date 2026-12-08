@@ -6,6 +6,10 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Weekly, so a new advisory against a locked dependency is seen even when the repo is quiet.
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -44,10 +48,11 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run pytest
+      - run: uv run pytest --cov=bridge_mail_mcp --cov-branch --cov-report=term-missing
 
   audit:
-    runs-on: ubuntu-latest
+    # macOS, so the audit sees the same dependency resolution that ships.
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,7 +64,9 @@ jobs:
         run: |
           uv export --locked --no-dev --no-emit-project --format requirements-txt > "$RUNNER_TEMP/requirements.txt"
           uv run --locked pip-audit --strict --disable-pip -r "$RUNNER_TEMP/requirements.txt"
-      - name: No GPL-family licenses in runtime dependencies
+      - name: Runtime dependency licenses are on the allowlist
+        # Allowlist, not denylist: an unknown or missing license fails. See decision 0007.
         run: |
-          uv sync --locked --no-dev
-          uv run --no-sync --with pip-licenses pip-licenses --partial-match --fail-on "GPL;Affero"
+          uv sync --locked --no-dev --group licenses
+          uv run --no-sync pip-licenses --partial-match \
+            --allow-only "MIT;BSD;Apache;ISC;PSF;Python Software Foundation;MPL-2.0;Mozilla Public License 2.0"

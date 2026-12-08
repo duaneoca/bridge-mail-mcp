@@ -28,10 +28,20 @@ jobs:
           persist-credentials: false
       - name: No em or en dashes in docs
         run: |
-          if grep -rn --include='*.md' -P '\x{2014}|\x{2013}' . ; then
+          # Fixed-string match on the literal U+2014 and U+2013 characters (printf
+          # octal escapes), so no regex engine or locale can change the result.
+          # grep exits 0 on a match, 1 on no match, and 2 on error; only 1 passes.
+          set +e
+          grep -rnF --include='*.md' -e "$(printf '\342\200\224')" -e "$(printf '\342\200\223')" .
+          rc=$?
+          set -e
+          if [ "$rc" -eq 1 ]; then exit 0; fi
+          if [ "$rc" -eq 0 ]; then
             echo "Use plain punctuation instead of em or en dashes (see CLAUDE.md)."
-            exit 1
+          else
+            echo "The dash check itself failed (grep exit $rc)."
           fi
+          exit 1
 
   links:
     runs-on: ubuntu-latest
@@ -69,7 +79,7 @@ jobs:
             echo "Labeled no-changelog; skipping."
             exit 0
           fi
-          if git diff --name-only "$BASE_SHA" "$HEAD_SHA" | grep -qx 'CHANGELOG.md'; then
+          if git diff --name-only "$BASE_SHA...$HEAD_SHA" | grep -qx 'CHANGELOG.md'; then
             echo "CHANGELOG.md updated."
           else
             echo "Add a line under Unreleased in CHANGELOG.md, or label the PR no-changelog if it changes nothing a user would notice."

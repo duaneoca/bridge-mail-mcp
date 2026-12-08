@@ -75,7 +75,7 @@ Confirm and update these during milestone 1.
 
 ```bash
 # Python server (from the repo root)
-cd server && uv sync && uv run ruff check . && uv run mypy && uv run pytest
+cd server && uv sync && uv run ruff check . && uv run mypy && uv run pytest --cov=bridge_mail_mcp --cov-branch
 
 # Integration tests against a fake IMAP server (GreenMail in Docker), from the repo root
 docker compose -f server/tests/docker-compose.yml up -d

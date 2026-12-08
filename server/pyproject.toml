@@ -14,7 +14,7 @@ dependencies = [
 bridge-mail-mcp = "bridge_mail_mcp.cli:main"
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
@@ -40,7 +40,8 @@ mypy_path = "src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers -m 'not integration' --cov=bridge_mail_mcp --cov-branch --cov-report=term-missing"
+# Coverage is opt-in (CI passes --cov) so partial runs like -m integration aren't failed by the gate.
+addopts = "-ra --strict-markers -m 'not integration'"
 markers = [
   "integration: needs GreenMail running in Docker (docker compose -f server/tests/docker-compose.yml up -d)",
 ]
@@ -63,4 +64,7 @@ dev = [
     "pytest-cov>=7.1.0",
     "ruff>=0.17.6",
     "types-jsonschema>=4.26.0.20261006",
+]
+licenses = [
+    "pip-licenses>=6.0.1",
 ]

@@ -8,9 +8,9 @@ This project reads people's email, so tests carry as much weight as features. Th
 
 Settings, profiles, policy, MIME decoding, HTML to text, threading, and draft building.
 
-Coverage gates, enforced in CI:
+Coverage gates, enforced in CI (coverage is opt-in locally, so partial runs aren't failed by the gate):
 
-- 100% branch coverage on `settings.py`, `policy.py`, and the guard in `server.py`
+- 100% branch coverage on `settings.py`, `policy.py`, and the guard in `server.py` (the per-module check is added with those modules in M1 steps 3 and 8)
 - 90% line coverage overall
 
 ### Integration tests (`server/tests/integration/`, marker `integration`)
@@ -41,6 +41,10 @@ These protect the hard rules in CLAUDE.md. A failure here blocks a merge with no
 | Prompt-injection fixtures always come back inside the untrusted block and never change settings or behavior | 9 |
 | Hostile MIME (bad encodings, huge headers, deep nesting, malformed boundaries) never crashes or hangs the server (Hypothesis, with timeouts) | 9 |
 | `imap_host` values that aren't loopback fail validation | 7 |
+| `mark_as_read: true` is refused with zero IMAP commands under `read_only`, under `custom` without `set_flags`, and with missing or invalid settings; the kill switch message wins over the permission message | 4, 5 |
+| `mark_as_read` rejects non-boolean values such as `"true"` and `1` | 5 |
+| Peeks select folders with EXAMINE and fetch with BODY.PEEK; marking uses the same STORE path as `set_flags` | 4 |
+| A kill switch turned on between fetch and STORE results in nothing marked | 5 |
 | A body containing a literal closing marker can't end the untrusted block early | 9 |
 | The password never appears in the argv of any process the server or CLI starts | 7 |
 
@@ -49,7 +53,8 @@ These protect the hard rules in CLAUDE.md. A failure here blocks a merge with no
 - ruff, including the bandit security rules (`S`)
 - mypy in strict mode
 - `pip-audit` against the locked runtime dependencies
-- License check: CI fails if any runtime dependency has a GPL-family license
+- License check: CI fails if any runtime dependency's license is not on the allowlist (MIT, BSD, Apache, ISC, PSF, MPL-2.0), including unknown or missing licenses
+- Weekly scheduled runs of the audit and a full-history secret scan, so new advisories and newer secret rules are caught while the repo is quiet
 - gitleaks secret scan, in CI and as a pre-commit hook
 - CodeQL
 - Dependabot for Python packages and GitHub Actions. Actions are pinned by commit SHA.
