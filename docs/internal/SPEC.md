@@ -226,7 +226,7 @@ Settings missing, unreadable, or invalid: every tool, including `get_permissions
 
 Full write-up goes in `docs/threat-model.md`. The short version:
 
-- **What the assistant can do at worst (organize profile):** read any mail, write misleading drafts, misfile messages, mark things read. All visible and reversible.
+- **What the assistant can do at worst (organize profile):** read any mail, write misleading drafts, misfile messages, mark things read. Every change is visible and reversible; reading is not, since what the assistant reads goes to the AI provider.
 - **What it cannot do:** send mail, delete mail, move mail to Trash or Spam, change its own permissions.
 - **Scope of these guarantees:** they hold for the MCP path only. They do not hold against an AI that also has a shell, a filesystem MCP, a shared working folder, or computer use on the same macOS user account. Such an AI can edit `settings.json`, run the `bridge-mail-mcp` CLI, click controls in the menu bar app, or read the Bridge password and talk IMAP to Bridge directly, which allows deletion and expunge regardless of what this server offers. The threat model and README state this plainly. The supported setup is that no AI with those capabilities runs under the same user account, or the user accepts this risk knowingly.
 - **Other tools:** an assistant that also has tools able to reach the internet or send messages (web fetch, chat, another mail account) can be tricked by an email into passing mail content on. This server can't prevent that. The README and threat model say so.
@@ -234,7 +234,7 @@ Full write-up goes in `docs/threat-model.md`. The short version:
 - **Prompt injection:** any incoming email can contain text aimed at the assistant. The design assumes this will happen and limits the blast radius rather than trying to detect it. A chained attack (an email tells the assistant to use another tool to change settings or reach Bridge) is covered by the scope statement above.
 - **Settings tampering:** the assistant cannot edit `settings.json` through MCP. Any process running as the user can edit it directly, and the server cannot tell who wrote it. The docs warn against giving an AI file or shell access to the data directory.
 - **Credentials:** Bridge app password in the Keychain, never logged, never returned, never written to a file, never passed on a command line. `setup` writes it by running `security add-generic-password ... -w` with no value, so `security` prompts for it on the terminal and it never appears in any process's arguments. The item's ACL trusts `/usr/bin/security`, so any process running as the user can read it with `security find-generic-password -w` and no prompt. This keeps the password off disk and out of config files. It is not access control against other local processes, and the docs must not describe it as one.
-- **TLS:** the certificate is pinned explicitly, never silently. `bridge-mail-mcp setup` connects to Bridge, shows the certificate's SHA-256 fingerprint, and saves it after the user confirms. The first connection never leaves the computer, but that doesn't prove the peer is Bridge, so setup asks the user to compare the fingerprint with the certificate Bridge exports. At run time the server compares the certificate's fingerprint with the pinned one before sending the password. A mismatch or a missing pin stops the server with a plain-language error. Bridge regenerates its certificate on some upgrades; `bridge-mail-mcp setup --repin` (and later the app) replaces the pin.
+- **TLS:** the certificate is pinned explicitly, never silently. `bridge-mail-mcp setup` connects to Bridge, shows the certificate's SHA-256 fingerprint, and saves it after the user confirms. The first connection never leaves the computer, but that doesn't prove the peer is Bridge, so setup asks the user to compare the fingerprint with the certificate Bridge exports. At run time the server compares the certificate's fingerprint with the pinned one before sending the password. A mismatch or a missing pin makes every tool call fail with a plain-language error, without sending the password. Bridge regenerates its certificate on some upgrades; `bridge-mail-mcp setup --repin` (and later the app) replaces the pin.
 - **Bridge itself:** keeps a decrypted cache on disk. Pointing an AI at it is a trade the user should make knowingly. The README says this plainly.
 - **Remote access (M3):** an internet-reachable endpoint that can read the whole mailbox. OAuth is the boundary. See section 2.
 
@@ -336,6 +336,7 @@ CI cannot run Bridge. The docs state what CI covers and what the manual checklis
 | HTML to text and dependency licenses | Python's built-in HTML parser; runtime dependencies permissive or MPL-2.0 only | `decisions/0007-html-to-text-and-licenses.md` |
 | Bad or missing settings | Every tool refuses, rather than falling back to read-only | `decisions/0008-lock-on-bad-settings.md` |
 | Activity log writes | Written before the tool runs; refuse the call if it can't be written. One heartbeat row per server process | `decisions/0009-log-before-acting.md` |
+| Install screenshots | Text-only steps in 0.1.0; screenshots added in M4 with the app-based guide | `decisions/0010-screenshots-from-m4.md` |
 
 ### Open
 
@@ -351,7 +352,7 @@ CI cannot run Bridge. The docs state what CI covers and what the manual checklis
 User-facing, in `docs/` unless noted:
 
 - `README.md` (repo root): what it does, what it can't do, a 60-second overview, link to install. The threat model summary appears here, not buried
-- `install.md`: from "I have a Mac and a Proton plan" to "my assistant listed my folders," with screenshots of every Bridge and app screen involved
+- `install.md`: from "I have a Mac and a Proton plan" to "my assistant listed my folders," with screenshots of every Bridge and app screen involved (from M4; 0.1.0 is text-only, see `decisions/0010-screenshots-from-m4.md`)
 - `configuration.md`: every setting, its default, and what it changes
 - `tools.md`: every tool, its inputs, its outputs, which profile allows it
 - `threat-model.md`: section 6 expanded
