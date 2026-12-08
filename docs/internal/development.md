@@ -18,6 +18,12 @@ uv run mypy
 uv run pytest
 ```
 
+Coverage is off by default so partial runs work. To run with the same coverage gate as CI:
+
+```bash
+uv run pytest --cov=bridge_mail_mcp --cov-branch --cov-report=term-missing
+```
+
 Integration tests run against GreenMail, a fake mail server, in Docker:
 
 ```bash
@@ -37,6 +43,21 @@ To run the server against a test data folder instead of your real one, set `BRID
 ```bash
 BRIDGE_MAIL_MCP_HOME=/tmp/bmm-dev uv run bridge-mail-mcp check
 ```
+
+## Continuous integration
+
+Every PR and every push to `main` runs these. Where noted, they also run on a schedule.
+
+| Workflow | Jobs | What it checks |
+|---|---|---|
+| `python` | `lint`, `test`, `audit` | ruff, ruff format, mypy strict; unit tests with the coverage gate on macOS; known vulnerabilities and an allowlist of licenses for runtime dependencies (macOS resolution). Also runs weekly |
+| `docs` | `markdown-lint`, `style`, `links`, `changelog` | Markdown lint; no em or en dashes; local links and anchors (external links weekly); `CHANGELOG.md` updated unless the PR is labeled `no-changelog` |
+| `codeql` | `analyze` | CodeQL security queries for Python and GitHub Actions |
+| `secrets` | `gitleaks` | Secret scan of the commits in each PR or push; the full history weekly and on manual runs |
+
+These workflows are not filtered by path, because they are required checks on `main` and a required check that doesn't run blocks the PR. Actions are pinned by commit SHA; Dependabot proposes updates weekly.
+
+The integration job (GreenMail) is added in M1 step 8.
 
 ## Rules for working on this repo
 

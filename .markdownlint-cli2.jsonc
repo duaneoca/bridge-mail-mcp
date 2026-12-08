@@ -3,6 +3,8 @@
   "config": {
     "default": true,
     "MD013": false,
+    // Compact table separators like |---| are fine.
+    "MD060": false,
     "MD024": { "siblings_only": true }
   },
   "globs": ["**/*.md"],

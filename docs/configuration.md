@@ -39,8 +39,8 @@ A profile decides which tools the assistant may use.
 
 | Profile | What the assistant can do |
 |---|---|
-| `read_only` (default) | List folders, list recent mail, search, read messages and threads |
-| `organize` | Everything in `read_only`, plus write drafts, move messages, and mark messages read or flagged |
+| `read_only` (default) | List folders, list recent mail, search, read messages and threads without marking them read |
+| `organize` | Everything in `read_only`, plus write drafts, move messages, and mark messages read or flagged (including while reading them) |
 | `custom` | Everything in `read_only`, plus only the tools you switch on under `tools` |
 
 No profile allows sending or deleting mail. Those tools don't exist.
@@ -75,7 +75,7 @@ Used only when `profile` is `custom`. Each entry is `true` (allowed) or `false` 
 |---|---|---|
 | `tools.create_draft` | `false` | Write drafts, replies, and forwards |
 | `tools.move_message` | `false` | Move messages between folders |
-| `tools.set_flags` | `false` | Mark messages read, unread, flagged, or unflagged |
+| `tools.set_flags` | `false` | Mark messages read, unread, flagged, or unflagged, including the `mark_as_read` option when reading |
 | `tools.download_attachment` | `false` | Not available yet. The file accepts `true` but it has no effect until the tool ships. The `settings tool` command refuses to switch it on. |
 
 ### `account`

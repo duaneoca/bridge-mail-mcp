@@ -92,6 +92,10 @@ The assistant tried a tool that your profile doesn't allow. That's working as de
 
 These come back to the assistant, which should pass them on to you.
 
+### Marking as read isn't allowed by the current profile
+
+The assistant asked to read a message and mark it read, but your profile only allows reading. Nothing was read or changed. The assistant can read without marking (a peek), or you can allow it by switching to the `organize` profile or turning on `set_flags` in the `custom` profile. See [profiles](configuration.md#profiles).
+
 ### Moving to Trash or Spam is disabled in bridge-mail-mcp
 
 This is a fixed rule and can't be turned off. Move the message yourself in Proton Mail if you want it there.

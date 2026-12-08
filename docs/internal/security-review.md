@@ -18,7 +18,7 @@ A PR touching any of these needs the security review:
 - `server/tests/security/` (weakening a security test is a security change)
 - From M3: everything under `server/src/bridge_mail_mcp/http/` and `server/src/bridge_mail_mcp/auth/`
 - From M2: any Swift code that writes settings, writes the Keychain, or edits MCP client configs
-- `.github/workflows/` and dependency changes in `server/pyproject.toml` or `server/uv.lock`
+- `.github/workflows/` and dependency changes in `server/pyproject.toml` or `server/uv.lock`, including Dependabot PRs
 
 ## Reviewer
 
@@ -34,7 +34,7 @@ The reviewer answers each question for the diff.
 1. **Delete.** Can any path set `\Deleted`, call EXPUNGE, or remove a message by other means (for example COPY then delete)?
 2. **Send.** Can any path send mail, open SMTP, or put mail somewhere Proton will send it?
 3. **Trash and Spam.** Can a move reach Trash or Spam by name, special-use attribute, case change, path trick, or Unicode lookalike?
-4. **Enforcement.** Does every tool go through the guard? Is any check done only at tool-list time?
+4. **Enforcement.** Does every tool go through the guard? Is any check done only at tool-list time? Do arguments that need extra permission (like `mark_as_read`) go through `required_permissions` before the handler runs?
 5. **Fail closed.** Does any error, missing field, or unexpected type in settings produce anything more permissive than read-only?
 6. **Secrets.** Can the Bridge password reach a log, an exception message, a tool result, argv, an environment variable, or a file?
 7. **TLS.** Is the pin checked before LOGIN on every connection? Is there any path that connects without the check?

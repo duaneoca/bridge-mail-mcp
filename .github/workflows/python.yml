@@ -1,0 +1,72 @@
+name: python
+
+# Not filtered by path: these jobs are required checks on main, and a
+# required check that never runs would block docs-only PRs.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # Weekly, so a new advisory against a locked dependency is seen even when the repo is quiet.
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: server
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+
+  test:
+    # macOS, because the server targets macOS (Keychain, paths).
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run pytest --cov=bridge_mail_mcp --cov-branch --cov-report=term-missing
+
+  audit:
+    # macOS, so the audit sees the same dependency resolution that ships.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Known vulnerabilities in runtime dependencies
+        run: |
+          uv export --locked --no-dev --no-emit-project --format requirements-txt > "$RUNNER_TEMP/requirements.txt"
+          uv run --locked pip-audit --strict --disable-pip -r "$RUNNER_TEMP/requirements.txt"
+      - name: Runtime dependency licenses are on the allowlist
+        # Allowlist, not denylist: an unknown or missing license fails. See decision 0007.
+        run: |
+          uv sync --locked --no-dev --group licenses
+          uv run --no-sync pip-licenses --partial-match \
+            --allow-only "MIT;BSD;Apache;ISC;PSF;Python Software Foundation;MPL-2.0;Mozilla Public License 2.0"

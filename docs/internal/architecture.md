@@ -28,7 +28,7 @@ The menu bar app is never in the request path. It writes settings, reads the act
 
 1. The transport receives a tool call and builds a `CallContext` (transport, caller).
 2. The guard reloads `settings.json` if its modification time changed. Invalid or missing settings resolve to read-only.
-3. The guard refuses the call if the kill switch is on or the profile doesn't allow the tool.
+3. The guard asks `policy.required_permissions(tool, args)`, because some arguments need extra permission (`mark_as_read` needs `set_flags`). It refuses the call if the kill switch is on or any required permission is missing, before the handler runs.
 4. The tool runs. Any rule specific to the tool (blocked folders, allowed flags, stale references) is checked inside the tool, through `policy.py`.
 5. The guard writes one row to `calls` with the outcome and duration, and turns any exception into a plain-language error.
 
@@ -42,7 +42,7 @@ Every registered tool is wrapped by the guard. A test enforces this.
 | `paths.py` | Data folder location and file paths |
 | `context.py` | `CallContext` |
 | `settings.py` | Schema validation, fail-closed loading, mtime reload, atomic writes |
-| `policy.py` | Profiles, allowed tools, move blocking, flag filtering. Pure functions, no I/O |
+| `policy.py` | Profiles, `required_permissions(tool, args)`, move blocking, flag filtering. Pure functions, no I/O |
 | `keychain.py` | Store and read the Bridge password through `/usr/bin/security`. Writes let `security` prompt on the terminal, so the password never appears in argv |
 | `tls.py` | Fingerprint capture at setup, verification at connect |
 | `imap.py` | The only code that talks IMAP. Has no delete or expunge capability |
@@ -62,6 +62,10 @@ Every registered tool is wrapped by the guard. A test enforces this.
 ## Shared state
 
 See SPEC section 3. The schemas in `shared/` are the contract between the Python and Swift sides. The Python package carries a copy of `settings.schema.json`, and a unit test fails if the copy and `shared/` differ.
+
+## Dependencies
+
+The `mcp` package brings HTTP libraries (starlette, uvicorn, httpx) with it. In M1 the server must never import or start the HTTP transport; only stdio exists until M3.
 
 ## Remote access (M3)
 

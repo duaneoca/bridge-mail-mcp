@@ -10,3 +10,4 @@ One short record per product or architecture decision. Each says what was decide
 | [0004](0004-explicit-pinning.md) | Pin Bridge's certificate only when the user confirms | Accepted |
 | [0005](0005-move-only.md) | Move with UID MOVE only, never copy plus delete | Accepted |
 | [0006](0006-remote-access.md) | Remote access through HTTP, a tunnel, and OAuth | Accepted, built in M3 |
+| [0007](0007-html-to-text-and-licenses.md) | Convert HTML with the standard library; no GPL-family dependencies | Accepted |
