@@ -418,10 +418,6 @@ A `search` text input had a line break or other invisible character, was over 50
 
 `read_thread` never shows this message: it leaves out any ID from an email that is too long or has unusual characters, and searches for the rest.
 
-### Marking as read isn't available in this version yet
-
-This build can read messages but can't mark them read yet. The assistant should read without `mark_as_read`. This message goes away when marking as read ships.
-
 ### bridge-mail-mcp doesn't have a Bridge account yet
 
 The settings file has no account details, so the tools can't reach Bridge. Run setup:
@@ -470,6 +466,70 @@ The assistant tried a tool that doesn't exist, such as a delete or send tool. br
 
 The assistant asked for a draft that is both a reply and a forward. It should choose one.
 
+### Each address must be one email address
+
+An address in `to`, `cc`, or `bcc` wasn't a single email address. Common causes are two addresses in one entry (`a@example.com, b@example.com`), a missing `@`, a space in the address, a domain with non-ASCII letters (such as `bücher.example`), or a display name containing `@`, `<`, or `>`. Nothing was saved. The assistant should send each address as its own entry. For a domain with non-ASCII letters, use its ASCII form, which starts with `xn--`.
+
+### to, cc, or bcc must be a list of email addresses, or A draft can have at most 100 recipients
+
+The assistant sent a single address as text instead of a list, or more than 100 addresses in all. Nothing was saved.
+
+### subject can't contain control characters, or subject can be at most 1000 characters
+
+The subject had a line break or was too long. Nothing was saved. A line break in a subject can mean an email tried to trick the assistant into adding a hidden recipient.
+
+### body can be at most 1000000 characters
+
+The draft text was too long. Nothing was saved.
+
+### subject must be text, or body must be text
+
+The assistant sent something other than text, such as a number or a list. Nothing was saved.
+
+### The draft couldn't be built from that text
+
+The email package refused one of the addresses or the subject, usually because of an unusual character. Nothing was saved. Ask the assistant to retype the addresses and subject in plain characters.
+
+### The original asked for replies to go to a different address than its sender
+
+This is a `note` on a `create_draft` result. The message you replied to had a Reply-To address that differs from its sender, and the draft is addressed to the Reply-To address. That is normal for mailing lists and support desks, but a scam can use it too. Check the `To` line of the draft before you send it.
+
+### The original message has no sender address that can be replied to
+
+The message being replied to has no usable From or Reply-To address. Nothing was saved. Ask the assistant to add the address in `to`.
+
+### Couldn't find a Drafts folder
+
+bridge-mail-mcp looks for the folder marked as Drafts, or one named Drafts. Nothing was saved. Make sure Bridge is signed in and finished syncing, then run `list_folders`.
+
+### That folder can't hold messages
+
+The destination is a container, such as `Labels` or `Folders` itself. Nothing was moved. Choose a folder inside it, as `list_folders` shows.
+
+### The messages are already in that folder
+
+The destination is the folder the messages are in. Nothing was moved.
+
+### A flag can't be both added and removed
+
+The assistant asked `set_flags` to add and remove the same flag in one call. Nothing changed. It should choose one.
+
+### add or remove must be a list of flags
+
+The assistant sent a flag as text instead of a list, for example `"\\Seen"` instead of `["\\Seen"]`. Nothing changed.
+
+### Some of the messages weren't found
+
+This is a `note` on a `move_message` or `set_flags` result. Those messages were moved or deleted (by you, in Proton Mail) since the assistant listed them. The others were changed. Ask the assistant to search again if needed.
+
+### Nothing was marked as read
+
+This is a `note` on a `read_message` or `read_thread` result. The messages were read, but between reading and marking, bridge-mail-mcp was paused or the profile stopped allowing `set_flags`, so nothing was marked. The rest of the note gives the reason.
+
+### Some messages couldn't be marked as read
+
+This is a `note` on a `read_message` or `read_thread` result. The text was returned, but marking failed for some messages, usually because the connection dropped or the folder changed. Each message's `marked_read` says which were marked. Ask the assistant to try `set_flags` for the others.
+
 ### A draft needs at least one recipient
 
 The assistant tried to write a new message or forward without any address. It should ask you who the message is for.
@@ -477,6 +537,10 @@ The assistant tried to write a new message or forward without any address. It sh
 ### Too many messages, or messages from more than one folder
 
 `move_message` and `set_flags` take up to 100 messages at a time, all from the same folder. The assistant should split the request.
+
+### Nothing was changed
+
+The message continues with a reason, such as "bridge-mail-mcp is paused by the user." bridge-mail-mcp reads your settings again just before it saves a draft, moves messages, or changes flags. You paused it or changed the profile while the assistant's request was running, so nothing was changed. Turn it back on, or choose a profile that allows the tool, and ask again.
 
 ### This tool isn't available yet
 

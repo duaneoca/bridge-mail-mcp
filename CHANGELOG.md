@@ -11,6 +11,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - `client-config`: prints the block to add to your MCP app's settings, with this install's command path.
 - Read tools: `get_permissions`, `list_folders`, `list_recent`, `search`, `read_message`, and `read_thread`. Reading never marks mail read; HTML is converted to text without loading anything; message bodies come back inside an untrusted-content block that an email can't close. A damaged or hostile message gets a short note in place of its body, and one unreadable message doesn't fail a whole thread.
 - `check` now logs in to Bridge once and logs out, and shows `OK    Bridge accepts the login`. The password is sent only after Bridge's certificate matches the pin.
+- Write tools for the `organize` profile: `create_draft` (new, reply, and forward drafts saved in Drafts, never sent), `move_message` (one IMAP MOVE; Trash, Spam, and blocked folders refused), and `set_flags` (read, unread, flagged, unflagged only).
+- `mark_as_read` on `read_message` and `read_thread` now marks messages read when `set_flags` is allowed. The settings are checked again just before marking, so pausing in between marks nothing.
+- The settings are also checked again just before a draft is saved, a message is moved, or flags change, so pausing mid-request changes nothing. `create_draft` returns the recipients it wrote and notes when a reply goes to a Reply-To address that differs from the sender. Reply recipients are bare addresses; display names can't contain `@`, `<`, or `>`; address domains must be ASCII. Long Message-IDs from other mail systems are written intact so replies thread.
 
 - Project specification, contributor brief, and decision records.
 - User-facing drafts of the install guide, configuration reference, tools reference, and troubleshooting guide for milestone 1.

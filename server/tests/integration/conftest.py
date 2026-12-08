@@ -49,7 +49,9 @@ def settings(account: Account) -> Settings:
 
 @pytest.fixture
 def call(settings: Settings, account: Account, pinned: bytes, seeded: seed.Seeded) -> Call:
-    return Call(settings, lambda: Mailbox.connect(account, pinned, Secret(seed.PASSWORD)))
+    return Call(
+        settings, lambda: Mailbox.connect(account, pinned, Secret(seed.PASSWORD)), lambda: settings
+    )
 
 
 @pytest.fixture

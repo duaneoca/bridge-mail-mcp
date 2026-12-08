@@ -346,3 +346,82 @@ def test_pinned_client_turns_off_imaplib_tracing(
 def test_username_is_sent_quoted() -> None:
     assert imap._quoted("user@example.test") == '"user@example.test"'
     assert imap._quoted('a "b" \\c') == '"a \\"b\\" \\\\c"'
+
+
+# Writing
+
+
+class WriteClient:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple[object, ...]]] = []
+
+    def __getattr__(self, name: str) -> object:
+        def record(*args: object, **kwargs: object) -> None:
+            self.calls.append((name, args + tuple(kwargs.items())))
+
+        return record
+
+
+@pytest.mark.parametrize("bad", ["\\Deleted", "\\Draft", "$Junk", "\\seen"])
+def test_store_refuses_any_other_flag_before_sending(bad: str) -> None:
+    client = WriteClient()
+    mailbox = Mailbox(client=client)
+    with pytest.raises(ValueError, match="only seen and flagged"):
+        mailbox.store_flags([1], [bad], [])
+    with pytest.raises(ValueError, match="only seen and flagged"):
+        mailbox.store_flags([1], ["\\Seen"], [bad])
+    assert client.calls == []
+
+
+def test_store_sends_seen_and_flagged() -> None:
+    client = WriteClient()
+    mailbox = Mailbox(client=client)
+    mailbox.store_flags([3, 4], ["\\Seen"], ["\\Flagged"])
+    assert client.calls == [
+        ("add_flags", ([3, 4], [b"\\Seen"], ("silent", True))),
+        ("remove_flags", ([3, 4], [b"\\Flagged"], ("silent", True))),
+    ]
+    mailbox.store_flags([], ["\\Seen"], [])
+    mailbox.move([], imap.Folder("Archive", "/", (), None))
+    assert len(client.calls) == 2
+
+
+def test_move_sends_the_listed_name() -> None:
+    client = WriteClient()
+    Mailbox(client=client).move([7], imap.Folder("Folders/Café", "/", (), None))
+    assert client.calls == [("move", ([7], "Folders/Café"))]
+
+
+def test_drafts_only_go_to_the_drafts_folder() -> None:
+    client = WriteClient()
+    mailbox = Mailbox(client=client)
+    with pytest.raises(ValueError, match="drafts folder"):
+        mailbox.append_draft(imap.Folder("INBOX", "/", (), None), b"x")
+    assert client.calls == []
+    mailbox.append_draft(imap.Folder("Brouillons", "/", ("\\drafts",), "\\Drafts"), b"x")
+    mailbox.append_draft(imap.Folder("Drafts", "/", (), None), b"y")
+    assert [call[1][0] for call in client.calls] == ["Brouillons", "Drafts"]
+    assert client.calls[0][1][2] == ("flags", (b"\\Draft", b"\\Seen"))
+
+
+def test_select_at_opens_for_writing_and_checks_validity() -> None:
+    opened: list[bool] = []
+
+    class Client(SelectClient):
+        def select_folder(self, folder: str, readonly: bool) -> dict[bytes, int]:
+            opened.append(readonly)
+            return {b"UIDVALIDITY": 7, b"EXISTS": 1}
+
+    mailbox = Mailbox(client=Client())
+    mailbox.select_at("INBOX", 7)
+    with pytest.raises(imap.StaleReferenceError):
+        mailbox.select_at("INBOX", 8)
+    assert opened == [False, False]
+
+
+def test_existing_searches_by_uid() -> None:
+    client = SelectClient()
+    mailbox = Mailbox(client=client)
+    assert mailbox.existing([]) == []
+    assert mailbox.existing([5, 3, 5]) == [11, 12]
+    assert client.searched == [["UID", "3,5"]]

@@ -1,4 +1,4 @@
-"""Hard rules 1, 8, and 9 in the IMAP code, checked on the source.
+"""Hard rules 1, 3, 8, and 9 in the IMAP code, checked on the source.
 
 Behavior is tested against GreenMail in tests/integration; these checks make
 sure no later change adds a route around the rules.
@@ -15,15 +15,27 @@ FORBIDDEN_CALLS = {
     "delete_folder",
     "expunge",
     "uid_expunge",
+    "close_folder",
     "rename_folder",
-    "move",
+    "create_folder",
     "copy",
-    "append",
-    "add_flags",
     "set_flags",
-    "remove_flags",
     "add_gmail_labels",
     "set_gmail_labels",
+}
+# Each client call that changes the mailbox, and the one Mailbox method allowed to make it.
+WRITE_CALLS = {
+    "add_flags": "store_flags",
+    "remove_flags": "store_flags",
+    "move": "move",
+    "append": "append_draft",
+}
+# Each Mailbox method that changes the mailbox, and the tool functions allowed to call it.
+WRITE_METHOD_CALLERS = {
+    "store_flags": {"set_flags", "_mark_read"},
+    "move": {"move_message"},
+    "append_draft": {"create_draft"},
+    "select_at": {"set_flags", "move_message", "_mark_read"},
 }
 
 
@@ -38,6 +50,8 @@ ALLOWED_CLIENT_CALLS = {
     "select_folder",
     "search",
     "fetch",
+    "has_capability",
+    *WRITE_CALLS,
 }
 _IMAP_CONSTRUCTORS = {"IMAPClient", "IMAP4", "IMAP4_SSL", "IMAP4_stream"}
 _PINNED_CLASSES = {"_PinnedClient": "_create_IMAP4", "_PinnedIMAP4": "_create_socket"}
@@ -65,6 +79,49 @@ def calls_on(text: str, attribute: str) -> set[str]:
 
 def client_calls(text: str) -> set[str]:
     return calls_on(text, "_client")
+
+
+def calls_by_function(text: str, attribute: str) -> dict[str, set[str]]:
+    """For each method called on `<x>.<attribute>` or `<attribute>`, the functions that call it."""
+    found: dict[str, set[str]] = {}
+    for function in ast.walk(ast.parse(text)):
+        if not isinstance(function, ast.FunctionDef):
+            continue
+        for node in ast.walk(function):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                continue
+            owner = node.func.value
+            named = (isinstance(owner, ast.Attribute) and owner.attr == attribute) or (
+                isinstance(owner, ast.Name) and owner.id == attribute
+            )
+            if named:
+                found.setdefault(node.func.attr, set()).add(function.name)
+    return found
+
+
+def method_references(text: str, methods: set[str]) -> dict[str, set[str]]:
+    """Functions that mention `<anything>.<method>`, called or passed to `_run`."""
+    found: dict[str, set[str]] = {}
+    tree = ast.parse(text)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in methods:
+            owner = next(
+                (
+                    function.name
+                    for function in ast.walk(tree)
+                    if isinstance(function, ast.FunctionDef)
+                    and any(child is node for child in ast.walk(function))
+                    and not any(
+                        isinstance(inner, ast.FunctionDef)
+                        and inner is not function
+                        and any(child is node for child in ast.walk(inner))
+                        for inner in ast.walk(function)
+                    )
+                ),
+                "<module>",
+            )
+            found.setdefault(node.attr, set()).add(owner)
+    return found
 
 
 def code_words(text: str) -> list[str]:
@@ -102,11 +159,64 @@ def test_no_module_can_delete_or_expunge() -> None:
         assert "\\deleted" not in word.lower(), word
 
 
-def test_the_read_side_has_no_write_commands() -> None:
+def test_only_allowed_client_calls() -> None:
     called = client_calls(sources()["imap.py"])
     assert "fetch" in called  # the check finds client calls at all
     assert not called & FORBIDDEN_CALLS
     assert called <= ALLOWED_CLIENT_CALLS, called - ALLOWED_CLIENT_CALLS
+
+
+def test_each_write_command_has_one_home() -> None:
+    """add_flags, remove_flags, move, and append each appear in one Mailbox method only."""
+    callers = calls_by_function(sources()["imap.py"], "_client")
+    for command, method in WRITE_CALLS.items():
+        assert callers.get(command) == {method}, (command, callers.get(command))
+
+
+def test_flags_are_checked_again_before_store() -> None:
+    tree = ast.parse(sources()["imap.py"])
+    store = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "store_flags"
+    )
+    first = store.body[1] if isinstance(store.body[0], ast.Expr) else store.body[0]
+    assert "_allowed_flags" in ast.unparse(first)
+
+
+def test_write_methods_are_called_only_by_their_tools() -> None:
+    """Checked on every module but imap.py, whatever the variable holding the mailbox is called."""
+    found: dict[str, set[str]] = {}
+    for name, text in sources().items():
+        if name == "imap.py":
+            continue
+        for method, callers in method_references(text, set(WRITE_METHOD_CALLERS)).items():
+            prefix = "" if name == "tools.py" else f"{name}:"
+            found.setdefault(method, set()).update(prefix + caller for caller in callers)
+    assert set(found) == set(WRITE_METHOD_CALLERS), found
+    for method, allowed in WRITE_METHOD_CALLERS.items():
+        assert found[method] <= allowed, (method, found[method])
+
+
+CLIENT_ATTRS = {"_client", "_imap"}
+
+
+def test_the_client_is_never_aliased_or_looked_up_by_name() -> None:
+    """`c = self._client` or `getattr(client, "move")` would hide calls from the checks above."""
+    for name, text in sources().items():
+        tree = ast.parse(text)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
+                value = node.value
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                takes_client = isinstance(value, ast.Attribute) and value.attr in CLIENT_ATTRS
+                sets_own = all(
+                    isinstance(target, ast.Attribute) and target.attr in CLIENT_ATTRS
+                    for target in targets
+                )
+                assert not takes_client or sets_own, (name, ast.unparse(node))
+        if name in {"imap.py", "tools.py"}:
+            assert "getattr" not in code_words(text), name
 
 
 def test_raw_imaplib_is_never_called() -> None:
@@ -147,20 +257,29 @@ def test_only_imap_talks_imap() -> None:
             assert "imaplib" not in text, name
 
 
-def test_folders_are_only_opened_read_only() -> None:
+def test_folders_open_for_writing_only_in_select_at() -> None:
+    """One SELECT call, in _open; only select_at asks it for a writable folder."""
     tree = ast.parse(sources()["imap.py"])
+    selects = calls_by_function(sources()["imap.py"], "_client").get("select_folder")
+    assert selects == {"_open"}
+    writable = set()
     opened = 0
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr in {"select", "select_folder"}
-        ):
-            opened += 1
-            readonly = {kw.arg: kw.value for kw in node.keywords}.get("readonly")
-            assert isinstance(readonly, ast.Constant)
-            assert readonly.value is True
-    assert opened == 1
+    for function in ast.walk(tree):
+        if not isinstance(function, ast.FunctionDef):
+            continue
+        for node in ast.walk(function):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "_open"
+            ):
+                opened += 1
+                readonly = {kw.arg: kw.value for kw in node.keywords}.get("readonly")
+                assert isinstance(readonly, ast.Constant), ast.unparse(node)
+                if readonly.value is not True:
+                    writable.add(function.name)
+    assert opened == 2
+    assert writable == {"select_at"}
 
 
 def test_bodies_are_only_fetched_with_peek() -> None:

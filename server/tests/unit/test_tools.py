@@ -22,11 +22,11 @@ def never_opened() -> Mailbox:
     pytest.fail("the mailbox must not be opened when the arguments are wrong")
 
 
-CALL = Call(Settings(), never_opened)
+CALL = Call(Settings(), never_opened, Settings)
 
 
 def test_every_tool_has_a_spec_with_closed_arguments() -> None:
-    assert set(tools.TOOLS) == set(tools.SPECS) == policy.READ_ONLY_TOOLS
+    assert set(tools.TOOLS) == set(tools.SPECS) == policy.SHIPPED_TOOLS
     for spec in tools.SPECS.values():
         assert spec.input_schema["additionalProperties"] is False
         assert spec.name in tools.TOOLS
@@ -68,7 +68,11 @@ def test_body_tools_warn_about_untrusted_content() -> None:
         ("read_message", {"ref": REF | {"folder": None}}, "folder must be a folder name"),
         ("read_message", {"ref": REF, "max_body_chars": 1.5}, "max_body_chars must be a whole"),
         ("read_message", {"ref": REF, "mark_as_read": "yes"}, "mark_as_read must be true"),
-        ("read_message", {"ref": REF, "mark_as_read": True}, "isn't available in this version"),
+        ("read_message", {"ref": REF, "mark_as_read": True}, "Marking as read isn't allowed"),
+        ("read_thread", {"ref": REF, "mark_as_read": True}, "Marking as read isn't allowed"),
+        ("create_draft", {"to": ["a@example.test"]}, "not allowed by the current profile"),
+        ("move_message", {"refs": [REF], "destination": "X"}, "not allowed by the current"),
+        ("set_flags", {"refs": [REF], "add": ["\\Seen"]}, "not allowed by the current profile"),
         ("read_thread", {"ref": REF, "limit": None, "markAsRead": True}, "Unknown argument"),
     ],
 )
@@ -79,6 +83,58 @@ def test_bad_arguments_are_refused_before_connecting(
         tools.TOOLS[tool](CALL, arguments)
 
 
+ORGANIZE = Call(Settings(profile="organize"), never_opened, lambda: Settings(profile="organize"))
+OTHER_FOLDER = REF | {"folder": "Archive"}
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "message"),
+    [
+        ("create_draft", {"to": "a@example.test"}, "to must be a list"),
+        ("create_draft", {"to": ["a@example.test, b@example.test"]}, "one email address"),
+        ("create_draft", {"to": ["not an address"]}, "one email address"),
+        ("create_draft", {"cc": ["a@example.test\r\nBcc: x@example.test"]}, "one email address"),
+        ("create_draft", {"bcc": [5]}, "one email address"),
+        ("create_draft", {"to": ["a@example.test"] * 101}, "at most 100 recipients"),
+        ("create_draft", {"to": ["a@example.test"], "subject": "a\nBcc: x"}, "control"),
+        ("create_draft", {"to": ["a@example.test"], "subject": 5}, "subject must be text"),
+        ("create_draft", {"to": ["a@example.test"], "body": ["x"]}, "body must be text"),
+        ("create_draft", {"reply_to": REF, "forward": REF}, "can't be combined"),
+        ("create_draft", {"reply_to": "INBOX/1"}, "ref must be a message reference"),
+        ("create_draft", {"to": ["a@example.test"], "send": True}, "Unknown argument 'send'"),
+        ("move_message", {"refs": [], "destination": "X"}, "Too many messages"),
+        ("move_message", {"refs": REF, "destination": "X"}, "Too many messages"),
+        ("move_message", {"refs": [REF] * 101, "destination": "X"}, "Too many messages"),
+        ("move_message", {"refs": [REF, OTHER_FOLDER], "destination": "X"}, "Too many messages"),
+        ("move_message", {"refs": [REF], "destination": "Tr\nash"}, "control characters"),
+        ("move_message", {"refs": [REF]}, "folder must be a folder name"),
+        ("set_flags", {"refs": [REF]}, "Give at least one flag"),
+        ("set_flags", {"refs": [REF], "add": ["\\Deleted"]}, "Only \\\\Seen and"),
+        ("set_flags", {"refs": [REF], "add": ["\\Draft"]}, "Only \\\\Seen and"),
+        ("set_flags", {"refs": [REF], "remove": ["$Junk"]}, "Only \\\\Seen and"),
+        ("set_flags", {"refs": [REF], "add": "\\Seen"}, "add must be a list of flags"),
+        ("set_flags", {"refs": [REF], "add": ["\\Seen"], "remove": ["\\seen"]}, "both added"),
+    ],
+)
+def test_bad_write_arguments_are_refused_before_connecting(
+    tool: str, arguments: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ToolError, match=message):
+        tools.TOOLS[tool](ORGANIZE, arguments)
+
+
+def test_write_tools_refuse_when_paused() -> None:
+    paused_settings = Settings(profile="organize", kill_switch=True)
+    paused = Call(paused_settings, never_opened, lambda: paused_settings)
+    for tool, arguments in (
+        ("create_draft", {"to": ["a@example.test"]}),
+        ("move_message", {"refs": [REF], "destination": "X"}),
+        ("set_flags", {"refs": [REF], "add": ["\\Seen"]}),
+    ):
+        with pytest.raises(ToolError, match="paused"):
+            tools.TOOLS[tool](paused, arguments)
+
+
 def test_body_chars_are_clamped() -> None:
     assert tools._body_chars(None, 5) == 5
     assert tools._body_chars(0, 5) == 1
@@ -86,7 +142,7 @@ def test_body_chars_are_clamped() -> None:
 
 
 def test_get_permissions_never_connects() -> None:
-    result = tools.get_permissions(Call(Settings(profile="organize"), never_opened), {})
+    result = tools.get_permissions(ORGANIZE, {})
     assert result["profile"] == "organize"
     assert "set_flags" in result["allowed_tools"]
 
@@ -170,7 +226,7 @@ class FakeMailbox:
 
 def test_imap_errors_become_tool_errors_and_the_mailbox_closes() -> None:
     fake = FakeMailbox(imap.FolderNotFoundError("Folder not found: 'X'"))
-    call = Call(Settings(), lambda: fake)  # type: ignore[arg-type, return-value]
+    call = Call(Settings(), lambda: fake, Settings)  # type: ignore[arg-type, return-value]
     with pytest.raises(ToolError, match="Folder not found"):
         tools.list_recent(call, {"folder": "X"})
     assert fake.closed
@@ -211,12 +267,19 @@ class ScriptedMailbox:
         self.failing = failing or {}
         self.status_error = status_error
         self.limits: list[int] = []
+        self.select_error: imap.ImapError | None = None
+        self.stored: list[tuple[list[int], tuple[str, ...], tuple[str, ...]]] = []
+        self.moved: list[tuple[list[int], str]] = []
+        self.appended: list[tuple[str, bytes]] = []
+        self.extra_folders: list[imap.Folder] = []
 
     def folders(self) -> list[imap.Folder]:
         return [
             imap.Folder("INBOX", "/", (), None),
             imap.Folder("Odd", "/", (), None),
             imap.Folder("Labels", "/", ("\\noselect",), None),
+            imap.Folder("Drafts", "/", ("\\drafts",), "\\Drafts"),
+            *self.extra_folders,
         ]
 
     def counts(self, folder: str) -> imap.FolderCounts:
@@ -236,7 +299,26 @@ class ScriptedMailbox:
     def search_headers(self, _terms: object) -> list[int]:
         return sorted(self.messages)
 
-    def message(self, uid: int, limit: int) -> tuple[bytes, bool]:
+    def select_at(self, _folder: str, _validity: int) -> None:
+        if self.select_error is not None:
+            raise self.select_error
+
+    def existing(self, uids: list[int]) -> list[int]:
+        return sorted(uid for uid in uids if uid in self.messages)
+
+    def store_flags(self, uids: list[int], add: tuple[str, ...], remove: tuple[str, ...]) -> None:
+        self.stored.append((list(uids), add, remove))
+
+    def can_move(self) -> bool:
+        return True
+
+    def move(self, uids: list[int], destination: imap.Folder) -> None:
+        self.moved.append((list(uids), destination.name))
+
+    def append_draft(self, folder: imap.Folder, data: bytes) -> None:
+        self.appended.append((folder.name, data))
+
+    def message(self, uid: int, limit: int = imap.MAX_MESSAGE_BYTES) -> tuple[bytes, bool]:
         self.limits.append(limit)
         if uid in self.failing:
             raise self.failing[uid]
@@ -247,7 +329,7 @@ class ScriptedMailbox:
 
 
 def scripted(mailbox: ScriptedMailbox) -> Call:
-    return Call(Settings(), lambda: mailbox)  # type: ignore[arg-type, return-value]
+    return Call(Settings(), lambda: mailbox, Settings)  # type: ignore[arg-type, return-value]
 
 
 def test_a_folder_without_counts_is_still_listed() -> None:
@@ -257,6 +339,7 @@ def test_a_folder_without_counts_is_still_listed() -> None:
         ("INBOX", 3),
         ("Odd", None),
         ("Labels", None),
+        ("Drafts", 3),
     ]
 
 
@@ -311,3 +394,150 @@ def test_header_text_cant_spell_a_marker() -> None:
     assert "untrusted_email_content" not in read["headers"]["subject"]
     assert "untrusted_email_content" not in read["attachments"][0]["filename"]
     assert read["attachments_omitted"] == 0
+
+
+# Marking as read
+
+
+def organize(mailbox: ScriptedMailbox, later: Settings | None = None) -> Call:
+    settings = Settings(profile="organize")
+    return Call(
+        settings,
+        lambda: mailbox,  # type: ignore[arg-type, return-value]
+        (lambda: later) if later is not None else (lambda: settings),
+    )
+
+
+def test_read_message_marks_read_through_store() -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    result = tools.read_message(organize(mailbox), {"ref": REF, "mark_as_read": True})
+    assert result["marked_read"] is True
+    assert "note" not in result
+    assert mailbox.stored == [([1], ("\\Seen",), ())]
+
+
+def test_peeking_stores_nothing() -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    result = tools.read_message(organize(mailbox), {"ref": REF})
+    assert result["marked_read"] is False
+    assert mailbox.stored == []
+
+
+@pytest.mark.parametrize(
+    ("later", "reason"),
+    [
+        (Settings(profile="organize", kill_switch=True), "paused"),
+        (Settings(profile="read_only"), "Marking as read isn't allowed"),
+    ],
+)
+def test_settings_are_checked_again_before_marking(later: Settings, reason: str) -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    result = tools.read_message(organize(mailbox, later), {"ref": REF, "mark_as_read": True})
+    assert "body" in result["body"]  # the content is still returned
+    assert result["marked_read"] is False
+    assert result["note"].startswith("Nothing was marked as read")
+    assert reason in result["note"]
+    assert mailbox.stored == []
+
+
+def test_a_failed_mark_still_returns_the_thread() -> None:
+    messages = {n: b"Subject: s\r\n\r\nbody" for n in (1, 2)}
+    mailbox = ScriptedMailbox(messages)
+    mailbox.select_error = imap.StaleReferenceError(imap.STALE_REFERENCE)
+    result = tools.read_thread(organize(mailbox), {"ref": REF, "mark_as_read": True})
+    assert [item["marked_read"] for item in result["messages"]] == [False, False]
+    assert result["note"] == tools.MARK_FAILED_NOTE
+
+
+def test_only_returned_thread_messages_are_marked() -> None:
+    messages = {n: b"Subject: s\r\n\r\nbody" for n in (1, 2, 3)}
+    gone = imap.MessageNotFoundError("Message not found")
+    mailbox = ScriptedMailbox(messages, failing={2: gone})
+    result = tools.read_thread(organize(mailbox), {"ref": REF, "mark_as_read": True})
+    assert [item.get("marked_read") for item in result["messages"]] == [True, None, True]
+    assert mailbox.stored == [([1, 3], ("\\Seen",), ())]
+    assert "note" not in result
+
+
+# Settings checked again before every change
+
+
+ACCOUNT_SETTINGS = Settings(profile="organize", account=ACCOUNT)
+WRITES = [
+    ("set_flags", {"refs": [REF], "add": ["\\Seen"]}),
+    ("move_message", {"refs": [REF], "destination": "Odd"}),
+    ("create_draft", {"to": ["sam@example.test"], "body": "hi"}),
+]
+
+
+@pytest.mark.parametrize(("tool", "arguments"), WRITES)
+@pytest.mark.parametrize(
+    "later",
+    [
+        Settings(profile="organize", account=ACCOUNT, kill_switch=True),
+        Settings(profile="read_only", account=ACCOUNT),
+        Settings(locked="invalid"),
+    ],
+)
+def test_a_change_in_settings_stops_the_write(
+    tool: str, arguments: dict[str, Any], later: Settings
+) -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: later)  # type: ignore[arg-type, return-value]
+    with pytest.raises(ToolError, match="Nothing was changed"):
+        tools.TOOLS[tool](call, arguments)
+    assert not mailbox.stored
+    assert not mailbox.moved
+    assert not mailbox.appended
+
+
+@pytest.mark.parametrize(("tool", "arguments"), WRITES)
+def test_writes_go_through_when_settings_hold(tool: str, arguments: dict[str, Any]) -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS)  # type: ignore[arg-type, return-value]
+    tools.TOOLS[tool](call, arguments)
+    assert len(mailbox.stored) + len(mailbox.moved) + len(mailbox.appended) == 1
+
+
+@pytest.mark.parametrize(
+    "name", ["\uff34\uff52\uff41\uff53\uff48", "Folders/Trash", "Labels/SPAM", "Junk E-mail"]
+)
+def test_trash_look_alikes_are_refused_by_move(name: str) -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    mailbox.extra_folders = [imap.Folder(name, "/", (), None)]
+    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS)  # type: ignore[arg-type, return-value]
+    with pytest.raises(ToolError, match="Trash or Spam"):
+        tools.move_message(call, {"refs": [REF], "destination": name})
+    assert mailbox.moved == []
+
+
+def test_moving_to_inbox_from_inbox_is_refused_in_any_case() -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    mailbox.extra_folders = [imap.Folder("INBOX", "/", (), None)]
+    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS)  # type: ignore[arg-type, return-value]
+    lower = REF | {"folder": "inbox"}
+    with pytest.raises(ToolError, match="already in that folder"):
+        tools.move_message(call, {"refs": [lower], "destination": "INBOX"})
+
+
+def test_draft_result_lists_the_recipients() -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS)  # type: ignore[arg-type, return-value]
+    result = tools.create_draft(
+        call, {"to": ["Sam <sam@example.test>"], "cc": ["kim@example.test"], "subject": "Hi"}
+    )
+    assert result["to"] == ["Sam <sam@example.test>"]
+    assert result["cc"] == ["kim@example.test"]
+    assert result["bcc"] == []
+    assert mailbox.appended[0][0] == "Drafts"
+
+
+def test_reply_to_another_address_is_pointed_out() -> None:
+    original = (
+        b"From: Sam <sam@example.test>\r\nReply-To: list@example.test\r\nSubject: s\r\n\r\nbody"
+    )
+    mailbox = ScriptedMailbox({1: original})
+    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS)  # type: ignore[arg-type, return-value]
+    result = tools.create_draft(call, {"reply_to": REF})
+    assert result["to"] == ["list@example.test"]
+    assert "different address than its sender" in result["note"]

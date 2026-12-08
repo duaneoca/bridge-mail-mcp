@@ -176,7 +176,7 @@ Reads one message. Peeks by default, so the message stays unread.
 }
 ```
 
-HTML email is converted to plain text: scripts, styles, and images are dropped, and a link shows its text with the address in brackets. Nothing is loaded. When a message has several text parts (for example, text before and after an inline picture, or a mailing list footer), they are joined in order. A message larger than 32 MB is read only up to 32 MB, and `body_truncated` is `true`. `marked_read` is `true` only when `mark_as_read` was used and marking succeeded.
+HTML email is converted to plain text: scripts, styles, and images are dropped, and a link shows its text with the address in brackets. Nothing is loaded. When a message has several text parts (for example, text before and after an inline picture, or a mailing list footer), they are joined in order. A message larger than 32 MB is read only up to 32 MB, and `body_truncated` is `true`. `marked_read` is `true` only when `mark_as_read` was used and marking succeeded. Marking happens after the message is read, and the settings are checked again first: if you paused bridge-mail-mcp or took away `set_flags` in between, the message is still returned, nothing is marked, and `note` says why.
 
 An attachment is any part that isn't text, or any part with a file name. An email attached to another email (a forward as attachment) is one attachment with `content_type` `message/rfc822`; its own attachments are not listed separately. `has_attachments` in `list_recent` and `search` follows the same rule.
 
@@ -209,7 +209,7 @@ Saves a draft in your Drafts folder. It is not sent. You review it in Proton Mai
 
 | Name | Type | Default | Notes |
 |---|---|---|---|
-| `to` | list of addresses | `[]` | Required for a new message or a forward. For a reply, defaults to the original sender. |
+| `to` | list of addresses | `[]` | Required for a new message or a forward. For a reply, defaults to the original's Reply-To addresses, or else its sender, as bare addresses without display names. |
 | `cc` | list of addresses | `[]` | |
 | `bcc` | list of addresses | `[]` | |
 | `subject` | string | | For replies and forwards, defaults to the original subject with `Re:` or `Fwd:` |
@@ -219,15 +219,26 @@ Saves a draft in your Drafts folder. It is not sent. You review it in Proton Mai
 
 `reply_to` and `forward` can't be used together. A new message or a forward needs at least one address in `to`, `cc`, or `bcc`.
 
+Each address is one email address, such as `sam@example.com` or `Sam Example <sam@example.com>`, up to 320 characters; a draft can have up to 100 recipients in all. The address itself must be plain ASCII, so a domain such as `bücher.example` is refused. A display name can't contain `@`, `<`, or `>`. The subject can't contain line breaks and can be up to 1000 characters. The body is plain text, up to 1,000,000 characters.
+
+The draft is from your Bridge account address and is saved with the Draft flag in the folder Bridge marks as Drafts. A reply sets `In-Reply-To` and `References` so Proton Mail threads it (`References` keeps the thread's first message and the 19 newest), and quotes the original's text below your text. A forward quotes the original's sender, date, subject, recipients, and text. Reading the original never marks it read. Quoted text is cut after 100,000 characters.
+
 **Returns:**
 
 ```json
 {
   "saved_to": "Drafts",
   "subject": "Re: Lunch on Friday?",
+  "to": ["sam@example.com"],
+  "cc": [],
+  "bcc": [],
   "note": "The draft is saved in Drafts and has not been sent. Tell the user to review and send it from Proton Mail."
 }
 ```
+
+`to`, `cc`, and `bcc` are the recipients as written in the draft. When a forwarded message had attachments, `note` also says they were not included. When a reply's recipients came from the original's Reply-To and that differs from its sender, `note` says so, so the user can check who the reply goes to.
+
+**Settings are checked again before saving.** If the user pauses the server or changes the profile while the draft is being built, nothing is saved. The same check runs before every move and every flag change.
 
 ## `move_message`
 
@@ -242,13 +253,20 @@ Moves messages from one folder to another.
 
 **Returns:** `{ "moved": 3, "destination": "Folders/Receipts" }`
 
+If some messages had already been moved or deleted, the result also has `not_found` (how many) and a `note`. The others are still moved.
+
+The destination must be written exactly as `list_folders` shows it; only `INBOX` matches in any case.
+
 **Refused when:**
 
 - The destination is Trash or Spam, matched by the folder's role or by name anywhere in its path, ignoring case
 - The destination is in your `move.blocked_folders` setting, or inside a folder that is
 - The destination name contains a control character, such as a line break
+- The destination doesn't exist, can't hold messages (such as `Labels` itself), or is the folder the messages are already in
 - The mail server can't move messages without deleting them
 - More than 100 messages, or messages from more than one folder
+
+Nothing is ever copied and then deleted: the move is one IMAP `MOVE` command.
 
 **Labels:** in Proton Mail Bridge, moving a message into a folder under `Labels/` adds that label. The message stays where it was.
 
@@ -266,6 +284,8 @@ Marks messages read, unread, flagged, or unflagged.
 
 `\Seen` means read. `\Flagged` means starred in Proton Mail.
 
-**Returns:** `{ "updated": 3 }`
+**Returns:** `{ "updated": 3 }`, plus `not_found` and a `note` if some messages had already been moved or deleted.
 
-**Refused when:** any other flag is given, including `\Deleted` and `\Draft`; or more than 100 messages, or messages from more than one folder.
+Write the flags exactly as shown.
+
+**Refused when:** any other flag is given, including `\Deleted` and `\Draft`; the same flag is both added and removed; or more than 100 messages, or messages from more than one folder.
