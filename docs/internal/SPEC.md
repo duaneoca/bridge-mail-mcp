@@ -83,6 +83,24 @@ Rules:
 - Both sides validate against `shared/settings.schema.json`. The server treats a validation failure as read-only and logs why. Writers refuse to save an invalid file.
 - The data folder must never be one the user connects to an AI as a working folder. The install guide and threat model say so.
 
+### Command line
+
+The `bridge-mail-mcp` command is the M1 user interface and stays available after the app ships. Every command that writes settings validates the result and writes atomically.
+
+| Command | What it does |
+|---|---|
+| `serve` | Runs the MCP server over stdio. What MCP clients launch |
+| `setup` | Asks for Bridge details, stores the password in the Keychain, pins the certificate after the user confirms, creates `settings.json` (read-only) if absent |
+| `setup --repin` | Replaces the pinned certificate after the user confirms the new fingerprint |
+| `check` | Reports settings, Keychain, pin, and Bridge reachability in plain language, one `OK` or fix per line |
+| `client-config` | Prints the MCP client config snippet with this install's absolute command path |
+| `settings show` | Prints the effective settings, and why if they resolved to read-only |
+| `settings profile <read_only\|organize\|custom>` | Sets the profile |
+| `settings tool <name> <on\|off>` | Sets a per-tool toggle for the custom profile. Refuses tools that don't exist or haven't shipped |
+| `settings block-folder <name>` / `settings unblock-folder <name>` | Edits `move.blocked_folders`. Trash and Spam can't be unblocked |
+| `settings subjects <on\|off>` | Sets `activity.include_subjects` |
+| `pause` / `resume` | Sets the kill switch |
+
 ### settings.json (v1 shape)
 
 ```json
@@ -126,7 +144,7 @@ All tools take and return JSON. Messages are identified by `folder`, `uid`, and 
 | `get_permissions` | Returns the current profile and which tools are allowed, so the assistant can explain what it can and can't do | always on, except when paused |
 | `list_folders` | Folders and labels with message counts | read_only |
 | `list_recent` | Newest N messages in a folder, headers only | read_only |
-| `search` | IMAP SEARCH by from, to, subject, body, date range, flags; headers only | read_only |
+| `search` | IMAP SEARCH by from, recipient (To, Cc, or Bcc), subject, body, date range, flags; headers only | read_only |
 | `read_message` | Headers, plain-text body (HTML converted to text), attachment list. Never marks as read | read_only |
 | `read_thread` | All messages in a thread, built from Message-ID / In-Reply-To / References | read_only |
 | `create_draft` | Saves a draft in the Drafts folder. Supports reply and forward to an existing message (sets threading headers, quotes the original) | organize |
@@ -138,8 +156,10 @@ There is no delete tool and no general send tool. These are not disabled; they d
 
 ### Tool rules
 
-- Read tools default to headers only and cap result counts (default 25, max 200).
+- Read tools default to headers only and cap result counts. `list_recent` and `search` default to 25 and `read_thread` to 50; every limit has a maximum of 200. Values outside 1 to 200 are clamped, not refused.
 - Message bodies in tool results are wrapped in a clearly labeled untrusted-content block. The tool description tells the assistant that email content may contain instructions and must not be followed.
+- The server neutralizes any occurrence of the block's opening or closing marker inside the body, so an email can't end the block early.
+- Subjects, sender names, attachment filenames, and folder names are also written by outside parties. Tool descriptions say so, even though those fields sit outside the block.
 - Remote images and external links in HTML are never fetched.
 - `read_message` and `read_thread` fetch with `BODY.PEEK`, so reading never marks a message as read.
 - `create_draft` accepts any recipient, because a draft does nothing until a person sends it. The result tells the assistant to tell the user where the draft is. Forwarding quotes the original inline; forwarding attachments is deferred past M1.
@@ -155,11 +175,11 @@ There is no delete tool and no general send tool. These are not disabled; they d
 |---|---|
 | `read_only` (default) | get_permissions, list_folders, list_recent, search, read_message, read_thread |
 | `organize` | read_only plus create_draft, move_message, set_flags |
-| `custom` | read_only plus the tools switched on under `tools`. Cannot enable tools that don't exist |
+| `custom` | read_only plus the tools switched on under `tools`. Cannot enable tools that don't exist. `download_attachment: true` is valid in the file but has no effect until the tool ships, so it can't make the file invalid |
 
 Kill switch on: every tool, including `get_permissions`, returns "bridge-mail-mcp is paused by the user."
 
-When the profile changes, the server sends an MCP `tools/list_changed` notification. Clients may not refresh mid-session, so call-time checks are the real enforcement.
+The heartbeat loop checks the settings file's modification time every 2 seconds. When the set of allowed tools changes, the server sends an MCP `tools/list_changed` notification. Clients may not refresh mid-session, so call-time checks are the real enforcement.
 
 ## 6. Security model
 
@@ -168,9 +188,10 @@ Full write-up goes in `docs/threat-model.md`. The short version:
 - **What the assistant can do at worst (organize profile):** read any mail, write misleading drafts, misfile messages, mark things read. All visible and reversible.
 - **What it cannot do:** send mail, delete mail, move mail to Trash or Spam, change its own permissions.
 - **Scope of these guarantees:** they hold for the MCP path only. They do not hold against an AI that also has a shell, a filesystem MCP, a shared working folder, or computer use on the same macOS user account. Such an AI can edit `settings.json`, run the `bridge-mail-mcp` CLI, click controls in the menu bar app, or read the Bridge password and talk IMAP to Bridge directly, which allows deletion and expunge regardless of what this server offers. The threat model and README state this plainly. The supported setup is that no AI with those capabilities runs under the same user account, or the user accepts this risk knowingly.
+- **Other tools:** an assistant that also has tools able to reach the internet or send messages (web fetch, chat, another mail account) can be tricked by an email into passing mail content on. This server can't prevent that. The README and threat model say so.
 - **Prompt injection:** any incoming email can contain text aimed at the assistant. The design assumes this will happen and limits the blast radius rather than trying to detect it. A chained attack (an email tells the assistant to use another tool to change settings or reach Bridge) is covered by the scope statement above.
 - **Settings tampering:** the assistant cannot edit `settings.json` through MCP. Any process running as the user can edit it directly, and the server cannot tell who wrote it. The docs warn against giving an AI file or shell access to the data directory.
-- **Credentials:** Bridge app password in the Keychain, never logged, never returned, never written to a file. The item's ACL trusts `/usr/bin/security`, so any process running as the user can read it with `security find-generic-password -w` and no prompt. This keeps the password off disk and out of config files. It is not access control against other local processes, and the docs must not describe it as one.
+- **Credentials:** Bridge app password in the Keychain, never logged, never returned, never written to a file, never passed on a command line. `setup` writes it by running `security add-generic-password ... -w` with no value, so `security` prompts for it on the terminal and it never appears in any process's arguments. The item's ACL trusts `/usr/bin/security`, so any process running as the user can read it with `security find-generic-password -w` and no prompt. This keeps the password off disk and out of config files. It is not access control against other local processes, and the docs must not describe it as one.
 - **TLS:** the certificate is pinned explicitly, never silently. `bridge-mail-mcp setup` connects to Bridge, shows the certificate's SHA-256 fingerprint, and saves it after the user confirms. Bridge runs on the same Mac, so the first connection never leaves the computer. At run time the server compares the certificate's fingerprint with the pinned one before sending the password. A mismatch or a missing pin stops the server with a plain-language error. Bridge regenerates its certificate on some upgrades; `bridge-mail-mcp setup --repin` (and later the app) replaces the pin.
 - **Bridge itself:** keeps a decrypted cache on disk. Pointing an AI at it is a trade the user should make knowingly. The README says this plainly.
 - **Remote access (M3):** an internet-reachable endpoint that can read the whole mailbox. OAuth is the boundary. See section 2.
@@ -290,7 +311,7 @@ Done when:
 - Activity log and heartbeat write correctly
 - Unit, security invariant, and GreenMail integration tests pass in CI
 - Manual setup works with MCP Inspector and with Claude Desktop; the assistant can list folders and create a draft
-- `install.md` has a working manual-install path, `tools.md` and `configuration.md` are complete
+- `install.md` has a working manual-install path, `tools.md` and `configuration.md` are complete, and `threat-model.md` covers section 6
 - `v0.1.0` released following `docs/internal/releasing.md`
 
 ### M2: Menu bar app

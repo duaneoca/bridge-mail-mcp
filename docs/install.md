@@ -1,6 +1,6 @@
 # Install bridge-mail-mcp
 
-This guide takes you from "I have a Mac and a Proton plan" to "my assistant listed my mail folders." It takes about 15 minutes.
+This guide takes you from "I have a Mac and a Proton plan" to "my assistant listed my mail folders." It takes about 15 minutes, or up to 30 if your Mac needs to install Apple's command line developer tools in step 3.
 
 This is the manual install for milestone 1. It needs a few terminal commands, and each one is given in full, ready to copy. A later release replaces these steps with a menu bar app.
 
@@ -60,7 +60,7 @@ Setup asks you for:
 1. **Bridge username.** Copy it from the Bridge window.
 2. **Host, port, and security.** Press Return to accept the usual values, or type the ones Bridge shows.
 3. **Bridge password.** Copy it from the Bridge window and paste it when asked. Nothing appears while you paste; that is normal. Setup stores it in your Mac's Keychain. It is never saved to a file.
-4. **Certificate check.** Setup connects to Bridge and shows its certificate fingerprint, a long string of letters and numbers. Bridge runs on your own Mac, so this connection never leaves your computer. Type `yes` to trust it. From then on, bridge-mail-mcp refuses to connect if that certificate changes.
+4. **Certificate check.** Setup connects to Bridge and shows its certificate fingerprint, a long string of letters and numbers. Bridge runs on your own Mac, so this connection never leaves your computer, and on a Mac that only you use, accepting is the expected step. Type `yes` to trust it. From then on, bridge-mail-mcp refuses to connect if that certificate changes.
 
 Setup also creates your settings file. New installs start **read-only**: the assistant can read and search, but can't write drafts or move anything.
 
@@ -103,7 +103,8 @@ It prints something like this, with your own home folder in the path:
 
    If this says "No such file or directory," you have no settings yet, and there is nothing to back up.
 
-2. In Claude Desktop, open **Settings**, then **Developer**, then click **Edit Config**. This opens the settings file in a text editor.
+2. In Claude Desktop, open **Settings**, then **Developer**, then click **Edit Config**. This shows the file `claude_desktop_config.json` in Finder. Control-click it and choose **Open With**, then **TextEdit**.
+   In TextEdit, open the **Edit** menu, then **Substitutions**, and make sure **Smart Quotes** is off. Curly quotes break the file.
 3. Add the server:
    - If the file is empty or contains only `{}`, replace everything with what `client-config` printed.
    - If the file already has an `"mcpServers"` section, add the `"bridge-mail-mcp": { ... }` block inside it, with a comma between it and the entry before it. Don't remove the other entries.

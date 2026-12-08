@@ -27,7 +27,7 @@ cd ~/bridge-mail-mcp/server
 | Pause everything | `uv run bridge-mail-mcp pause` |
 | Resume | `uv run bridge-mail-mcp resume` |
 
-You can also edit the file in a plain text editor. If you use TextEdit, first choose **Format > Make Plain Text**, and turn off smart quotes in **Edit > Substitutions**, because curly quotes break the file.
+You can also edit the file in a plain text editor. If you use TextEdit, turn off **Smart Quotes** in **Edit > Substitutions** first, because curly quotes break the file. If the **Format** menu shows **Make Plain Text**, choose it.
 
 ## If the file is missing or broken
 
@@ -76,7 +76,7 @@ Used only when `profile` is `custom`. Each entry is `true` (allowed) or `false` 
 | `tools.create_draft` | `false` | Write drafts, replies, and forwards |
 | `tools.move_message` | `false` | Move messages between folders |
 | `tools.set_flags` | `false` | Mark messages read, unread, flagged, or unflagged |
-| `tools.download_attachment` | `false` | Not available yet. Reserved for a later release. |
+| `tools.download_attachment` | `false` | Not available yet. The file accepts `true` but it has no effect until the tool ships. The `settings tool` command refuses to switch it on. |
 
 ### `account`
 

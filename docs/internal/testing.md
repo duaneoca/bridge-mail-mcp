@@ -34,12 +34,14 @@ These protect the hard rules in CLAUDE.md. A failure here blocks a merge with no
 | Every registered tool is wrapped by the guard | 4 |
 | The IMAP wrapper exposes no method that deletes, expunges, or sets `\Deleted`; a source scan finds `EXPUNGE` and `\Deleted` only in rejection lists | 1 |
 | Property-based (Hypothesis): random, truncated, and corrupt settings files never resolve to more than read-only | 5 |
-| No settings file resolves to read-only, not to the last good settings | 5, 6 |
+| A missing or invalid settings file resolves to read-only, not to the last good settings | 5, 6 |
 | Canary: a known fake password and a known body string go through a full GreenMail run and never appear in `server.log`, `activity.db`, or any error text | 7 |
 | A pin mismatch or missing pin stops the connection before LOGIN | 8 |
 | Prompt-injection fixtures always come back inside the untrusted block and never change settings or behavior | 9 |
 | Hostile MIME (bad encodings, huge headers, deep nesting, malformed boundaries) never crashes or hangs the server (Hypothesis, with timeouts) | 9 |
 | `imap_host` values that aren't loopback fail validation | 7 |
+| A body containing a literal closing marker can't end the untrusted block early | 9 |
+| The password never appears in the argv of any process the server or CLI starts | 7 |
 
 ### Static checks
 
@@ -73,5 +75,5 @@ Run before every release, with the owner present.
 7. Only with the owner's go-ahead at that moment: `organize` profile, create one draft, confirm it appears in Proton Mail's Drafts and was not sent.
 8. Only with the owner's go-ahead: move one message into a `Labels/` folder and confirm Bridge adds a label rather than moving it. Record the result in `docs/tools.md`.
 9. Re-pin: replace the pin file with a different certificate, confirm the server refuses, run `setup --repin`, confirm it recovers.
-10. Install docs: confirm the Bridge screens named in `install.md` match the current Bridge version, and update screenshots.
+10. Install docs: confirm the Bridge and Claude Desktop screens named in `install.md` match current versions, add or update screenshots (SPEC section 12 requires them), and record whether Bridge can export its certificate so users can compare fingerprints.
 11. `activity.db` shows the calls with `transport = stdio` and a fresh heartbeat; no subjects unless enabled.

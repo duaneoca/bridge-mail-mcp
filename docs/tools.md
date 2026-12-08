@@ -16,8 +16,9 @@ The assistant gets these from `list_recent`, `search`, and `read_thread`. If a f
 
 ## Limits
 
-- List and search tools return 25 messages by default and at most 200.
-- Message bodies come back inside a block marked as untrusted email content. Email can contain text written to trick an assistant, and the assistant is told not to follow it.
+- `list_recent` and `search` return 25 messages by default, `read_thread` 50. Every limit is at most 200. A limit outside 1 to 200 is adjusted to fit, not refused.
+- Message bodies come back inside a block marked as untrusted email content. Email can contain text written to trick an assistant, and the assistant is told not to follow it. An email can't close the block early.
+- Subjects, sender names, attachment filenames, and folder names are also written by other people. Treat them the same way, even though they sit outside the block.
 - Images and links in emails are never loaded.
 - Reading a message never marks it as read.
 
@@ -49,9 +50,11 @@ Returns what the assistant may do right now, so it can explain its limits to you
 {
   "profile": "read_only",
   "allowed_tools": ["get_permissions", "list_folders", "list_recent", "search", "read_message", "read_thread"],
-  "blocked_folders": ["Trash", "Spam"]
+  "blocked_folders": ["Trash", "Spam", "Folders/Taxes"]
 }
 ```
+
+`blocked_folders` lists Trash and Spam plus any folders in your `move.blocked_folders` setting. When paused, this tool refuses like every other tool.
 
 ## `list_folders`
 
@@ -113,7 +116,7 @@ Finds messages in one folder. Every input is optional; the ones you give are com
 |---|---|---|---|
 | `folder` | string | `"INBOX"` | |
 | `from_address` | string | | Matches the sender's name or address |
-| `to_address` | string | | Matches any recipient |
+| `to_address` | string | | Matches the To, Cc, or Bcc fields |
 | `subject` | string | | Text in the subject |
 | `body` | string | | Text in the message body |
 | `since` | date | | `YYYY-MM-DD`, on or after this date |
@@ -190,7 +193,7 @@ Saves a draft in your Drafts folder. It is not sent. You review it in Proton Mai
 | `reply_to` | message reference | | Makes this a reply: threads it and quotes the original |
 | `forward` | message reference | | Makes this a forward: quotes the original. Attachments are not forwarded yet. |
 
-`reply_to` and `forward` can't be used together.
+`reply_to` and `forward` can't be used together. A new message or a forward needs at least one address in `to`, `cc`, or `bcc`.
 
 **Returns:**
 
@@ -220,6 +223,7 @@ Moves messages from one folder to another.
 - The destination is Trash or Spam, matched by the folder's role or by name, ignoring case
 - The destination is in your `move.blocked_folders` setting
 - The mail server can't move messages without deleting them
+- More than 100 messages, or messages from more than one folder
 
 **Labels:** in Proton Mail Bridge, moving a message into a folder under `Labels/` adds that label. The message stays where it was.
 
@@ -239,4 +243,4 @@ Marks messages read, unread, flagged, or unflagged.
 
 **Returns:** `{ "updated": 3 }`
 
-**Refused when:** any other flag is given, including `\Deleted` and `\Draft`.
+**Refused when:** any other flag is given, including `\Deleted` and `\Draft`; or more than 100 messages, or messages from more than one folder.

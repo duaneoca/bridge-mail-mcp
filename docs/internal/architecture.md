@@ -38,18 +38,18 @@ Every registered tool is wrapped by the guard. A test enforces this.
 
 | Module | Responsibility |
 |---|---|
-| `cli.py` | `serve`, `setup`, `check`, `client-config`, `settings`, `pause`, `resume` |
+| `cli.py` | The commands in SPEC section 3: `serve`, `setup`, `check`, `client-config`, `settings` subcommands, `pause`, `resume` |
 | `paths.py` | Data folder location and file paths |
 | `context.py` | `CallContext` |
 | `settings.py` | Schema validation, fail-closed loading, mtime reload, atomic writes |
 | `policy.py` | Profiles, allowed tools, move blocking, flag filtering. Pure functions, no I/O |
-| `keychain.py` | Store and read the Bridge password through `/usr/bin/security` |
+| `keychain.py` | Store and read the Bridge password through `/usr/bin/security`. Writes let `security` prompt on the terminal, so the password never appears in argv |
 | `tls.py` | Fingerprint capture at setup, verification at connect |
 | `imap.py` | The only code that talks IMAP. Has no delete or expunge capability |
 | `mime.py` | Header decoding, body extraction, HTML to text |
 | `threads.py` | Thread reconstruction |
 | `drafts.py` | Building draft, reply, and forward messages |
-| `activity.py` | Call log, heartbeat thread, pruning |
+| `activity.py` | Call log, heartbeat thread (also polls the settings file and triggers `tools/list_changed`), pruning |
 | `tools.py` | Tool implementations |
 | `server.py` | MCP registration, guard, filtered tool list, transports |
 

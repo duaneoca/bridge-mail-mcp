@@ -29,6 +29,7 @@ New installs start **read-only**. You choose when to allow drafts and organizing
 
 - **These limits apply to this server only.** If you also give an AI a terminal, file access to your home folder, or control of your screen on the same Mac account, that AI could change these settings or reach your mail through Bridge directly. Don't combine them unless you accept that risk.
 - **Email can contain instructions aimed at your assistant.** The server marks every message body as untrusted, and the limits above cap what a tricked assistant can do. They can't stop it from reading mail or writing a misleading draft.
+- **Your assistant's other tools are outside these limits.** If your assistant can also browse the web, post messages, or use other mail accounts, an email could trick it into passing your mail to someone else. This server can't prevent that. Be careful which tools you enable alongside it.
 - **Your mail goes to your AI provider.** Anything the assistant reads is sent to the company that runs your AI, the same as pasting it into a chat.
 - **Bridge keeps a decrypted copy of your mail on your Mac.** That is how Bridge works. Pointing an AI at it is a trade you should make knowingly.
 

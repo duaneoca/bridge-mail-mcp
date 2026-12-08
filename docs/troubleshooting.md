@@ -8,6 +8,16 @@ cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp check
 
 Below are the messages you or your assistant may see, and how to fix each one. The headings are the messages themselves, so you can search this page for the text you saw.
 
+## Installing
+
+### zsh: command not found: uv
+
+Terminal hasn't picked up uv yet. Close Terminal completely, open it again, and rerun the command. If it still fails, run the uv install command from [install step 2](install.md#step-2-install-uv) again.
+
+### fatal: destination path already exists
+
+bridge-mail-mcp is already downloaded. To update it instead, see [update](install.md#update).
+
 ## Setup and connection
 
 ### bridge-mail-mcp is not set up yet
@@ -63,6 +73,7 @@ The `account.imap_host` setting points somewhere other than this Mac. bridge-mai
 The settings file has a mistake. The server keeps working, read-only, until it's fixed. The message includes the reason, and `check` shows it too.
 
 - If you edited the file by hand, look for curly quotes, a missing comma, or a misspelled setting name. See [configuration](configuration.md).
+- If the problem is in the `account` section, the assistant can't read mail either. Run `uv run bridge-mail-mcp setup` again to rewrite it.
 - To fix it with commands instead, use `uv run bridge-mail-mcp settings show` to see what was read, then set each value again with the `settings` commands.
 
 ### bridge-mail-mcp is paused by the user
@@ -112,6 +123,18 @@ The server didn't advertise the IMAP MOVE feature. bridge-mail-mcp never deletes
 ### Reply and forward can't be combined
 
 The assistant asked for a draft that is both a reply and a forward. It should choose one.
+
+### A draft needs at least one recipient
+
+The assistant tried to write a new message or forward without any address. It should ask you who the message is for.
+
+### Too many messages, or messages from more than one folder
+
+`move_message` and `set_flags` take up to 100 messages at a time, all from the same folder. The assistant should split the request.
+
+### This tool isn't available yet
+
+You tried to switch on `download_attachment`. It is reserved for a later release and has no effect yet.
 
 ## Your AI app
 
