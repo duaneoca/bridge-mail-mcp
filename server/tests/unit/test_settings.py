@@ -654,12 +654,27 @@ def test_long_duplicate_key_is_shortened() -> None:
 
 
 def test_many_identical_errors_are_fast(tmp_path: Path) -> None:
-    text = '{"schema_version":1,"kill_switch":false,"profile":"read_only",'
-    text += '"move":{"blocked_folders":[' + ",".join(["1"] * 30000) + "]}}"
-    started = time.perf_counter()
-    loaded = load(write(tmp_path / "settings.json", text))
-    assert time.perf_counter() - started < 1.5
-    assert loaded.settings.locked == "invalid"
+    """Checking errors grows linearly with their number, not quadratically.
+
+    Compares two sizes on the same machine instead of a fixed time limit,
+    which failed on busy CI runners. Linear is about 10x for 10x the input;
+    quadratic would be about 100x.
+    """
+
+    def fastest_load(count: int) -> float:
+        text = '{"schema_version":1,"kill_switch":false,"profile":"read_only",'
+        text += '"move":{"blocked_folders":[' + ",".join(["1"] * count) + "]}}"
+        path = write(tmp_path / f"settings-{count}.json", text)
+        times = []
+        for _ in range(3):
+            started = time.perf_counter()
+            loaded = load(path)
+            times.append(time.perf_counter() - started)
+            assert loaded.settings.locked == "invalid"
+        return min(times)
+
+    small, large = fastest_load(3000), fastest_load(30000)
+    assert large < 40 * small + 0.05
 
 
 def test_duplicate_in_nested_sections_lists_every_line() -> None:

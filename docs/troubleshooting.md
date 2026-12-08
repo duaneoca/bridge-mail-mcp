@@ -28,17 +28,91 @@ Setup hasn't been run, or the settings file has no account details.
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
 ```
 
+### Setup asks questions, so run it in Terminal
+
+Setup was started without a terminal, for example by another app or with input piped in. Open Terminal and run the setup command from [install step 4](install.md#step-4-connect-it-to-bridge).
+
+### Setup was cancelled, or Stopped. Anything already saved was kept
+
+Setup ended before it finished, because you pressed Control and D at a question, input ended, or you pressed Control and C. Whatever setup had already saved (account details, password, certificate) is kept. Run setup again to finish; it offers your earlier answers in brackets.
+
+### Too many tries
+
+Setup asked the same question five times without getting an answer it could use. Have Bridge's mailbox details open, then run setup again.
+
+### The host must be this Mac
+
+Setup only accepts `127.0.0.1` or `::1` as the IMAP host, because Bridge runs on your Mac and bridge-mail-mcp never sends your Bridge password to another computer. Press Return to accept `127.0.0.1`.
+
+### The settings file is invalid, so setup didn't change anything
+
+Setup won't overwrite a settings file that has a mistake in it, because that could lose your other settings. The message lists the problems. Fix them, or replace the file with a clean, paused one and run setup again:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp pause
+```
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
+```
+
+Then turn the kill switch off with `uv run bridge-mail-mcp resume`.
+
 ### Can't reach Proton Mail Bridge
 
-The server couldn't connect to Bridge at the host and port in your settings.
+bridge-mail-mcp couldn't connect to Bridge at the host and port in your settings. The words in brackets say why:
+
+- **nothing is listening there**: Bridge isn't running, or it uses a different port.
+- **no answer in time**: something is on that port but didn't answer within 5 seconds (15 seconds for the whole exchange). Quit and reopen Bridge.
+- **the secure connection failed; the security setting may be wrong**: Bridge's security setting (STARTTLS or SSL) doesn't match yours.
 
 1. Make sure Proton Mail Bridge is open and signed in.
 2. In Bridge, check the IMAP port and security setting in your mailbox details.
 3. If they differ from your settings, run setup again and enter the values Bridge shows.
 
+### Bridge didn't send an IMAP greeting in time
+
+Your settings say `starttls`, and nothing on Bridge's port started the conversation. The usual cause is that Bridge is set to SSL, which waits for an encrypted connection instead. Check the security setting in Bridge's mailbox details. If it says SSL, run setup again and enter `ssl` for security. If it says STARTTLS, quit and reopen Bridge, then run `check` again.
+
+### Bridge refused STARTTLS
+
+Your settings say `starttls`, but the program on Bridge's port turned it down. Check the security setting in Bridge's mailbox details. If it says SSL, run setup again and enter `ssl` for security.
+
+### The program on Bridge's port didn't answer like Bridge
+
+Something other than Bridge is using that port. Check the port in Bridge's mailbox details and run setup again with it.
+
+### Bridge closed the connection, Bridge didn't answer STARTTLS, or Bridge sent a line that was too long
+
+The program on Bridge's port stopped part way or answered in a way Bridge doesn't. Quit and reopen Bridge, then run `check` again. If it keeps happening, another program may be using Bridge's port.
+
+### Bridge sent unexpected data before TLS started
+
+Something sent extra data at the moment the connection switched to encryption. That can be a sign that another program is interfering with the connection, so bridge-mail-mcp stopped. Quit and reopen Bridge, then run `check` again.
+
+### Bridge didn't present a certificate
+
+The secure connection started, but no certificate came back. Quit and reopen Bridge, then run setup again.
+
 ### The Bridge password isn't in the Keychain
 
 The Keychain entry is missing, perhaps after the password was removed or the Mac was restored. Run setup again and paste the password from Bridge's mailbox details.
+
+### The Keychain couldn't save, look up, or read the Bridge password
+
+macOS's `security` tool reported a problem, with the status number in the message. The usual cause is a locked Keychain: unlock it in Keychain Access, then try again. If you pressed Cancel or the two passwords you pasted didn't match, run setup again.
+
+### The Keychain didn't answer in time
+
+macOS may be showing a dialog asking whether to allow access to the Keychain. Answer it, then try again.
+
+### The Bridge password in the Keychain isn't readable text
+
+The stored item isn't a password bridge-mail-mcp can use. Run setup again and replace the password when asked.
+
+### Couldn't run /usr/bin/security
+
+macOS's Keychain tool is missing or can't be run, which is very unusual. Restart your Mac and try again.
 
 ### Bridge rejected the username or password
 
@@ -50,19 +124,41 @@ Bridge changes this password if you remove and re-add your account in Bridge.
 
 Setup hasn't saved Bridge's certificate yet, or the file was removed. Run setup again and type `yes` at the certificate step.
 
-### Bridge's certificate changed
+### The certificate wasn't trusted
 
-bridge-mail-mcp saw a different certificate than the one you trusted during setup, so it refused to connect. This usually happens after Bridge updates itself.
-
-If you just updated or reinstalled Bridge, trust the new certificate:
+You didn't type `yes` at the certificate step (only the whole word counts; `y` doesn't), so bridge-mail-mcp won't connect to Bridge. Your other answers were saved. When you're ready, trust the certificate:
 
 ```bash
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup --repin
 ```
 
-If Bridge didn't change recently, something else may be answering on Bridge's port. Quit and reopen Bridge, then run `check` again before you re-pin.
+### The certificate wasn't checked
 
-### The IMAP host must be this Mac
+Setup couldn't reach Bridge, so it skipped the certificate step. Your other answers were saved. Open Bridge, then run `setup --repin`.
+
+### The pinned certificate can't be used
+
+The file `bridge-cert.pem` in the data folder is damaged, isn't a plain file you own, isn't a certificate, or other accounts on this Mac could change it or its folder. Unless you changed the file yourself, treat this like [a changed certificate](#bridges-certificate-changed): check the fingerprint before you trust a new one. Then run `setup --repin`, check the fingerprint as [install step 4](install.md#check-the-certificate-fingerprint) shows, and type `yes` to replace it. Setup saves the new file with the right permissions.
+
+When setup itself finds this, it says `WARNING: a certificate was trusted before, but its file can't be used`.
+
+### Couldn't save the certificate
+
+Setup couldn't write `bridge-cert.pem`, usually because the disk is full. Free some space and run `setup --repin`.
+
+### Bridge's certificate changed
+
+bridge-mail-mcp saw a different certificate than the one you trusted during setup, so it refused to connect. This usually happens after Bridge updates itself.
+
+If you just updated, reinstalled, or reset Bridge, trust the new certificate. Setup shows a warning with the old and new fingerprints; check the new one against Bridge's own copy as [install step 4](install.md#check-the-certificate-fingerprint) shows, and type `yes` only if they match:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup --repin
+```
+
+If Bridge didn't change recently, something else may be answering on Bridge's port, pretending to be Bridge to get your Bridge password. Don't re-pin. Quit and reopen Bridge, then run `check` again. If the certificate still doesn't match Bridge's exported copy, restart your Mac and check again before you trust anything.
+
+### bridge-mail-mcp only connects to Bridge on this Mac
 
 The `account.imap_host` setting points somewhere other than this Mac. bridge-mail-mcp only talks to Bridge on your own Mac, so it doesn't send your Bridge password over a network. Set it back to `127.0.0.1` by running setup again.
 
@@ -315,6 +411,14 @@ The assistant tried to write a new message or forward without any address. It sh
 You tried to switch on `download_attachment`. It is reserved for a later release and has no effect yet.
 
 ## Your AI app
+
+### Couldn't find the installed command
+
+`client-config` couldn't find the `bridge-mail-mcp` program it should point your AI app to. Run it from the install folder, exactly as in [install step 6](install.md#step-6-add-it-to-your-ai-app):
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp client-config
+```
 
 ### The assistant doesn't see any mail tools
 

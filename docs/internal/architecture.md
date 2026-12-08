@@ -44,7 +44,8 @@ Every registered tool is wrapped by the guard. A test enforces this.
 | `settings.py` | Schema validation, fail-closed loading, reload when the file's bytes change, atomic writes, the writers' lock |
 | `policy.py` | Profiles, `required_permissions(tool, args)`, move blocking, flag filtering. Pure functions, no I/O |
 | `keychain.py` | Store and read the Bridge password through `/usr/bin/security`. Writes let `security` prompt on the terminal, so the password never appears in argv |
-| `tls.py` | Fingerprint capture at setup, verification at connect |
+| `tls.py` | Reading Bridge's certificate (STARTTLS or SSL, no login), fingerprints, the pin file, verification at connect |
+| `setup_flow.py` | `setup`, `setup --repin`, `check`, and `client-config`, with terminal input and output passed in so tests can drive them |
 | `imap.py` | The only code that talks IMAP. Has no delete or expunge capability |
 | `mime.py` | Header decoding, body extraction, HTML to text |
 | `threads.py` | Thread reconstruction |

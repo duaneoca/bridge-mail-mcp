@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TextIO
 
-from bridge_mail_mcp import __version__, paths, policy
+from bridge_mail_mcp import __version__, keychain, paths, policy, setup_flow
 from bridge_mail_mcp.settings import (
     LoadedSettings,
     Settings,
@@ -63,6 +63,13 @@ def build_parser() -> argparse.ArgumentParser:
     unblock.add_argument("folder")
     subjects = actions.add_parser("subjects", help="record subjects in the activity log")
     subjects.add_argument("state", choices=("on", "off"))
+
+    setup = commands.add_parser("setup", help="connect to Bridge: account, password, certificate")
+    setup.add_argument(
+        "--repin", action="store_true", help="only trust Bridge's new certificate after it changed"
+    )
+    commands.add_parser("check", help="check every part of the setup")
+    commands.add_parser("client-config", help="print the settings an MCP app needs")
 
     commands.add_parser("pause", help="make every tool refuse (kill switch on)")
     commands.add_parser("resume", help="turn the kill switch off")
@@ -230,8 +237,28 @@ def _pause(path: Path, out: TextIO) -> None:
     print("Paused. Every tool now refuses. To undo: bridge-mail-mcp resume", file=out)
 
 
-def _run(args: argparse.Namespace, out: TextIO) -> int:
+def _console(out: TextIO) -> setup_flow.Console:
+    return setup_flow.Console(ask=input, say=lambda text: print(text, file=out, flush=True))
+
+
+def _run_setup(args: argparse.Namespace, out: TextIO) -> int:
+    if not sys.stdin.isatty():
+        raise CommandError("Setup asks questions, so run it in Terminal.")
+    settings_file, pin_file = setup_flow.data_paths()
+    flow = setup_flow.repin if args.repin else setup_flow.setup
+    return EXIT_OK if flow(_console(out), settings_file, pin_file) else EXIT_REFUSED
+
+
+def _run(args: argparse.Namespace, out: TextIO) -> int:  # noqa: PLR0911 - one branch per command
     path = paths.settings_path()
+    if args.command == "setup":
+        return _run_setup(args, out)
+    if args.command == "check":
+        ok = setup_flow.check(_console(out), path, paths.bridge_cert_path())
+        return EXIT_OK if ok else EXIT_REFUSED
+    if args.command == "client-config":
+        setup_flow.client_config(_console(out))
+        return EXIT_OK
     if args.command == "pause":
         _pause(path, out)
         return EXIT_OK
@@ -271,8 +298,11 @@ def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
         return EXIT_OK
     try:
         return _run(args, stream)
-    except CommandError as exc:
+    except (CommandError, setup_flow.SetupError, keychain.KeychainError) as exc:
         print(str(exc), file=sys.stderr)
+        return EXIT_REFUSED
+    except KeyboardInterrupt:
+        print("\nStopped. Anything already saved was kept.", file=sys.stderr)
         return EXIT_REFUSED
     except OSError as exc:
         print(

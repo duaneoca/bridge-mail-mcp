@@ -1,0 +1,6 @@
+# Findings reviewed and accepted as false positives. Each line is a gitleaks
+# fingerprint: commit:file:rule:line. Prefer an inline "gitleaks:allow" comment
+# for new code; use this file only for findings already in history.
+
+# Synthetic canary password in a test, not a real secret (PR 5).
+01beb901f21775593aaac110c2b0797f7b07229d:server/tests/unit/test_keychain.py:generic-api-key:9

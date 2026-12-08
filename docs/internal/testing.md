@@ -10,7 +10,7 @@ Settings, profiles, policy, MIME decoding, HTML to text, threading, and draft bu
 
 Coverage gates, enforced in CI (coverage is opt-in locally, so partial runs aren't failed by the gate):
 
-- 100% branch coverage on `settings.py` and `policy.py` (enforced since step 3), and on the guard in `server.py` (added in step 8)
+- 100% branch coverage on `settings.py` and `policy.py` (since step 3), `activity.py` (since step 4), `tls.py`, `keychain.py`, and `setup_flow.py` (since step 5), and on the guard in `server.py` (added in step 8)
 - 90% line coverage overall
 
 ### Integration tests (`server/tests/integration/`, marker `integration`)
@@ -47,7 +47,9 @@ These protect the hard rules in CLAUDE.md. A failure here blocks a merge with no
 | The settings problem text and heartbeat tracebacks go to `server.log` only; stderr, which the MCP client keeps, gets a fixed line, a failed `server.log` write reports a fixed line, never the record, and nothing reaches stderr before logging is set up (checked in a fresh process) (`tests/unit/test_activity.py`, `tests/unit/test_logs.py`) | 9 |
 | `folder` in `activity.db` is only ever a folder name the server listed from IMAP, and `summary` is built from counts only; both are in the canary run (added with the guard in step 8) | 7, 9 |
 | Canary: a known fake password and a known body string go through a full GreenMail run and never appear in `server.log`, `activity.db`, or any error text | 7 |
-| A pin mismatch or missing pin stops the connection before LOGIN | 8 |
+| A pin mismatch or missing pin stops the connection before LOGIN (with the IMAP code in step 6) | 8 |
+| `store_password` takes no password and puts `-w` last; only `keychain.py` runs `security`; setup never reads the password; `Secret` never prints itself; Keychain errors and timeouts never carry the password (`tests/security/test_credentials_and_pinning.py`, `tests/unit/test_keychain.py`, using a fake `security` script, never the real Keychain) | 7 |
+| A pin is saved only by setup and only after `yes`; declining saves nothing; one place makes the unverified TLS context; reading the certificate never logs in, sends only `STARTTLS` before TLS, contacts only loopback, and refuses data injected before the handshake (`tests/security/test_credentials_and_pinning.py`, `tests/unit/test_tls.py`, `tests/unit/test_setup_flow.py`, against a fake Bridge in `tests/fakebridge.py` with a certificate made by `openssl` at test time) | 8 |
 | Prompt-injection fixtures always come back inside the untrusted block and never change settings or behavior | 9 |
 | Hostile MIME (bad encodings, huge headers, deep nesting, malformed boundaries) never crashes or hangs the server (Hypothesis, with timeouts) | 9 |
 | `imap_host` values that aren't loopback fail validation | 7 |

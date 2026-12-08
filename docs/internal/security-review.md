@@ -12,6 +12,7 @@ A PR touching any of these needs the security review:
 - `server/src/bridge_mail_mcp/settings.py`
 - `server/src/bridge_mail_mcp/policy.py`
 - `server/src/bridge_mail_mcp/cli.py` (it writes settings)
+- `server/src/bridge_mail_mcp/setup_flow.py` (it stores the password and pins the certificate)
 - `server/src/bridge_mail_mcp/server.py` (the guard and tool registration)
 - `server/src/bridge_mail_mcp/activity.py` and `shared/activity.sql`
 - `server/src/bridge_mail_mcp/logs.py`
