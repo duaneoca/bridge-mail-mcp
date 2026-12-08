@@ -1,5 +1,6 @@
 import json
 import os
+import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ from bridge_mail_mcp.settings import (
     ABOUT,
     DEFAULT_SETTINGS,
     LOCK_FILE_NAME,
+    MAX_MESSAGE_CHARS,
     MAX_NESTING,
     MAX_PROBLEMS_SHOWN,
     MAX_SETTINGS_BYTES,
@@ -24,6 +26,7 @@ from bridge_mail_mcp.settings import (
     load,
     nesting_depth,
     parse_json,
+    safe_message,
     save,
     settings_lock,
     to_document,
@@ -169,7 +172,8 @@ def test_long_values_are_shortened() -> None:
         ),
         (
             full_document(account=dict(ACCOUNT, keychain_service="bad name!")),
-            'account.keychain_service: has characters that aren\'t allowed: "bad name!"',
+            "account.keychain_service: has characters that aren't allowed. "
+            "Use letters, digits, dots, dashes, or underscores",
         ),
     ],
 )
@@ -605,3 +609,80 @@ def test_loaded_settings_must_be_locked_exactly_when_there_is_a_problem(
 ) -> None:
     with pytest.raises(ValueError, match="locked exactly"):
         LoadedSettings(settings=settings, problem=problem)
+
+
+# Hostile content in problem messages (security review of the messages)
+
+
+@pytest.mark.parametrize("value", ["\ud800", "x\x7f\u202e\x9b2J", "\x1b[2J"])
+def test_echoed_values_are_escaped_and_encodable(tmp_path: Path, value: str) -> None:
+    text = json.dumps(full_document(profile=value))
+    problem = load(write(tmp_path / "settings.json", text)).problem
+    assert problem is not None
+    problem.encode("utf-8")
+    assert all(char == "\n" or char.isprintable() for char in problem)
+
+
+def test_unencodable_problem_from_any_path_is_made_safe(tmp_path: Path) -> None:
+    text = '{"\\ud800": 1, "\\ud800": 2}'
+    problem = load(write(tmp_path / "settings.json", text)).problem
+    assert problem is not None
+    problem.encode("utf-8")
+    assert "appears more than once" in problem
+
+
+def test_safe_message_caps_length() -> None:
+    assert safe_message("a" * 5000) == "a" * MAX_MESSAGE_CHARS + "..."
+    assert safe_message("line one\nline two") == "line one\nline two"
+    assert safe_message("x\ud800") == "x\\ud800"
+
+
+def test_many_unknown_settings_are_capped(tmp_path: Path) -> None:
+    document = full_document(**{f"extra{n:04}": 1 for n in range(4000)})
+    problem = load(write_json(tmp_path / "settings.json", document)).problem
+    assert problem is not None
+    assert "unknown settings 'extra0000', 'extra0001'" in problem
+    assert "and 3995 more" in problem
+    assert len(problem) <= MAX_MESSAGE_CHARS + 3
+
+
+def test_long_duplicate_key_is_shortened() -> None:
+    key = "k" * 30000
+    with pytest.raises(ValueError, match="appears more than once") as caught:
+        parse_json(f'{{"{key}": 1, "{key}": 2}}')
+    assert len(str(caught.value)) < 400
+
+
+def test_many_identical_errors_are_fast(tmp_path: Path) -> None:
+    text = '{"schema_version":1,"kill_switch":false,"profile":"read_only",'
+    text += '"move":{"blocked_folders":[' + ",".join(["1"] * 30000) + "]}}"
+    started = time.perf_counter()
+    loaded = load(write(tmp_path / "settings.json", text))
+    assert time.perf_counter() - started < 1.5
+    assert loaded.settings.locked == "invalid"
+
+
+def test_duplicate_in_nested_sections_lists_every_line() -> None:
+    text = '{"activity": {"x": 1},\n"move": {"x": 1,\n\n"x": 2}}'
+    with pytest.raises(ValueError, match=r"\(it's written on lines 1, 2, 4\)$"):
+        parse_json(text)
+
+
+def test_duplicate_written_many_times_caps_the_line_list() -> None:
+    text = "{" + ",\n".join('"x": 1' for _ in range(8)) + "}"
+    with pytest.raises(ValueError, match=r"lines 1, 2, 3, 4, 5, and more\)$"):
+        parse_json(text)
+
+
+def test_list_positions_sort_as_numbers() -> None:
+    folders = [str(n) for n in range(11)]
+    folders[2] = ""
+    folders[10] = ""
+    problem = validation_problem(full_document(move={"blocked_folders": folders}))
+    assert problem is not None
+    assert problem.index("blocked_folders.2:") < problem.index("blocked_folders.10:")
+
+
+def test_huge_number_gets_a_plain_message() -> None:
+    with pytest.raises(ValueError, match=r"^a number in the file is far too long$"):
+        parse_json('{"imap_port": ' + "9" * 5000 + "}")

@@ -122,7 +122,7 @@ _ACCOUNT_VALIDATOR: Final = _StrictValidator({"$defs": SCHEMA["$defs"], "$ref": 
 
 class _DuplicateKeyError(ValueError):
     def __init__(self, key: str) -> None:
-        super().__init__(f"the setting {key!r} appears more than once")
+        super().__init__(f"the setting {_shorten(key)!r} appears more than once")
         self.key = key
 
 
@@ -139,13 +139,22 @@ def _reject_constant(name: str) -> Any:
     raise ValueError(f"{name} is not allowed")
 
 
-def _second_occurrence_line(text: str, key: str) -> int | None:
-    """Line of the second place `key` is written as a setting name, if it can be found."""
+def _duplicate_location(text: str, key: str) -> str:
+    """Where a duplicated setting name is written, as precisely as the text allows.
+
+    With exactly two places it names the second. With more (the same name can
+    be used in different sections) it lists them all, so it never points at
+    the wrong one. If the name was written with escapes, it says nothing.
+    """
     pattern = re.compile(re.escape(json.dumps(key)) + r"\s*:")
-    matches = list(pattern.finditer(text))
-    if len(matches) < 2:  # noqa: PLR2004 - a duplicate means at least two
-        return None
-    return text.count("\n", 0, matches[1].start()) + 1
+    lines = [text.count("\n", 0, match.start()) + 1 for match in pattern.finditer(text)]
+    if len(lines) < 2:  # noqa: PLR2004 - a duplicate means at least two
+        return ""
+    if len(lines) == 2:  # noqa: PLR2004
+        return f" (again on line {lines[1]})"
+    shown = ", ".join(str(line) for line in lines[:MAX_PROBLEMS_SHOWN])
+    more = ", and more" if len(lines) > MAX_PROBLEMS_SHOWN else ""
+    return f" (it's written on lines {shown}{more})"
 
 
 def parse_json(text: str) -> Any:
@@ -160,9 +169,11 @@ def parse_json(text: str) -> Any:
     except json.JSONDecodeError as exc:
         raise ValueError(f"line {exc.lineno}, column {exc.colno}: {exc.msg}") from exc
     except _DuplicateKeyError as exc:
-        line = _second_occurrence_line(text, exc.key)
-        where = f" (again on line {line})" if line is not None else ""
-        raise ValueError(f"{exc}{where}") from exc
+        raise ValueError(f"{exc}{_duplicate_location(text, exc.key)}") from exc
+    except ValueError as exc:
+        if "integer string conversion" in str(exc):
+            raise ValueError("a number in the file is far too long") from exc
+        raise
 
 
 def nesting_depth(document: Any) -> int:
@@ -205,10 +216,31 @@ _PLAIN_TYPES: Final = {
     "array": "a list in [ ]",
 }
 MAX_PROBLEMS_SHOWN: Final = 5
+MAX_MESSAGE_CHARS: Final = 1500
 
 
 def _show_value(value: Any) -> str:
-    return _shorten(json.dumps(value, ensure_ascii=False))
+    # ASCII escapes, so no control, bidi, or unpaired surrogate character from
+    # the file reaches a terminal or log as itself.
+    return _shorten(json.dumps(value))
+
+
+def safe_message(text: str) -> str:
+    """Escape anything unprintable (except line breaks) and cap the length.
+
+    Problem messages can echo text from the settings file. This keeps them
+    encodable, keeps terminal control and bidi characters out, and keeps a
+    hostile file from producing a huge log line.
+    """
+    escaped = "".join(
+        char
+        if char == "\n" or char.isprintable()
+        else char.encode("unicode_escape").decode("ascii")
+        for char in text
+    )
+    if len(escaped) > MAX_MESSAGE_CHARS:
+        return escaped[:MAX_MESSAGE_CHARS] + "..."
+    return escaped
 
 
 def _plain_error(error: Any) -> str:  # noqa: PLR0911 - one wording per rule
@@ -217,8 +249,11 @@ def _plain_error(error: Any) -> str:  # noqa: PLR0911 - one wording per rule
     if rule == "additionalProperties":
         known = error.schema.get("properties", {})
         extras = sorted(key for key in value if key not in known)
-        names = ", ".join(repr(_shorten(key)) for key in extras)
-        return f"unknown setting {names}. Check the spelling against docs/configuration.md"
+        names = ", ".join(repr(_shorten(key)) for key in extras[:MAX_PROBLEMS_SHOWN])
+        if len(extras) > MAX_PROBLEMS_SHOWN:
+            names += f", and {len(extras) - MAX_PROBLEMS_SHOWN} more"
+        noun = "setting" if len(extras) == 1 else "settings"
+        return f"unknown {noun} {names}. Check the spelling against docs/configuration.md"
     if rule == "required":
         missing = [repr(key) for key in expected if key not in value]
         noun = "setting" if len(missing) == 1 else "settings"
@@ -240,12 +275,21 @@ def _plain_error(error: Any) -> str:  # noqa: PLR0911 - one wording per rule
     if rule == "uniqueItems":
         return "lists the same entry more than once"
     if rule == "pattern":
-        return f"has characters that aren't allowed: {_show_value(value)}"
+        # The value isn't echoed: someone who misreads this field might have
+        # pasted a password into it, and these messages go to the log.
+        return (
+            "has characters that aren't allowed. Use letters, digits, dots, dashes, or underscores"
+        )
     return _shorten(error.message)
 
 
 def _max_length(error: Any) -> Any:
     return error.schema.get("maxLength", "the allowed number of")
+
+
+def _path_order(error: Any) -> list[tuple[int, int, str]]:
+    # List positions sort as numbers, so item 2 comes before item 10.
+    return [(1, part, "") if isinstance(part, int) else (0, 0, str(part)) for part in error.path]
 
 
 def _where(error: Any) -> str:
@@ -256,13 +300,15 @@ def validation_problems(document: Any) -> list[str]:
     """Every reason the document is invalid, in plain language. Empty if valid."""
     if nesting_depth(document) > MAX_NESTING:
         return ["the settings file is nested too deeply"]
-    errors = sorted(_VALIDATOR.iter_errors(document), key=lambda e: [str(p) for p in e.path])
+    errors = sorted(_VALIDATOR.iter_errors(document), key=_path_order)
     problems: list[str] = []
+    seen: set[str] = set()
     for error in errors:
         where = _where(error)
         text = _plain_error(error)
         problem = f"{where}: {text}" if where else text
-        if problem not in problems:  # one "required" error arrives per missing key
+        if problem not in seen:  # one "required" error arrives per missing key
+            seen.add(problem)
             problems.append(problem)
     account_has_errors = any(e.absolute_path and e.absolute_path[0] == "account" for e in errors)
     if isinstance(document, Mapping) and "account" in document and not account_has_errors:
@@ -278,12 +324,12 @@ def validation_problem(document: Any) -> str | None:
     if not problems:
         return None
     if len(problems) == 1:
-        return problems[0]
+        return safe_message(problems[0])
     shown = problems[:MAX_PROBLEMS_SHOWN]
     lines = [f"{len(problems)} problems:", *(f"- {problem}" for problem in shown)]
     if len(problems) > len(shown):
         lines.append(f"- and {len(problems) - len(shown)} more")
-    return "\n".join(lines)
+    return safe_message("\n".join(lines))
 
 
 def _account_problem(raw: Any) -> bool:
@@ -354,7 +400,7 @@ def _fail_closed(problem: str, document: Any = None) -> LoadedSettings:
     except Exception:  # noqa: BLE001 - an account we can't check is no account
         account = None
     fallback = replace(DEFAULT_SETTINGS, account=account, locked="invalid")
-    return LoadedSettings(settings=fallback, problem=problem)
+    return LoadedSettings(settings=fallback, problem=safe_message(problem))
 
 
 def _read(path: Path) -> bytes | LoadedSettings:

@@ -87,7 +87,7 @@ Settings file is invalid, so every tool refuses until it's fixed.
 
 - A name like `account.imap_port` means the `imap_port` setting inside the `account` section.
 - If the file isn't valid JSON at all (a missing comma or bracket, or curly quotes), the message gives the line and column where reading stopped, such as `line 5, column 3`. The mistake is usually at the end of the line before.
-- If a setting appears twice, the message names it and the line of the second one.
+- If a setting appears twice, the message names it and the line of the second one. If the same name is used in more than one section, it lists every line where the name appears, so you can find the section that has it twice.
 
 - If you edited the file by hand, open it in a plain text editor and look for curly quotes, a missing or extra comma, a number written with quotes or a decimal point, or a misspelled setting name. See [configuration](configuration.md).
 - If the problem is in the `account` section, run `uv run bridge-mail-mcp setup` again to rewrite it.
