@@ -7,11 +7,13 @@ from typing import Any
 import pytest
 
 from bridge_mail_mcp.settings import (
+    ABOUT,
     DEFAULT_SETTINGS,
     LOCK_FILE_NAME,
     MAX_NESTING,
     MAX_SETTINGS_BYTES,
     Account,
+    LoadedSettings,
     Settings,
     SettingsError,
     SettingsStore,
@@ -448,3 +450,42 @@ def test_settings_lock_creates_owner_only_lock_file(tmp_path: Path) -> None:
         assert lock.stat().st_mode & 0o777 == 0o600
     with settings_lock(path):
         pass
+
+
+# _about note
+
+
+def test_saved_file_starts_with_about_note(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    save(path, DEFAULT_SETTINGS)
+    document = json.loads(path.read_text(encoding="utf-8"))
+    assert next(iter(document)) == "_about"
+    assert document["_about"] == ABOUT
+    assert "docs/configuration.md" in ABOUT
+    assert len(ABOUT) <= 1000
+
+
+def test_hand_edited_about_note_is_ignored(tmp_path: Path) -> None:
+    edited = full_document(_about="my notes: organize is on for now")
+    loaded = load(write_json(tmp_path / "settings.json", edited))
+    assert loaded.valid
+    assert loaded.settings == load(write_json(tmp_path / "plain.json", full_document())).settings
+
+
+@pytest.mark.parametrize("about", [1, None, ["note"], "x" * 1001])
+def test_about_note_must_be_short_text(about: Any) -> None:
+    assert validation_problem(full_document(_about=about)) is not None
+
+
+# LoadedSettings invariant
+
+
+@pytest.mark.parametrize(
+    ("settings", "problem"),
+    [(DEFAULT_SETTINGS, "something is wrong"), (LOCKED_INVALID, None), (LOCKED_MISSING, None)],
+)
+def test_loaded_settings_must_be_locked_exactly_when_there_is_a_problem(
+    settings: Settings, problem: str | None
+) -> None:
+    with pytest.raises(ValueError, match="locked exactly"):
+        LoadedSettings(settings=settings, problem=problem)

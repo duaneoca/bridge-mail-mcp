@@ -71,6 +71,7 @@ VALID_DOCUMENTS = st.fixed_dictionaries(
         "profile": st.sampled_from(["read_only", "organize", "custom"]),
     },
     optional={
+        "_about": st.text(max_size=50),
         "tools": st.dictionaries(
             st.sampled_from(["create_draft", "move_message", "set_flags", "download_attachment"]),
             st.booleans(),
@@ -93,8 +94,8 @@ def mutated_documents(draw: st.DrawFn) -> tuple[dict[str, Any], bool]:
     document: dict[str, Any] = draw(VALID_DOCUMENTS)
     kind = draw(st.sampled_from(["none", "top", "tool", "account", "delete", "extra"]))
     if kind == "top":
-        document[draw(st.sampled_from(["schema_version", "kill_switch", "profile"]))] = draw(
-            WRONG_VALUES
+        document[draw(st.sampled_from(["_about", "schema_version", "kill_switch", "profile"]))] = (
+            draw(WRONG_VALUES)
         )
     elif kind == "tool":
         tools = dict(document.get("tools", {}))
@@ -133,10 +134,13 @@ def _account_ok(account: Any) -> bool:
     )
 
 
-def strictly_valid(document: Any) -> bool:
+def strictly_valid(document: Any) -> bool:  # noqa: PLR0911 - one rule per return
     """Hand-written copy of the schema's rules, independent of the code under test."""
-    allowed = {"schema_version", "kill_switch", "profile", "tools", "account", "move", "activity"}
+    allowed = {"_about", "schema_version", "kill_switch", "profile"}
+    allowed |= {"tools", "account", "move", "activity"}
     if not isinstance(document, dict) or not set(document) <= allowed:
+        return False
+    if not isinstance(document.get("_about", ""), str) or len(document.get("_about", "")) > 1000:
         return False
     if not _is_int(document.get("schema_version")) or document["schema_version"] != 1:
         return False
@@ -175,7 +179,7 @@ def check_loaded(path: Path, document: Any | None) -> None:
 
 @SETTINGS_FOR_FILES
 @given(data=st.binary(max_size=2048))
-def test_random_bytes_never_grant_more_than_read_only(tmp_path: Path, data: bytes) -> None:
+def test_random_bytes_always_lock(tmp_path: Path, data: bytes) -> None:
     path = tmp_path / "settings.json"
     path.write_bytes(data)
     check_loaded(path, None)
@@ -199,9 +203,7 @@ def test_plausible_documents_follow_the_rules(tmp_path: Path, document: dict[str
 
 @SETTINGS_FOR_FILES
 @given(document=PLAUSIBLE_DOCUMENTS, cut=st.integers(min_value=0, max_value=400))
-def test_truncated_files_never_grant_more_than_read_only(
-    tmp_path: Path, document: dict[str, Any], cut: int
-) -> None:
+def test_truncated_files_always_lock(tmp_path: Path, document: dict[str, Any], cut: int) -> None:
     text = json.dumps(dict(document, profile="organize"))
     path = tmp_path / "settings.json"
     path.write_text(text[: min(cut, len(text) - 1)], encoding="utf-8")

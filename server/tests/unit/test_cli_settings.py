@@ -64,12 +64,49 @@ def test_show_invalid(data_home: Path) -> None:
     assert "Allowed tools" not in out
 
 
-@pytest.mark.usefixtures("data_home")
-def test_profile_creates_file_when_missing() -> None:
+@pytest.fixture
+def existing_settings(data_home: Path) -> Path:
+    """A valid read-only settings file, as setup would write."""
+    save(paths.settings_path(), DEFAULT_SETTINGS)
+    return data_home
+
+
+@pytest.mark.usefixtures("existing_settings")
+def test_profile_change() -> None:
     code, out = run("settings", "profile", "organize")
     assert code == EXIT_OK
     assert "organize" in out
     assert load(paths.settings_path()).settings.profile == "organize"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("resume",),
+        ("settings", "profile", "organize"),
+        ("settings", "tool", "create_draft", "off"),
+        ("settings", "block-folder", "Archive"),
+        ("settings", "unblock-folder", "Archive"),
+        ("settings", "subjects", "off"),
+    ],
+)
+@pytest.mark.usefixtures("data_home")
+def test_edits_refuse_when_file_is_missing(
+    command: tuple[str, ...], capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, _ = run(*command)
+    assert code == EXIT_REFUSED
+    assert "Run bridge-mail-mcp setup first" in capsys.readouterr().err
+    assert not paths.settings_path().exists()
+    assert load(paths.settings_path()).settings.locked == "missing"
+
+
+@pytest.mark.usefixtures("data_home")
+def test_pause_on_missing_file_creates_a_paused_file() -> None:
+    assert run("pause")[0] == EXIT_OK
+    loaded = load(paths.settings_path())
+    assert loaded.valid
+    assert loaded.settings.kill_switch is True
 
 
 @pytest.mark.usefixtures("data_home")
@@ -79,7 +116,7 @@ def test_profile_rejects_unknown_name(capsys: pytest.CaptureFixture[str]) -> Non
     assert "invalid choice" in capsys.readouterr().err
 
 
-@pytest.mark.usefixtures("data_home")
+@pytest.mark.usefixtures("existing_settings")
 def test_tool_on_and_off() -> None:
     assert run("settings", "tool", "create_draft", "on")[0] == EXIT_OK
     assert load(paths.settings_path()).settings.enabled_tools == {"create_draft"}
@@ -95,7 +132,7 @@ def test_unshipped_tool_cannot_be_switched_on(capsys: pytest.CaptureFixture[str]
     assert not paths.settings_path().exists()
 
 
-@pytest.mark.usefixtures("data_home")
+@pytest.mark.usefixtures("existing_settings")
 def test_unshipped_tool_can_be_switched_off() -> None:
     assert run("settings", "tool", "download_attachment", "off")[0] == EXIT_OK
 
@@ -107,7 +144,7 @@ def test_unknown_tool_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
     assert "Unknown tool: delete_message" in capsys.readouterr().err
 
 
-@pytest.mark.usefixtures("data_home")
+@pytest.mark.usefixtures("existing_settings")
 def test_block_and_unblock_folder() -> None:
     assert run("settings", "block-folder", "Folders/Taxes")[0] == EXIT_OK
     assert run("settings", "block-folder", "folders/taxes")[0] == EXIT_OK
@@ -123,7 +160,7 @@ def test_trash_cannot_be_unblocked(capsys: pytest.CaptureFixture[str]) -> None:
     assert "always blocked" in capsys.readouterr().err
 
 
-@pytest.mark.usefixtures("data_home")
+@pytest.mark.usefixtures("existing_settings")
 def test_subjects_on_and_off() -> None:
     assert run("settings", "subjects", "on")[0] == EXIT_OK
     assert load(paths.settings_path()).settings.include_subjects is True
@@ -171,6 +208,8 @@ def test_pause_works_on_invalid_file_and_keeps_a_backup(data_home: Path) -> None
     code, out = run("pause")
     assert code == EXIT_OK
     assert "was invalid" in out
+    assert "Kept the account section from it (user@example.test, port 1143)" in out
+    assert "Everything else was reset to the defaults" in out
     loaded = load(paths.settings_path())
     assert loaded.valid
     assert loaded.settings.kill_switch is True
@@ -181,7 +220,7 @@ def test_pause_works_on_invalid_file_and_keeps_a_backup(data_home: Path) -> None
     assert backups[0].read_text(encoding="utf-8") == broken
 
 
-@pytest.mark.usefixtures("data_home")
+@pytest.mark.usefixtures("existing_settings")
 def test_save_failure_is_reported(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -265,7 +304,7 @@ def test_pause_refuses_when_backup_fails_and_leaves_file(
 
 
 @pytest.mark.parametrize("command", [("pause",), ("settings", "profile", "organize")])
-@pytest.mark.usefixtures("data_home")
+@pytest.mark.usefixtures("existing_settings")
 def test_write_failure_is_a_plain_message(
     command: tuple[str, ...],
     monkeypatch: pytest.MonkeyPatch,
@@ -295,7 +334,7 @@ def test_unexpected_os_error_is_a_plain_message(
     assert "Couldn't change the settings file (Permission denied)" in capsys.readouterr().err
 
 
-@pytest.mark.usefixtures("data_home")
+@pytest.mark.usefixtures("existing_settings")
 def test_edits_hold_the_settings_lock(monkeypatch: pytest.MonkeyPatch) -> None:
     held: list[bool] = []
     state = {"inside": False}
@@ -316,3 +355,12 @@ def test_edits_hold_the_settings_lock(monkeypatch: pytest.MonkeyPatch) -> None:
     assert run("settings", "profile", "organize")[0] == EXIT_OK
     assert run("pause")[0] == EXIT_OK
     assert held == [True, True]
+
+
+def test_pause_on_invalid_file_without_account_says_what_was_reset(data_home: Path) -> None:
+    data_home.mkdir(parents=True)
+    paths.settings_path().write_text("{nope", encoding="utf-8")
+    code, out = run("pause")
+    assert code == EXIT_OK
+    assert "Kept the account" not in out
+    assert "Everything else was reset to the defaults" in out

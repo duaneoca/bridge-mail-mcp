@@ -72,12 +72,17 @@ def build_parser() -> argparse.ArgumentParser:
 def _load_for_edit(path: Path) -> Settings:
     loaded = load(path)
     if loaded.missing:
-        # Editing creates the file, starting from the read-only defaults.
-        return replace(loaded.settings, locked=None)
+        # Only setup and pause create the file, so no edit can turn a locked
+        # server into a working one by accident.
+        raise CommandError(
+            f"There's no settings file yet, so nothing was changed. "
+            f"Run bridge-mail-mcp setup first. File: {path}"
+        )
     if loaded.problem is not None:
         raise CommandError(
             f"Settings file is invalid, so it wasn't changed: {loaded.problem}. "
-            f"Fix the file, or run bridge-mail-mcp setup. File: {path}"
+            f"Fix the file by hand, or run bridge-mail-mcp pause to replace it with a "
+            f"clean, paused one. File: {path}"
         )
     return loaded.settings
 
@@ -209,6 +214,19 @@ def _pause(path: Path, out: TextIO) -> None:
                     f"while the file is invalid. File: {path}"
                 ) from exc
             print(f"The settings file was invalid. A copy was saved as {backup}", file=out)
+            account = loaded.settings.account
+            if account is not None:
+                print(
+                    f"Kept the account section from it ({account.bridge_user}, "
+                    f"port {account.imap_port}). Check it's right.",
+                    file=out,
+                )
+            print(
+                "Everything else was reset to the defaults: read-only profile, no tool "
+                "switches, no blocked folders, subjects off. To restore them, copy them "
+                "from the saved copy or set them again with bridge-mail-mcp settings.",
+                file=out,
+            )
         _save(path, replace(loaded.settings, kill_switch=True, locked=None))
     print("Paused. Every tool now refuses. To undo: bridge-mail-mcp resume", file=out)
 

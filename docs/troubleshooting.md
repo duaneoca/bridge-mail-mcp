@@ -75,11 +75,19 @@ The settings file has a mistake, so the server refuses every tool and the assist
 - If you edited the file by hand, open it in a plain text editor and look for curly quotes, a missing or extra comma, a number written with quotes or a decimal point, or a misspelled setting name. See [configuration](configuration.md).
 - If the problem is in the `account` section, run `uv run bridge-mail-mcp setup` again to rewrite it.
 - The `settings` commands can't repair a broken file. They refuse to change it, so they can't make it worse.
-- To start over from a clean file, run `uv run bridge-mail-mcp pause`. It saves a copy of the broken file and writes a new, paused, read-only file that keeps a correct `account` section. Then set your profile again and run `uv run bridge-mail-mcp resume`.
+- To start over from a clean file, run `uv run bridge-mail-mcp pause`. It saves a copy of the broken file and writes a new, paused, read-only file that keeps a correct `account` section. Everything else goes back to the defaults, including blocked folders, and `pause` lists what it reset. Copy back what you want from the saved copy or set it again with the `settings` commands, then run `uv run bridge-mail-mcp resume`.
 
 ### bridge-mail-mcp isn't set up yet
 
 There's no settings file, so every tool refuses. Run setup, which creates a read-only settings file:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
+```
+
+### There's no settings file yet, so nothing was changed
+
+The `settings` commands and `resume` only change an existing file. Run setup first, which creates a read-only settings file:
 
 ```bash
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup

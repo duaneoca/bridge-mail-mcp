@@ -2,11 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/duaneoca/bridge-mail-mcp/blob/main/shared/settings.schema.json",
   "title": "bridge-mail-mcp settings",
-  "description": "Contract between the Python server and every settings writer. Anything not allowed here makes the file invalid, and an invalid file means read-only.",
+  "description": "Contract between the Python server and every settings writer. Anything not allowed here makes the file invalid, and an invalid file makes every tool refuse.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "kill_switch", "profile"],
   "properties": {
+    "_about": {
+      "description": "A note for people reading the file. Ignored by bridge-mail-mcp. Settings writers fill it in with a pointer to the configuration docs.",
+      "type": "string",
+      "maxLength": 1000
+    },
     "schema_version": {
       "type": "integer",
       "const": 1

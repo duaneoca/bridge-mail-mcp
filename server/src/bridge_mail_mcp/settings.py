@@ -34,6 +34,14 @@ MAX_SETTINGS_BYTES: Final = 64 * 1024
 DEFAULT_KEYCHAIN_SERVICE: Final = "bridge_mail_mcp"
 DEFAULT_DOWNLOAD_DIR: Final = "~/Downloads/BridgeMailMCP"
 MAX_NESTING: Final = 8
+# JSON has no comments, so every saved file starts with this note instead.
+# It is ignored on load; a hand-edited note is harmless.
+ABOUT: Final = (
+    "Settings for bridge-mail-mcp. Every setting is explained at "
+    "https://github.com/duaneoca/bridge-mail-mcp/blob/main/docs/configuration.md "
+    "Edit with care: if this file has any mistake, every tool refuses until it is fixed. "
+    "To change settings safely, use: bridge-mail-mcp settings"
+)
 LOCK_FILE_NAME: Final = ".settings.lock"
 _MAX_PROBLEM_CHARS: Final = 200
 # Tools the schema reserves but that haven't shipped. Their switches are
@@ -76,6 +84,12 @@ class LoadedSettings:
     settings: Settings
     problem: str | None = None
     missing: bool = False
+
+    def __post_init__(self) -> None:
+        # Fail closed by construction: a problem always comes with a lock, and
+        # a lock always comes with a problem.
+        if (self.problem is None) != (self.settings.locked is None):
+            raise ValueError("LoadedSettings must be locked exactly when there is a problem")
 
     @property
     def valid(self) -> bool:
@@ -221,6 +235,7 @@ def from_document(document: Mapping[str, Any]) -> Settings:
 def to_document(settings: Settings) -> dict[str, Any]:
     """Turn Settings into the JSON document written to disk."""
     document: dict[str, Any] = {
+        "_about": ABOUT,
         "schema_version": SCHEMA_VERSION,
         "kill_switch": settings.kill_switch,
         "profile": settings.profile,
@@ -250,7 +265,7 @@ def _fail_closed(problem: str, document: Any = None) -> LoadedSettings:
 
 
 def _read(path: Path) -> bytes | LoadedSettings:
-    """The file's bytes, or the read-only result if it can't be read."""
+    """The file's bytes, or the locked result if it can't be read."""
     try:
         with path.open("rb") as handle:
             return handle.read(MAX_SETTINGS_BYTES + 1)
@@ -265,7 +280,7 @@ def _read(path: Path) -> bytes | LoadedSettings:
 
 
 def _parse(raw: bytes) -> LoadedSettings:
-    """Turn the file's bytes into settings. Never raises; problems resolve to read-only."""
+    """Turn the file's bytes into settings. Never raises; any problem locks."""
     if len(raw) > MAX_SETTINGS_BYTES:
         return _fail_closed(f"the settings file is larger than {MAX_SETTINGS_BYTES} bytes")
     try:
@@ -286,7 +301,7 @@ def _parse(raw: bytes) -> LoadedSettings:
 
 
 def load(path: Path) -> LoadedSettings:
-    """Read settings from `path`. Never raises; problems resolve to read-only."""
+    """Read settings from `path`. Never raises; any problem locks."""
     raw = _read(path)
     if isinstance(raw, LoadedSettings):
         return raw

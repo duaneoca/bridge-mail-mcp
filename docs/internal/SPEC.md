@@ -85,7 +85,9 @@ Rules:
 - Parsing is strict: files over 64 KB, non-UTF-8 text, duplicate keys, `NaN` or `Infinity`, nesting deeper than 8 levels, unknown keys, and wrong types (`1` for `true`, `"1143"` or `1143.0` for a port) all make the file invalid. Integers must be written without a decimal point or exponent. `bridge_user` may not contain control characters, and `keychain_service` must match its pattern exactly, with no trailing newline.
 - A missing, unreadable, or invalid file locks the server: every tool refuses, including `get_permissions`, and nothing from the file is trusted. A missing file refuses with "bridge-mail-mcp isn't set up yet, so every tool refuses. The user can run: bridge-mail-mcp setup". A bad file refuses with "bridge-mail-mcp's settings file has a problem, so every tool refuses until it's fixed. The user can see why with: bridge-mail-mcp settings show". The lock is checked before the kill switch. The guard logs the reason to `server.log` and records each refusal in `activity.db`. Loading never raises; any unexpected error while checking the file also locks. See `decisions/0008-lock-on-bad-settings.md`.
 - The only thing read from an invalid file is the `account` block, if that block on its own is valid, so `pause` can write a clean file without losing the connection details. It grants nothing, because a locked server runs no tool.
-- Settings commands refuse to edit an invalid file, except `pause`. It copies the invalid file to a new `settings.json.invalid-<time>` (mode 0600, never overwriting an earlier copy), then atomically replaces the original with a valid, paused, read-only file that keeps a valid account block. If the copy fails, it changes nothing and says so. Every command reports write failures as a plain message, never a traceback.
+- `_about` is a string of up to 1,000 characters for human readers. The server ignores it. Python writers set it to a fixed note pointing to `docs/configuration.md`, because JSON has no comments.
+- Only `setup` and `pause` create a settings file. Other settings commands, including `resume`, refuse when the file is missing, so no edit can turn a locked server into a working one by accident.
+- Settings commands refuse to edit an invalid file, except `pause`. It copies the invalid file to a new `settings.json.invalid-<time>` (mode 0600, never overwriting an earlier copy), then atomically replaces the original with a valid, paused, read-only file that keeps a valid account block. It tells the user which account it kept and that every other setting was reset to the defaults. If the copy fails, it changes nothing and says so. Every command reports write failures as a plain message, never a traceback.
 - The data folder must never be one the user connects to an AI as a working folder. The install guide and threat model say so.
 
 ### Command line
@@ -110,6 +112,7 @@ The `bridge-mail-mcp` command is the M1 user interface and stays available after
 
 ```json
 {
+  "_about": "Settings for bridge-mail-mcp. Every setting is explained at https://github.com/duaneoca/bridge-mail-mcp/blob/main/docs/configuration.md Edit with care: if this file has any mistake, every tool refuses until it is fixed. To change settings safely, use: bridge-mail-mcp settings",
   "schema_version": 1,
   "kill_switch": false,
   "profile": "read_only",
@@ -229,6 +232,7 @@ The log never stores message bodies or attachment contents. Subjects are off by 
 
 - Green: heartbeat fresh, Bridge reachable, cert valid
 - Yellow: read-only or paused, or a call was rejected in the last few minutes
+- Red also covers a locked server: settings missing (not set up) or invalid, so every tool refuses
 - Red: no heartbeat (MCP client closed or server crashed), Bridge unreachable, or cert mismatch
 
 ### Window
@@ -259,7 +263,7 @@ The log never stores message bodies or attachment contents. Subjects are off by 
 
 - **Unit (Python):** settings parsing and fail-closed behavior, profile resolution, move blocking, flag filtering, MIME and header decoding, HTML to text, threading, draft building
 - **Integration (Python, CI):** GreenMail in Docker with Trash, Spam, and Drafts folders. Covers every tool, every rejection path, and draft creation
-- **Security invariants (Python, CI):** every tool passes through the guard; no delete or expunge route exists; random and corrupt settings are never more permissive than read-only; a canary password and body never reach logs, the activity log, or error text; prompt-injection fixtures always come back inside the untrusted block; hostile MIME never crashes or hangs the server
+- **Security invariants (Python, CI):** every tool passes through the guard; no delete or expunge route exists; random and corrupt settings make every tool refuse; a canary password and body never reach logs, the activity log, or error text; prompt-injection fixtures always come back inside the untrusted block; hostile MIME never crashes or hangs the server
 - **Static checks (CI):** ruff with security rules, mypy strict, dependency audit, runtime license check (no GPL family), secret scanning, CodeQL
 - **Unit (Swift):** settings read/write and schema validation, config merge (including a config with other servers and odd formatting), status derivation from heartbeat
 - **Docs (CI):** markdown lint, link check, tool list in `docs/tools.md` matches registered tools, changelog updated
