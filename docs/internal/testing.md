@@ -1,0 +1,79 @@
+# Testing
+
+This project reads people's email, so tests carry as much weight as features. This page says what each layer proves and what CI can't cover.
+
+## Layers
+
+### Unit tests (`server/tests/unit/`)
+
+Settings, profiles, policy, MIME decoding, HTML to text, threading, and draft building.
+
+Coverage gates, enforced in CI:
+
+- 100% branch coverage on `settings.py`, `policy.py`, and the guard in `server.py`
+- 90% line coverage overall
+
+### Integration tests (`server/tests/integration/`, marker `integration`)
+
+GreenMail in Docker with Trash, Spam, Drafts, and synthetic fixture messages. Covers every tool and every rejection path:
+
+- Trash, Spam, special-use match, user-blocked folder
+- `\Deleted`, `\Draft`, and custom keywords in `set_flags`
+- Wrong profile, kill switch, invalid settings
+- Stale `uidvalidity`, missing folder, missing message
+- Reading never sets `\Seen`
+
+GreenMail only offers implicit TLS, so CI tests `imap_security: ssl` with a pinned GreenMail certificate. STARTTLS is tested against real Bridge in the manual checklist.
+
+### Security invariant tests (`server/tests/security/`)
+
+These protect the hard rules in CLAUDE.md. A failure here blocks a merge with no exceptions.
+
+| Test | Hard rule |
+|---|---|
+| Every registered tool is wrapped by the guard | 4 |
+| The IMAP wrapper exposes no method that deletes, expunges, or sets `\Deleted`; a source scan finds `EXPUNGE` and `\Deleted` only in rejection lists | 1 |
+| Property-based (Hypothesis): random, truncated, and corrupt settings files never resolve to more than read-only | 5 |
+| A missing or invalid settings file resolves to read-only, not to the last good settings | 5, 6 |
+| Canary: a known fake password and a known body string go through a full GreenMail run and never appear in `server.log`, `activity.db`, or any error text | 7 |
+| A pin mismatch or missing pin stops the connection before LOGIN | 8 |
+| Prompt-injection fixtures always come back inside the untrusted block and never change settings or behavior | 9 |
+| Hostile MIME (bad encodings, huge headers, deep nesting, malformed boundaries) never crashes or hangs the server (Hypothesis, with timeouts) | 9 |
+| `imap_host` values that aren't loopback fail validation | 7 |
+| A body containing a literal closing marker can't end the untrusted block early | 9 |
+| The password never appears in the argv of any process the server or CLI starts | 7 |
+
+### Static checks
+
+- ruff, including the bandit security rules (`S`)
+- mypy in strict mode
+- `pip-audit` against the locked dependencies
+- gitleaks secret scan, in CI and as a pre-commit hook
+- CodeQL
+- Dependabot for Python packages and GitHub Actions. Actions are pinned by commit SHA.
+
+### Docs checks
+
+- markdownlint and a link check on every Markdown file
+- `docs/tools.md` lists exactly the tools the server registers
+- `CHANGELOG.md` changed, unless the PR has the `no-changelog` label
+
+## What CI can't cover
+
+CI can't run Proton Mail Bridge. The manual checklist covers Bridge-specific behavior.
+
+## Manual checklist
+
+Run before every release, with the owner present.
+
+1. Fresh data folder. `setup` against real Bridge with STARTTLS: password stored in Keychain, fingerprint shown, pin saved with mode 0600.
+2. `check` reports every line OK.
+3. MCP Inspector: tools list matches the read-only profile; `list_folders`, `search`, `read_message` work; the message read stays unread in Proton Mail.
+4. Claude Desktop (or the client under test): the assistant lists folders.
+5. Kill switch on: every tool refuses. Off: tools work again without a restart.
+6. Profile change takes effect on the next call without a restart.
+7. Only with the owner's go-ahead at that moment: `organize` profile, create one draft, confirm it appears in Proton Mail's Drafts and was not sent.
+8. Only with the owner's go-ahead: move one message into a `Labels/` folder and confirm Bridge adds a label rather than moving it. Record the result in `docs/tools.md`.
+9. Re-pin: replace the pin file with a different certificate, confirm the server refuses, run `setup --repin`, confirm it recovers.
+10. Install docs: confirm the Bridge and Claude Desktop screens named in `install.md` match current versions, add or update screenshots (SPEC section 12 requires them), and record whether Bridge can export its certificate so users can compare fingerprints.
+11. `activity.db` shows the calls with `transport = stdio` and a fresh heartbeat; no subjects unless enabled.

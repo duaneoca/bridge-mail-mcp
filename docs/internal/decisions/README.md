@@ -1,0 +1,12 @@
+# Decision records
+
+One short record per product or architecture decision. Each says what was decided, why, and what it rules out. To change a decision, add a new record that replaces the old one and update the old one's status.
+
+| Record | Decision | Status |
+|---|---|---|
+| [0001](0001-name.md) | Name the project bridge-mail-mcp | Accepted |
+| [0002](0002-python-and-license.md) | Python 3.13 and the MIT license | Accepted |
+| [0003](0003-llm-agnostic.md) | Stay LLM-agnostic: standard MCP only | Accepted |
+| [0004](0004-explicit-pinning.md) | Pin Bridge's certificate only when the user confirms | Accepted |
+| [0005](0005-move-only.md) | Move with UID MOVE only, never copy plus delete | Accepted |
+| [0006](0006-remote-access.md) | Remote access through HTTP, a tunnel, and OAuth | Accepted, built in M3 |

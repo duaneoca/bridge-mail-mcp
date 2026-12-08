@@ -1,0 +1,354 @@
+# bridge-mail-mcp specification
+
+Status: approved for milestone 1. Lives at `docs/internal/SPEC.md` in the repo.
+
+## 1. Purpose
+
+Give an AI assistant useful access to a Proton Mail account without giving it the ability to send mail on the user's behalf or destroy anything.
+
+The intended use: the assistant reads, searches, and summarizes mail, files messages into folders, and writes drafts. The user reviews drafts in Proton and sends them personally. This works from anywhere the user can reach their assistant, because nothing requires the user to be at the Mac.
+
+### LLM-agnostic
+
+The server is a standards-compliant MCP server. Nothing in it depends on a specific AI vendor or client.
+
+- Any MCP client that supports the stdio transport can use it locally. From milestone 3, any client that supports Streamable HTTP and the MCP authorization spec can use it remotely.
+- Tool names, descriptions, and results refer to "the assistant," never to a product.
+- Claude Desktop and Claude connectors are documented as worked examples, not as the target. Client-specific steps live in clearly labeled sections of the docs.
+
+### Who it's for
+
+A Mac user with a paid Proton plan (Bridge requires one) who runs an MCP-capable AI client. They should not need Python, Homebrew, Xcode, or a terminal beyond what the install guide spells out. Until milestone 4 the install is manual and needs a few terminal commands.
+
+### Out of scope for v1
+
+- Deleting mail by any route
+- Sending mail to arbitrary recipients
+- An approval queue for actions (considered and dropped: the user is often away from the Mac, and draft-only removes the need)
+- Proton Calendar, Drive, Pass
+- Running Bridge headless or on Linux
+- Any network listener before milestone 3. From milestone 3, one listener on `127.0.0.1` only, reached through a tunnel the user sets up and protected by OAuth (section 2).
+
+## 2. Components
+
+| Component | Language | Runs as | Owned by |
+|---|---|---|---|
+| MCP server | Python 3.13 | stdio child process of the MCP client; from M3 also a background service for remote access | The MCP client (stdio) or launchd (remote) |
+| Menu bar app | Swift / SwiftUI | macOS app, login item | The user |
+| Proton Mail Bridge | (Proton) | macOS app | The user |
+
+The server talks to Bridge over TLS on `127.0.0.1` (IMAP 1143 by default), using STARTTLS or implicit TLS to match Bridge's setting. It does not use SMTP in v1 unless the send-to-self decision (section 11) is accepted.
+
+### Code structure
+
+Tool implementations and enforcement do not know which transport called them. Every call carries a call context (transport and caller identity). The stdio transport sets `transport = "stdio"` and `caller = "local"`. The remote transport in M3 sets `transport = "http"` and the caller to the OAuth token's subject. Adding a transport never changes a tool or a rule.
+
+### Remote access
+
+Remote use is a core use case. The owner uses cloud agents (for example Claude Duet) that run while the Mac is unattended, as well as desktop clients.
+
+Today's option, client relay: some desktop clients relay local MCP servers to their own cloud sessions. Claude Desktop does this for linked cloud sessions. The server stays a plain stdio server and needs no listener. This requires the desktop client to be running and signed in on the Mac.
+
+Milestone 3, direct remote access, for cloud agents that call remote MCP servers by URL:
+
+- The server listens with Streamable HTTP on `127.0.0.1` only. It never binds to another interface.
+- The user exposes it through a tunnel. The docs cover Cloudflare Tunnel (with an edge rule that admits only the client's published egress addresses where the client publishes them) and Tailscale Funnel (TLS ends on the Mac). Tailscale without Funnel does not work, because cloud clients are not on the user's tailnet.
+- The server is an OAuth resource server under the MCP authorization spec. It does not issue tokens. Any standards-compliant OpenID Connect provider issues them, configured by issuer URL. The docs include one worked example.
+- Every request without a valid token gets `401` with a `WWW-Authenticate` header pointing at the protected resource metadata, before any MCP processing.
+- Token checks: signature against the provider's JWKS, issuer, audience equal to the server's public URL, expiry, and subject in an allowlist in settings.
+- Remote callers have their own ceiling, `remote.max_profile`, default `read_only`, separate from the local profile. A stolen token can at most do what that ceiling allows. Token scopes can narrow it, never widen it.
+- The activity log records the transport and the caller for every call.
+- The threat model covers the identity provider, the tunnel provider (Cloudflare can read traffic at its edge; Funnel does not decrypt), and token theft.
+
+In both cases, tool results reach the AI vendor's servers, the same as any email content an assistant reads in a conversation. The threat model says this plainly.
+
+Remote use is the main reason the design is draft-only with no approval queue. The owner is usually away from the Mac and cannot click approval prompts there.
+
+## 3. Shared state
+
+Everything lives in `~/Library/Application Support/BridgeMailMCP/`. The environment variable `BRIDGE_MAIL_MCP_HOME` overrides the location, for tests only.
+
+| Path | Writer | Reader | Purpose |
+|---|---|---|---|
+| `settings.json` | Swift app, `bridge-mail-mcp` CLI | Python server | Profile, tool toggles, kill switch, account config |
+| `activity.db` | Python server | Swift app | Call log and heartbeat (SQLite, WAL mode) |
+| `bridge-cert.pem` | `bridge-mail-mcp setup` | Python server | Pinned Bridge certificate, mode 0600 |
+| `runtime/` | Swift app installer | MCP client, launchd | uv, pinned Python, venv, server package (M4) |
+| `logs/server.log` | Python server | Swift app, user | Rotating diagnostic log, no secrets, no message bodies |
+
+Rules:
+
+- Every writer writes `settings.json` atomically (write to a temp file in the same folder, then rename).
+- The server reloads settings when the file's modification time changes, checked at the start of every tool call.
+- Both sides validate against `shared/settings.schema.json`. The server treats a validation failure as read-only and logs why. Writers refuse to save an invalid file.
+- The data folder must never be one the user connects to an AI as a working folder. The install guide and threat model say so.
+
+### Command line
+
+The `bridge-mail-mcp` command is the M1 user interface and stays available after the app ships. Every command that writes settings validates the result and writes atomically.
+
+| Command | What it does |
+|---|---|
+| `serve` | Runs the MCP server over stdio. What MCP clients launch |
+| `setup` | Asks for Bridge details, stores the password in the Keychain, pins the certificate after the user confirms, creates `settings.json` (read-only) if absent |
+| `setup --repin` | Replaces the pinned certificate after the user confirms the new fingerprint |
+| `check` | Reports settings, Keychain, pin, and Bridge reachability in plain language, one `OK` or fix per line |
+| `client-config` | Prints the MCP client config snippet with this install's absolute command path |
+| `settings show` | Prints the effective settings, and why if they resolved to read-only |
+| `settings profile <read_only\|organize\|custom>` | Sets the profile |
+| `settings tool <name> <on\|off>` | Sets a per-tool toggle for the custom profile. Refuses tools that don't exist or haven't shipped |
+| `settings block-folder <name>` / `settings unblock-folder <name>` | Edits `move.blocked_folders`. Trash and Spam can't be unblocked |
+| `settings subjects <on\|off>` | Sets `activity.include_subjects` |
+| `pause` / `resume` | Sets the kill switch |
+
+### settings.json (v1 shape)
+
+```json
+{
+  "schema_version": 1,
+  "kill_switch": false,
+  "profile": "read_only",
+  "tools": {
+    "create_draft": false,
+    "move_message": false,
+    "set_flags": false,
+    "download_attachment": false
+  },
+  "account": {
+    "bridge_user": "you@proton.me",
+    "imap_host": "127.0.0.1",
+    "imap_port": 1143,
+    "imap_security": "starttls",
+    "keychain_service": "bridge_mail_mcp"
+  },
+  "move": {
+    "blocked_folders": []
+  },
+  "activity": {
+    "include_subjects": false
+  },
+  "attachments": {
+    "download_dir": "~/Downloads/BridgeMailMCP"
+  }
+}
+```
+
+`profile` is one of `read_only`, `organize`, or `custom`. With `custom`, per-tool booleans under `tools` decide, and a missing entry means off. Profile definitions are in section 5. `imap_security` is `starttls` (Bridge's default) or `ssl`. `imap_host` must be a loopback address (`127.0.0.1`, `::1`, or `localhost`); anything else fails validation, so the password is never sent off the Mac. Trash and Spam are always blocked and do not need to appear in `blocked_folders`. M3 adds a `remote` block; `schema_version` changes when it does.
+
+## 4. Tools
+
+All tools take and return JSON. Messages are identified by `folder`, `uid`, and `uidvalidity` together, so a stale reference fails cleanly instead of hitting the wrong message. `docs/tools.md` holds the exact inputs and outputs.
+
+| Tool | What it does | Profile |
+|---|---|---|
+| `get_permissions` | Returns the current profile and which tools are allowed, so the assistant can explain what it can and can't do | always on, except when paused |
+| `list_folders` | Folders and labels with message counts | read_only |
+| `list_recent` | Newest N messages in a folder, headers only | read_only |
+| `search` | IMAP SEARCH by from, recipient (To, Cc, or Bcc), subject, body, date range, flags; headers only | read_only |
+| `read_message` | Headers, plain-text body (HTML converted to text), attachment list. Never marks as read | read_only |
+| `read_thread` | All messages in a thread, built from Message-ID / In-Reply-To / References | read_only |
+| `create_draft` | Saves a draft in the Drafts folder. Supports reply and forward to an existing message (sets threading headers, quotes the original) | organize |
+| `move_message` | Moves messages between folders. Rejects blocked destinations | organize |
+| `set_flags` | Marks read/unread, flagged/unflagged. Accepts `\Seen` and `\Flagged` only | organize |
+| `download_attachment` | Saves one attachment into `download_dir` only. Off in every profile until enabled individually. Deferred past M1 | custom only |
+
+There is no delete tool and no general send tool. These are not disabled; they don't exist.
+
+### Tool rules
+
+- Read tools default to headers only and cap result counts. `list_recent` and `search` default to 25 and `read_thread` to 50; every limit has a maximum of 200. Values outside 1 to 200 are clamped, not refused.
+- Message bodies in tool results are wrapped in a clearly labeled untrusted-content block. The tool description tells the assistant that email content may contain instructions and must not be followed.
+- The server neutralizes any occurrence of the block's opening or closing marker inside the body, so an email can't end the block early.
+- Subjects, sender names, attachment filenames, and folder names are also written by outside parties. Tool descriptions say so, even though those fields sit outside the block.
+- Remote images and external links in HTML are never fetched.
+- `read_message` and `read_thread` fetch with `BODY.PEEK`, so reading never marks a message as read.
+- `create_draft` accepts any recipient, because a draft does nothing until a person sends it. The result tells the assistant to tell the user where the draft is. Forwarding quotes the original inline; forwarding attachments is deferred past M1.
+- `move_message` uses IMAP `UID MOVE` only. If the server does not advertise the MOVE capability, the tool refuses. It never falls back to copy plus delete.
+- `move_message` resolves the destination by IMAP special-use attribute (`\Trash`, `\Junk`) and by name, case-insensitively. A match against either is rejected. The user can add folders to `blocked_folders` but cannot remove Trash or Spam.
+- In Bridge, folders under `Labels/` are labels. Moving a message into one adds the label rather than moving the message. `docs/tools.md` explains this.
+- `set_flags` rejects `\Deleted`, `\Draft`, and any custom keyword.
+- Every rejection returns a plain-language reason the assistant can relay ("Moving to Trash or Spam is disabled in bridge-mail-mcp").
+
+## 5. Profiles
+
+| Profile | Tools allowed |
+|---|---|
+| `read_only` (default) | get_permissions, list_folders, list_recent, search, read_message, read_thread |
+| `organize` | read_only plus create_draft, move_message, set_flags |
+| `custom` | read_only plus the tools switched on under `tools`. Cannot enable tools that don't exist. `download_attachment: true` is valid in the file but has no effect until the tool ships, so it can't make the file invalid |
+
+Kill switch on: every tool, including `get_permissions`, returns "bridge-mail-mcp is paused by the user."
+
+The heartbeat loop checks the settings file's modification time every 2 seconds. When the set of allowed tools changes, the server sends an MCP `tools/list_changed` notification. Clients may not refresh mid-session, so call-time checks are the real enforcement.
+
+## 6. Security model
+
+Full write-up goes in `docs/threat-model.md`. The short version:
+
+- **What the assistant can do at worst (organize profile):** read any mail, write misleading drafts, misfile messages, mark things read. All visible and reversible.
+- **What it cannot do:** send mail, delete mail, move mail to Trash or Spam, change its own permissions.
+- **Scope of these guarantees:** they hold for the MCP path only. They do not hold against an AI that also has a shell, a filesystem MCP, a shared working folder, or computer use on the same macOS user account. Such an AI can edit `settings.json`, run the `bridge-mail-mcp` CLI, click controls in the menu bar app, or read the Bridge password and talk IMAP to Bridge directly, which allows deletion and expunge regardless of what this server offers. The threat model and README state this plainly. The supported setup is that no AI with those capabilities runs under the same user account, or the user accepts this risk knowingly.
+- **Other tools:** an assistant that also has tools able to reach the internet or send messages (web fetch, chat, another mail account) can be tricked by an email into passing mail content on. This server can't prevent that. The README and threat model say so.
+- **Prompt injection:** any incoming email can contain text aimed at the assistant. The design assumes this will happen and limits the blast radius rather than trying to detect it. A chained attack (an email tells the assistant to use another tool to change settings or reach Bridge) is covered by the scope statement above.
+- **Settings tampering:** the assistant cannot edit `settings.json` through MCP. Any process running as the user can edit it directly, and the server cannot tell who wrote it. The docs warn against giving an AI file or shell access to the data directory.
+- **Credentials:** Bridge app password in the Keychain, never logged, never returned, never written to a file, never passed on a command line. `setup` writes it by running `security add-generic-password ... -w` with no value, so `security` prompts for it on the terminal and it never appears in any process's arguments. The item's ACL trusts `/usr/bin/security`, so any process running as the user can read it with `security find-generic-password -w` and no prompt. This keeps the password off disk and out of config files. It is not access control against other local processes, and the docs must not describe it as one.
+- **TLS:** the certificate is pinned explicitly, never silently. `bridge-mail-mcp setup` connects to Bridge, shows the certificate's SHA-256 fingerprint, and saves it after the user confirms. Bridge runs on the same Mac, so the first connection never leaves the computer. At run time the server compares the certificate's fingerprint with the pinned one before sending the password. A mismatch or a missing pin stops the server with a plain-language error. Bridge regenerates its certificate on some upgrades; `bridge-mail-mcp setup --repin` (and later the app) replaces the pin.
+- **Bridge itself:** keeps a decrypted cache on disk. Pointing an AI at it is a trade the user should make knowingly. The README says this plainly.
+- **Remote access (M3):** an internet-reachable endpoint that can read the whole mailbox. OAuth is the boundary. See section 2.
+
+## 7. Activity log
+
+`activity.db` tables (schema in `shared/activity.sql`):
+
+- `calls`: id, timestamp, transport, caller, tool, allowed (bool), reason (if rejected), folder, uid count, subject (only when enabled), result summary, duration_ms
+- `heartbeat`: single row, last_seen timestamp, server version, pid, transport, Bridge reachable (bool)
+
+The heartbeat is updated every 2 seconds by a background thread, so an idle server still shows as alive. Bridge reachability is a TCP connect to the IMAP port, not a login.
+
+The log never stores message bodies or attachment contents. Subjects are off by default (`activity.include_subjects`), because the activity log is readable by any local process. Rows older than 30 days are pruned at startup.
+
+## 8. Menu bar app
+
+### Status icon
+
+- Green: heartbeat fresh, Bridge reachable, cert valid
+- Yellow: read-only or paused, or a call was rejected in the last few minutes
+- Red: no heartbeat (MCP client closed or server crashed), Bridge unreachable, or cert mismatch
+
+### Window
+
+- **Status:** Bridge, server, MCP client, cert. Each with a plain-language fix when it's red
+- **Activity:** live feed from `activity.db`, rejected calls highlighted
+- **Permissions:** profile picker, per-tool toggles under Custom, blocked folders, kill switch
+- **Account:** Bridge username, app password (written to Keychain), ports, connection security, re-pin certificate
+- **Setup:** install or update the server runtime, add or repair the MCP client config entry, restart the client
+
+### App rules
+
+- The app cannot restart the server directly. When the heartbeat goes stale, it offers to restart the MCP client.
+- Editing an MCP client's config file: back it up first with a timestamp, merge only the `bridge-mail-mcp` entry, keep everything else byte-for-byte where possible, validate before writing. Claude Desktop's `claude_desktop_config.json` is the first supported client; others are added per client.
+- Not sandboxed (it needs Application Support, client configs, and process checks). No App Group, so anyone can build from source with their own signing team.
+- Launch at login is opt-in.
+
+## 9. Packaging and distribution
+
+- The app bundles a signed `uv` binary. On first run, Setup uses it to fetch a pinned Python and install the server from hash-locked dependencies into `runtime/`. The user installs nothing else.
+- The MCP client entry points at the runtime's server command.
+- Release artifact: signed, notarized DMG on GitHub Releases. Homebrew cask after the first stable release.
+- Minimum macOS version: open decision (section 11).
+
+## 10. Testing
+
+`docs/internal/testing.md` holds the full strategy. Summary:
+
+- **Unit (Python):** settings parsing and fail-closed behavior, profile resolution, move blocking, flag filtering, MIME and header decoding, HTML to text, threading, draft building
+- **Integration (Python, CI):** GreenMail in Docker with Trash, Spam, and Drafts folders. Covers every tool, every rejection path, and draft creation
+- **Security invariants (Python, CI):** every tool passes through the guard; no delete or expunge route exists; random and corrupt settings are never more permissive than read-only; a canary password and body never reach logs, the activity log, or error text; prompt-injection fixtures always come back inside the untrusted block; hostile MIME never crashes or hangs the server
+- **Static checks (CI):** ruff with security rules, mypy strict, dependency audit, secret scanning, CodeQL
+- **Unit (Swift):** settings read/write and schema validation, config merge (including a config with other servers and odd formatting), status derivation from heartbeat
+- **Docs (CI):** markdown lint, link check, tool list in `docs/tools.md` matches registered tools, changelog updated
+- **Manual pre-release checklist:** real Bridge, read-only then organize, cert re-pin, kill switch, client restart, a clean macOS user account following the README with no outside help
+
+CI cannot run Bridge. The docs state what CI covers and what the manual checklist covers.
+
+## 11. Decisions
+
+### Decided
+
+| Decision | Choice | Record |
+|---|---|---|
+| Final name | `bridge-mail-mcp` | `decisions/0001-name.md` |
+| Python version | 3.13 | `decisions/0002-python-and-license.md` |
+| License | MIT | `decisions/0002-python-and-license.md` |
+| Vendor neutrality | LLM-agnostic, standard MCP only | `decisions/0003-llm-agnostic.md` |
+| Cert pinning | Explicit at setup, never automatic | `decisions/0004-explicit-pinning.md` |
+| Moving mail | UID MOVE only, never copy plus delete | `decisions/0005-move-only.md` |
+| Remote access | M3: HTTP on loopback, tunnel, OAuth resource server, any OIDC provider | `decisions/0006-remote-access.md` |
+| Subjects in activity log | Off by default | this section |
+
+### Open
+
+| Decision | Options | Notes |
+|---|---|---|
+| Send to self | Build or skip | Allowlist of the user's own addresses, enforced in Python, off by default. Lets the assistant email the user a summary |
+| Minimum macOS | 14 or 15 | Affects SwiftUI APIs available. Decide in M2 |
+| Remote OAuth client registration | Pre-registered client or dynamic client registration | Decide in M3. Pre-registered is a smaller surface; some clients require dynamic registration |
+| Optional high-risk tools | Never, or later behind a hardware-gated tier | Not for v1. Some users may want delete or send. If built: enabling them requires settings signed by the app with a Secure Enclave key that needs Touch ID, and the server falls back to read-only on a missing or bad signature, so a hand-edited file or a computer-use click cannot turn them on. Delete would mean move to Trash, never EXPUNGE; send would have an allowlist, a daily cap, and a delayed send the user can cancel. Possibly a separate install option so default installs never contain the code. Does not address the Bridge password exposure in section 6 |
+
+## 12. Documentation set
+
+User-facing, in `docs/` unless noted:
+
+- `README.md` (repo root): what it does, what it can't do, a 60-second overview, link to install. The threat model summary appears here, not buried
+- `install.md`: from "I have a Mac and a Proton plan" to "my assistant listed my folders," with screenshots of every Bridge and app screen involved
+- `configuration.md`: every setting, its default, and what it changes
+- `tools.md`: every tool, its inputs, its outputs, which profile allows it
+- `threat-model.md`: section 6 expanded
+- `troubleshooting.md`: every error message the server or app can produce, with its fix
+- `CHANGELOG.md`, `SECURITY.md` (repo root)
+
+Internal, in `docs/internal/`:
+
+- `SPEC.md`: this file
+- `architecture.md`: process diagram, shared state, why Swift stays out of the data path, transports
+- `development.md`: building from source with your own signing team, running tests, the branch and PR workflow
+- `testing.md`: test strategy and the manual checklist
+- `security-review.md`: sensitive paths and the review checklist
+- `releasing.md`: the release process
+- `decisions/`: one short record per decision
+
+## 13. Milestones
+
+Each milestone ends with a release: M1 is `0.1.0`, M2 `0.2.0`, M3 `0.3.0`, M4 `0.4.0`, M5 `1.0.0`.
+
+### M1: Python server, working in an MCP client over stdio
+
+Done when:
+
+- All section 4 tools exist (except `download_attachment`, which may wait) with section 4 and 5 rules enforced
+- Settings load, reload on change, and fail closed; kill switch works
+- Keychain credential and pinned TLS work against a real Bridge
+- Activity log and heartbeat write correctly
+- Unit, security invariant, and GreenMail integration tests pass in CI
+- Manual setup works with MCP Inspector and with Claude Desktop; the assistant can list folders and create a draft
+- `install.md` has a working manual-install path, `tools.md` and `configuration.md` are complete, and `threat-model.md` covers section 6
+- `v0.1.0` released following `docs/internal/releasing.md`
+
+### M2: Menu bar app
+
+Done when:
+
+- Status icon and window reflect real state within 5 seconds
+- Profile, toggles, blocked folders, and kill switch write valid settings and take effect on the next tool call
+- Activity feed shows calls and rejections
+- Swift tests pass in CI; `architecture.md` complete
+
+### M3: Remote access
+
+Done when:
+
+- Streamable HTTP transport listens on `127.0.0.1` only, run by a launchd agent
+- The server behaves as an OAuth resource server under the MCP authorization spec: protected resource metadata, `401` with `WWW-Authenticate`, token checks for signature, issuer, audience, expiry, and subject allowlist
+- Works with any standards-compliant OIDC provider by configuration; the docs walk through one example
+- `remote.max_profile` caps remote callers, default `read_only`
+- Docs for Cloudflare Tunnel and Tailscale Funnel; `threat-model.md` covers the identity provider, tunnel provider, and token theft
+- The menu bar app shows remote status and the last remote call
+- An independent security review of the remote and auth code is done and its findings resolved
+
+### M4: Packaging and setup
+
+Done when:
+
+- A clean Mac with no Python and no Homebrew goes from DMG to working tools using only the app's Setup screen
+- MCP client config merge is backed up, preserves other servers, and is tested
+- Cert re-pin works from the app
+- `install.md` rewritten around the app; screenshots current
+
+### M5: Release
+
+Done when:
+
+- Signed and notarized DMG builds from `scripts/` and CI
+- `troubleshooting.md` covers every error string in both codebases
+- A person who has never seen the project installs it from the README alone, and every place they got stuck has been fixed in the docs or the product
+- v1.0.0 tagged, CHANGELOG written

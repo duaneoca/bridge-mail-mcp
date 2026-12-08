@@ -1,0 +1,150 @@
+# Configuration
+
+bridge-mail-mcp reads its settings from one file:
+
+```text
+~/Library/Application Support/BridgeMailMCP/settings.json
+```
+
+`bridge-mail-mcp setup` creates it. The server rereads it before every tool call, so changes take effect on the assistant's next request. You don't need to restart anything.
+
+## Change settings with commands
+
+The safest way to change settings is with the `settings` commands. They check your change before saving it, so a typo can't break the file. Run them from the server folder:
+
+```bash
+cd ~/bridge-mail-mcp/server
+```
+
+| To do this | Run |
+|---|---|
+| See current settings | `uv run bridge-mail-mcp settings show` |
+| Switch profile | `uv run bridge-mail-mcp settings profile organize` |
+| Turn one tool on or off (custom profile) | `uv run bridge-mail-mcp settings tool create_draft on` |
+| Block moves into a folder | `uv run bridge-mail-mcp settings block-folder "Folders/Receipts"` |
+| Unblock a folder | `uv run bridge-mail-mcp settings unblock-folder "Folders/Receipts"` |
+| Include subjects in the activity log | `uv run bridge-mail-mcp settings subjects on` |
+| Pause everything | `uv run bridge-mail-mcp pause` |
+| Resume | `uv run bridge-mail-mcp resume` |
+
+You can also edit the file in a plain text editor. If you use TextEdit, turn off **Smart Quotes** in **Edit > Substitutions** first, because curly quotes break the file. If the **Format** menu shows **Make Plain Text**, choose it.
+
+## If the file is missing or broken
+
+bridge-mail-mcp **fails closed**. If the settings file is missing, can't be read, or has a mistake in it, the server runs **read-only** and logs the reason. `uv run bridge-mail-mcp check` shows what's wrong.
+
+## Profiles
+
+A profile decides which tools the assistant may use.
+
+| Profile | What the assistant can do |
+|---|---|
+| `read_only` (default) | List folders, list recent mail, search, read messages and threads |
+| `organize` | Everything in `read_only`, plus write drafts, move messages, and mark messages read or flagged |
+| `custom` | Everything in `read_only`, plus only the tools you switch on under `tools` |
+
+No profile allows sending or deleting mail. Those tools don't exist.
+
+## Pause everything
+
+The kill switch makes every tool refuse, including `get_permissions`. The assistant gets the message "bridge-mail-mcp is paused by the user."
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp pause
+```
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp resume
+```
+
+## Every setting
+
+### Top level
+
+| Setting | Default | What it does |
+|---|---|---|
+| `schema_version` | `1` | Version of the settings format. Don't change it. |
+| `kill_switch` | `false` | `true` pauses every tool. |
+| `profile` | `"read_only"` | `read_only`, `organize`, or `custom`. See [profiles](#profiles). |
+
+### `tools`
+
+Used only when `profile` is `custom`. Each entry is `true` (allowed) or `false` (not allowed). A tool that isn't listed is not allowed. The read-only tools are always allowed and aren't listed here.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `tools.create_draft` | `false` | Write drafts, replies, and forwards |
+| `tools.move_message` | `false` | Move messages between folders |
+| `tools.set_flags` | `false` | Mark messages read, unread, flagged, or unflagged |
+| `tools.download_attachment` | `false` | Not available yet. The file accepts `true` but it has no effect until the tool ships. The `settings tool` command refuses to switch it on. |
+
+### `account`
+
+`setup` fills these in. Change them only if Bridge's settings change.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `account.bridge_user` | none | Your Bridge IMAP username |
+| `account.imap_host` | `"127.0.0.1"` | Where Bridge listens. Only loopback addresses are accepted. |
+| `account.imap_port` | `1143` | Bridge's IMAP port |
+| `account.imap_security` | `"starttls"` | `starttls` or `ssl`. Must match the security setting Bridge shows. |
+| `account.keychain_service` | `"bridge_mail_mcp"` | Name of the Keychain entry holding the Bridge password |
+
+The Bridge password is never in this file. It is in your Mac's Keychain. To change it, run `uv run bridge-mail-mcp setup` again.
+
+### `move`
+
+| Setting | Default | What it does |
+|---|---|---|
+| `move.blocked_folders` | `[]` | Extra folders the assistant may not move mail into, matched by name, ignoring case |
+
+Trash and Spam are always blocked, whether or not they're listed. You can't unblock them.
+
+### `activity`
+
+| Setting | Default | What it does |
+|---|---|---|
+| `activity.include_subjects` | `false` | `true` records the subject of each message the assistant touched in the activity log. Off by default because any program on your Mac can read that log. |
+
+### `attachments`
+
+| Setting | Default | What it does |
+|---|---|---|
+| `attachments.download_dir` | `"~/Downloads/BridgeMailMCP"` | Not used yet. Reserved for the attachment download tool. |
+
+## Example
+
+```json
+{
+  "schema_version": 1,
+  "kill_switch": false,
+  "profile": "organize",
+  "tools": {},
+  "account": {
+    "bridge_user": "you@proton.me",
+    "imap_host": "127.0.0.1",
+    "imap_port": 1143,
+    "imap_security": "starttls",
+    "keychain_service": "bridge_mail_mcp"
+  },
+  "move": {
+    "blocked_folders": ["Folders/Taxes"]
+  },
+  "activity": {
+    "include_subjects": false
+  },
+  "attachments": {
+    "download_dir": "~/Downloads/BridgeMailMCP"
+  }
+}
+```
+
+## Other files in the same folder
+
+| File | What it is |
+|---|---|
+| `activity.db` | Log of every tool call and whether it was allowed. Never contains message bodies. Entries older than 30 days are removed automatically. |
+| `bridge-cert.pem` | Bridge's pinned certificate, saved by `setup` |
+| `logs/server.log` | Diagnostic log. Never contains your password or message bodies. |
+
+Don't give an AI app access to this folder. An AI that can edit `settings.json` can change its own permissions.

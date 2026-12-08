@@ -1,0 +1,150 @@
+# Troubleshooting
+
+Start with the health check. It tests every part of the setup and says what to fix:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp check
+```
+
+Below are the messages you or your assistant may see, and how to fix each one. The headings are the messages themselves, so you can search this page for the text you saw.
+
+## Installing
+
+### zsh: command not found: uv
+
+Terminal hasn't picked up uv yet. Close Terminal completely, open it again, and rerun the command. If it still fails, run the uv install command from [install step 2](install.md#step-2-install-uv) again.
+
+### fatal: destination path already exists
+
+bridge-mail-mcp is already downloaded. To update it instead, see [update](install.md#update).
+
+## Setup and connection
+
+### bridge-mail-mcp is not set up yet
+
+Setup hasn't been run, or the settings file has no account details.
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
+```
+
+### Can't reach Proton Mail Bridge
+
+The server couldn't connect to Bridge at the host and port in your settings.
+
+1. Make sure Proton Mail Bridge is open and signed in.
+2. In Bridge, check the IMAP port and security setting in your mailbox details.
+3. If they differ from your settings, run setup again and enter the values Bridge shows.
+
+### The Bridge password isn't in the Keychain
+
+The Keychain entry is missing, perhaps after the password was removed or the Mac was restored. Run setup again and paste the password from Bridge's mailbox details.
+
+### Bridge rejected the username or password
+
+Bridge's mail password is different from your Proton account password. Copy both the username and the password from Bridge's mailbox details, then run setup again.
+
+Bridge changes this password if you remove and re-add your account in Bridge.
+
+### No pinned certificate for Bridge
+
+Setup hasn't saved Bridge's certificate yet, or the file was removed. Run setup again and type `yes` at the certificate step.
+
+### Bridge's certificate changed
+
+bridge-mail-mcp saw a different certificate than the one you trusted during setup, so it refused to connect. This usually happens after Bridge updates itself.
+
+If you just updated or reinstalled Bridge, trust the new certificate:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup --repin
+```
+
+If Bridge didn't change recently, something else may be answering on Bridge's port. Quit and reopen Bridge, then run `check` again before you re-pin.
+
+### The IMAP host must be this Mac
+
+The `account.imap_host` setting points somewhere other than this Mac. bridge-mail-mcp only talks to Bridge on your own Mac, so it doesn't send your Bridge password over a network. Set it back to `127.0.0.1` by running setup again.
+
+## Settings
+
+### Settings file is invalid, so bridge-mail-mcp is running read-only
+
+The settings file has a mistake. The server keeps working, read-only, until it's fixed. The message includes the reason, and `check` shows it too.
+
+- If you edited the file by hand, look for curly quotes, a missing comma, or a misspelled setting name. See [configuration](configuration.md).
+- If the problem is in the `account` section, the assistant can't read mail either. Run `uv run bridge-mail-mcp setup` again to rewrite it.
+- To fix it with commands instead, use `uv run bridge-mail-mcp settings show` to see what was read, then set each value again with the `settings` commands.
+
+### bridge-mail-mcp is paused by the user
+
+The kill switch is on, so every tool refuses.
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp resume
+```
+
+### This tool is not allowed by the current profile
+
+The assistant tried a tool that your profile doesn't allow. That's working as designed. If you want to allow it, change the profile. See [profiles](configuration.md#profiles).
+
+## Tool refusals
+
+These come back to the assistant, which should pass them on to you.
+
+### Moving to Trash or Spam is disabled in bridge-mail-mcp
+
+This is a fixed rule and can't be turned off. Move the message yourself in Proton Mail if you want it there.
+
+### Moving to this folder is blocked by your settings
+
+The folder is in your `move.blocked_folders` setting. Remove it with `settings unblock-folder` if you want to allow it.
+
+### Only \Seen and \Flagged can be changed
+
+The assistant asked to set some other flag. bridge-mail-mcp only allows marking read or unread and flagged or unflagged.
+
+### This message reference is out of date
+
+The folder changed since the assistant listed it, so the old message numbers can't be trusted. Ask the assistant to list or search the folder again.
+
+### Folder not found
+
+The folder name doesn't exist. Folder names are shown by `list_folders`. Bridge puts your own folders under `Folders/` and labels under `Labels/`.
+
+### Message not found
+
+The message was moved or deleted (by you, in Proton Mail) since the assistant listed it. Ask the assistant to search again.
+
+### This mail server can't move messages without deleting them, so moving is turned off
+
+The server didn't advertise the IMAP MOVE feature. bridge-mail-mcp never deletes mail, so it won't move messages any other way. Proton Mail Bridge supports MOVE, so this should only happen with a different mail server.
+
+### Reply and forward can't be combined
+
+The assistant asked for a draft that is both a reply and a forward. It should choose one.
+
+### A draft needs at least one recipient
+
+The assistant tried to write a new message or forward without any address. It should ask you who the message is for.
+
+### Too many messages, or messages from more than one folder
+
+`move_message` and `set_flags` take up to 100 messages at a time, all from the same folder. The assistant should split the request.
+
+### This tool isn't available yet
+
+You tried to switch on `download_attachment`. It is reserved for a later release and has no effect yet.
+
+## Your AI app
+
+### The assistant doesn't see any mail tools
+
+1. Run `check` and fix anything that isn't `OK`.
+2. Make sure the `command` path in your AI app's settings matches what `uv run bridge-mail-mcp client-config` prints.
+3. Quit your AI app completely and open it again.
+4. In Claude Desktop, open **Settings**, then **Developer**, to see whether `bridge-mail-mcp` shows an error.
+
+### The assistant still sees tools I turned off
+
+Some apps only refresh the tool list when they restart. The server still refuses those tools when they're called. Restart your AI app to update the list.
