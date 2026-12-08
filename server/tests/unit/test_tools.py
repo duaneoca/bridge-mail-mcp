@@ -4,6 +4,7 @@ The tools against a real IMAP server are in tests/integration.
 """
 
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,7 @@ from bridge_mail_mcp import imap, keychain, policy, tls, tools
 from bridge_mail_mcp.imap import Mailbox
 from bridge_mail_mcp.keychain import Secret
 from bridge_mail_mcp.settings import Account, Settings
-from bridge_mail_mcp.tools import Call, ToolError
+from bridge_mail_mcp.tools import Call, RefusedError, ToolError
 
 REF = {"folder": "INBOX", "uid": 1, "uidvalidity": 7}
 
@@ -484,8 +485,10 @@ def test_a_change_in_settings_stops_the_write(
 ) -> None:
     mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
     call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: later)  # type: ignore[arg-type, return-value]
-    with pytest.raises(ToolError, match="Nothing was changed"):
+    with pytest.raises(RefusedError, match="Nothing was changed") as refused:
         tools.TOOLS[tool](call, arguments)
+    # Logged as a refusal with the same code the guard would have used.
+    assert refused.value.code == policy.check_call(later, tool, arguments).code  # type: ignore[union-attr]
     assert not mailbox.stored
     assert not mailbox.moved
     assert not mailbox.appended
@@ -541,3 +544,52 @@ def test_reply_to_another_address_is_pointed_out() -> None:
     result = tools.create_draft(call, {"reply_to": REF})
     assert result["to"] == ["list@example.test"]
     assert "different address than its sender" in result["note"]
+
+
+# Refusals inside a tool are logged as refusals, with their code
+
+
+def test_a_tool_outside_its_profile_is_refused_with_a_code() -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    read_only = Settings(account=ACCOUNT)
+    call = Call(read_only, lambda: mailbox, lambda: read_only)  # type: ignore[arg-type, return-value]
+    with pytest.raises(RefusedError) as refused:
+        tools.set_flags(call, {"refs": [REF], "add": ["\\Seen"]})
+    assert refused.value.code == "not_allowed"
+    assert not mailbox.stored
+
+
+@pytest.mark.parametrize(
+    ("folder", "blocked", "code"),
+    [
+        (imap.Folder("Bin", "/", ("\\trash",), "\\Trash"), (), "trash_or_spam"),
+        (imap.Folder("Spam", "/", (), None), (), "trash_or_spam"),
+        (imap.Folder("Archive", "/", (), None), ("Archive",), "folder_blocked"),
+    ],
+)
+def test_a_blocked_move_is_refused_with_the_listed_folder(
+    folder: imap.Folder, blocked: tuple[str, ...], code: str
+) -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    mailbox.extra_folders = [folder]
+    settings = replace(ACCOUNT_SETTINGS, blocked_folders=blocked)
+    call = Call(settings, lambda: mailbox, lambda: settings)  # type: ignore[arg-type, return-value]
+    with pytest.raises(RefusedError) as refused:
+        tools.move_message(call, {"refs": [REF], "destination": folder.name})
+    assert refused.value.code == code
+    assert str(refused.value) == (policy.FOLDER_BLOCKED if blocked else policy.TRASH_OR_SPAM)
+    assert call.audit.folder == folder.name  # the name IMAP listed
+    assert not mailbox.moved
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [({"add": ["\\Deleted"]}, "flag_not_allowed"), ({"add": []}, "no_flags")],
+)
+def test_a_blocked_flag_is_refused_with_a_code(change: dict[str, Any], code: str) -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS)  # type: ignore[arg-type, return-value]
+    with pytest.raises(RefusedError) as refused:
+        tools.set_flags(call, {"refs": [REF], **change})
+    assert refused.value.code == code
+    assert not mailbox.stored

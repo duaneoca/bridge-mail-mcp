@@ -279,3 +279,23 @@ def test_children_of_a_user_blocked_folder_are_refused() -> None:
 @pytest.mark.parametrize("flags", ["\\Seen", b"\\Seen"])
 def test_flags_given_as_a_single_string_are_refused(flags: Any) -> None:
     assert isinstance(normalize_flags(flags), Refusal)
+
+
+def test_every_refusal_code_is_a_fixed_word() -> None:
+    """Codes reach activity.db's reason column, so none may be built from input."""
+    import ast  # noqa: PLC0415 - only this test needs it
+    import inspect  # noqa: PLC0415
+    import re  # noqa: PLC0415
+
+    tree = ast.parse(inspect.getsource(policy))
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "Refusal"
+    ]
+    assert len(calls) > 10
+    for call in calls:
+        code = call.args[0] if call.args else None
+        assert isinstance(code, ast.Constant), ast.unparse(call)
+        assert isinstance(code.value, str), ast.unparse(call)
+        assert re.fullmatch(r"[a-z][a-z_]{0,39}", code.value), code.value

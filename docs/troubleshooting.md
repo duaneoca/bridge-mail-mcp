@@ -14,6 +14,14 @@ Below are the messages you or your assistant may see, and how to fix each one. T
 
 Terminal hasn't picked up uv yet. Close Terminal completely, open it again, and rerun the command. If it still fails, run the uv install command from [install step 2](install.md#step-2-install-uv) again.
 
+### error: No `pyproject.toml` found in current directory or any parent directory
+
+uv was run in the wrong folder. The server is in the `server` folder inside the download. Run the full command from the guide, which moves into that folder first:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv sync
+```
+
 ### fatal: destination path already exists
 
 bridge-mail-mcp is already downloaded. To update it instead, see [update](install.md#update).
@@ -297,6 +305,10 @@ Another bridge-mail-mcp server, for example one started by a second MCP client, 
 ### Activity log row was begun before the log was reopened, so it can't be completed
 
 The activity log was reopened while a tool call was running, usually because another server replaced a damaged log. The call's row stays in the older copy without an outcome. Nothing to do.
+
+### Activity log row: a refusal had no valid reason code
+
+The line in `server.log` starts with the row's number. A tool refused a call but didn't give a refusal code, which is a bug in bridge-mail-mcp. The call was still refused, and its row is marked `error` instead of `refused`. Please [report it](https://github.com/duaneoca/bridge-mail-mcp/issues), with the lines around it in `server.log`.
 
 ### Couldn't remove old activity log rows
 

@@ -582,6 +582,57 @@ def test_finish_call_updates_count_only_when_given(log: ActivityLog) -> None:
     assert (row["outcome"], row["duration_ms"], row["message_count"]) == ("error", 0, 2)
 
 
+def test_a_refusal_inside_a_tool_completes_the_row_as_refused(log: ActivityLog) -> None:
+    call = log.begin_call(LOCAL_STDIO, "move_message", allowed=True, is_write=True)
+    log.finish_call(
+        call,
+        outcome="refused",
+        duration_ms=3,
+        folder="Trash",
+        reason="trash_or_spam",
+        include_subjects=False,
+    )
+    [row] = rows(log)
+    assert (row["allowed"], row["reason"], row["outcome"], row["folder"]) == (
+        0,
+        "trash_or_spam",
+        "refused",
+        "Trash",
+    )
+
+
+@pytest.mark.parametrize("reason", [None, "", "Moving to Trash", "x" * 41, 7])
+def test_a_refusal_without_a_code_is_stored_as_an_error(
+    log: ActivityLog, caplog: pytest.LogCaptureFixture, reason: object
+) -> None:
+    call = log.begin_call(LOCAL_STDIO, "move_message", allowed=True, is_write=True)
+    with caplog.at_level(logging.WARNING, logger="bridge_mail_mcp"):
+        log.finish_call(
+            call,
+            outcome="refused",
+            duration_ms=1,
+            reason=reason,  # type: ignore[arg-type]
+            include_subjects=False,
+        )
+    [row] = rows(log)
+    assert (row["allowed"], row["reason"], row["outcome"]) == (1, None, "error")
+    assert f"Activity log row {call}: a refusal had no valid reason code" in caplog.text
+
+
+@pytest.mark.parametrize("outcome", ["ok", "error"])
+def test_a_reason_is_kept_only_for_refusals(log: ActivityLog, outcome: str) -> None:
+    call = log.begin_call(LOCAL_STDIO, "move_message", allowed=True, is_write=True)
+    log.finish_call(
+        call,
+        outcome=outcome,  # type: ignore[arg-type]
+        duration_ms=1,
+        reason="trash_or_spam",
+        include_subjects=False,
+    )
+    [row] = rows(log)
+    assert (row["allowed"], row["reason"], row["outcome"]) == (1, None, outcome)
+
+
 def test_wrong_types_fail_closed(log: ActivityLog, caplog: pytest.LogCaptureFixture) -> None:
     with pytest.raises(ActivityError, match="can't be written"):
         log.begin_call(LOCAL_STDIO, "search", allowed=True, is_write=False, folder=123)  # type: ignore[arg-type]

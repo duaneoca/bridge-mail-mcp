@@ -75,6 +75,14 @@ class ToolError(Exception):
     """A tool couldn't do what was asked. The message is shown as it is."""
 
 
+class RefusedError(ToolError):
+    """A rule refused the call, such as a move into Trash. Logged as refused, with its code."""
+
+    def __init__(self, refusal: policy.Refusal, prefix: str = "") -> None:
+        super().__init__(prefix + refusal.message)
+        self.code = refusal.code
+
+
 Opener = Callable[[], Mailbox]
 
 
@@ -413,14 +421,14 @@ def _require(call: Call, tool: str, args: Mapping[str, Any]) -> None:
     """The guard's check, repeated here so a tool can never run outside its profile."""
     refusal = policy.check_call(call.settings, tool, args)
     if refusal is not None:
-        raise ToolError(refusal.message)
+        raise RefusedError(refusal)
 
 
 def _still_allowed(call: Call, tool: str, args: Mapping[str, Any]) -> None:
     """Read the settings again just before a change is sent; refuse if they changed."""
     refusal = policy.check_call(call.current_settings(), tool, args)
     if refusal is not None:
-        raise ToolError(f"Nothing was changed: {refusal.message}")
+        raise RefusedError(refusal, "Nothing was changed: ")
 
 
 def _draft_text(build: Callable[[], Any]) -> Any:
@@ -730,12 +738,13 @@ def move_message(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
     source = refs[0]
     with _bridge(call) as mailbox:
         destination = _listed_folder(_run(mailbox.folders), wanted)
+        call.audit.folder = destination.name  # as IMAP listed it, even if the move is refused
         # The policy sees the folder's own LIST entry, never the text the assistant sent.
         refusal = policy.check_move_destination(
             destination.name, destination.flags, call.settings.blocked_folders
         )
         if refusal is not None:
-            raise ToolError(refusal.message)
+            raise RefusedError(refusal)
         if not destination.selectable:
             raise ToolError(NOT_A_FOLDER_FOR_MAIL)
         if _same_folder(destination.name, source.folder):
@@ -746,7 +755,6 @@ def move_message(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
         present = _run(mailbox.existing, [ref.uid for ref in refs])
         _still_allowed(call, "move_message", args)
         _run(mailbox.move, present, destination)
-    call.audit.folder = destination.name
     _count_changes(call.audit, present, refs)
     return _changed("moved", present, refs) | {"destination": destination.name}
 
@@ -757,7 +765,7 @@ def set_flags(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
     refs = _refs(args.get("refs"))
     change = policy.check_flag_change(_flag_list(args, "add"), _flag_list(args, "remove"))
     if isinstance(change, policy.Refusal):
-        raise ToolError(change.message)
+        raise RefusedError(change)
     add, remove = change
     if set(add) & set(remove):
         raise ToolError(ADD_AND_REMOVE)

@@ -172,6 +172,13 @@ async def test_the_activity_log_holds_listed_folders_and_counts_only(
         await run.call("list_recent", {"folder": "Not a real folder"})
         await run.call("move_message", {"refs": [lunch], "destination": "Labels/Family"})
         await run.call("create_draft", {"to": ["kim@example.test"], "subject": "Plans"})
+        await run.call("move_message", {"refs": [lunch], "destination": "Trash"})
+        await run.call("set_flags", {"refs": [lunch], "add": ["\\Deleted"]})
+        after = (await run.call("list_recent", {"folder": "Labels/Family"}))["messages"]
+    # Both refusals changed nothing: the message is still where the earlier move put it,
+    # without \Deleted.
+    [still] = [item for item in after if item["subject"] == "Lunch on Friday?"]
+    assert "\\Deleted" not in still["flags"]
     with closing(sqlite3.connect(paths.activity_db_path())) as connection:
         rows = list(
             connection.execute(
@@ -186,3 +193,15 @@ async def test_the_activity_log_holds_listed_folders_and_counts_only(
     assert rows[3][:5] == ("move_message", 1, "Labels/Family", 1, None)
     assert rows[4][:5] == ("create_draft", 1, "Drafts", 1, "1 recipient")
     assert all(row[5] is None for row in rows)  # subjects are off by default
+    with closing(sqlite3.connect(paths.activity_db_path())) as connection:
+        refused = list(
+            connection.execute(
+                "SELECT tool, allowed, reason, folder, outcome FROM calls "
+                "WHERE outcome = 'refused' ORDER BY id"
+            )
+        )
+    # Rules inside a tool show up as refusals, with the folder IMAP listed.
+    assert refused == [
+        ("move_message", 0, "trash_or_spam", "Trash", "refused"),
+        ("set_flags", 0, "flag_not_allowed", None, "refused"),  # refused before any folder opened
+    ]

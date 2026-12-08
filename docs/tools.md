@@ -46,7 +46,7 @@ When you change the profile or pause bridge-mail-mcp, it tells your AI app the l
 
 Each result is JSON. When a tool refuses or fails, your AI app gets an error with a plain sentence saying why, such as "Moving to Trash or Spam is disabled in bridge-mail-mcp." The [troubleshooting guide](troubleshooting.md#tool-refusals) lists each one.
 
-Every call, allowed or refused, is written to the activity log first. If the log can't be written, the call doesn't run.
+Every call, allowed or refused, is written to the activity log first. If the log can't be written, the call doesn't run. A call that a rule stops partway, such as a move into Trash, a blocked folder, or a flag other than read and flagged, is recorded as refused, with the rule's code, not as a failure.
 
 ## Peek or mark as read
 

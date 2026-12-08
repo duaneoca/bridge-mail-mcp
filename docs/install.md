@@ -123,13 +123,17 @@ It prints something like this, with your own home folder in the path:
 
 ### Claude Desktop
 
-1. Back up your current Claude Desktop settings:
+1. Back up your current Claude Desktop settings before you change anything. This is the copy you go back to if the file breaks:
 
    ```bash
    cp ~/Library/Application\ Support/Claude/claude_desktop_config.json ~/Library/Application\ Support/Claude/claude_desktop_config.backup.json
    ```
 
-   If this says "No such file or directory," you have no settings yet, and there is nothing to back up.
+   If this says "No such file or directory," you have no settings yet, and there is nothing to back up. Otherwise, check that the copy is there before you go on:
+
+   ```bash
+   ls ~/Library/Application\ Support/Claude/claude_desktop_config.backup.json
+   ```
 
 2. In Claude Desktop, open **Settings**, then **Developer**, then click **Edit Config**. This shows the file `claude_desktop_config.json` in Finder. Control-click it and choose **Open With**, then **TextEdit**.
    In TextEdit, open the **Edit** menu, then **Substitutions**, and make sure **Smart Quotes** is off. Curly quotes break the file.
@@ -137,6 +141,8 @@ It prints something like this, with your own home folder in the path:
    - If the file is empty or contains only `{}`, replace everything with what `client-config` printed.
    - If the file already has an `"mcpServers"` section, add the `"bridge-mail-mcp": { ... }` block inside it, with a comma between it and the entry before it. Don't remove the other entries.
 4. Save the file, then quit Claude Desktop completely (Claude menu, **Quit**) and open it again.
+
+The Claude app may start bridge-mail-mcp more than once, for example once for chat and once for its Code tab. That's normal: every copy uses the same settings and writes to the same activity log.
 
 If Claude Desktop shows an error about the settings file after restarting, restore the backup:
 

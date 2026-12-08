@@ -45,7 +45,7 @@ from bridge_mail_mcp import __version__, logs, paths, policy, tools
 from bridge_mail_mcp.activity import ActivityError, ActivityLog, Heartbeat
 from bridge_mail_mcp.context import LOCAL_STDIO, CallContext
 from bridge_mail_mcp.settings import LoadedSettings, Settings, SettingsStore
-from bridge_mail_mcp.tools import Audit, Call, Opener, ToolError
+from bridge_mail_mcp.tools import Audit, Call, Opener, RefusedError, ToolError
 
 SERVER_NAME: Final = "bridge-mail-mcp"
 ALWAYS_LISTED: Final = frozenset({"get_permissions"})
@@ -89,6 +89,7 @@ class Outcome:
 
     result: dict[str, Any] | None = None
     error: str | None = None
+    refused: str | None = None  # the reason code when a rule inside the tool refused
 
 
 def summary(audit: Audit) -> str | None:
@@ -192,7 +193,9 @@ class Guard:
         finally:
             # Always completed, even if building the call failed or the
             # worker is being torn down, so no row is left without an outcome.
-            result: Literal["ok", "error"] = "ok" if outcome.error is None else "error"
+            result: Literal["ok", "refused", "error"] = (
+                "ok" if outcome.error is None else "refused" if outcome.refused else "error"
+            )
             duration_ms = int((self.monotonic() - started) * 1000)
             _log.debug("%s: %s in %d ms", tool, result, duration_ms)
             self.log.finish_call(
@@ -204,12 +207,17 @@ class Guard:
                 folder=audit.folder,
                 subject=audit.subject,
                 include_subjects=settings.include_subjects,
+                reason=outcome.refused,
             )
         return outcome
 
     def _call(self, handler: Handler, call: Call, args: Mapping[str, Any], tool: str) -> Outcome:
         try:
             return Outcome(result=handler(call, args))
+        except RefusedError as exc:
+            # The activity log checks the code; anything that isn't one is stored as an error.
+            code = vars(exc).get("code")
+            return Outcome(error=str(exc), refused=code if isinstance(code, str) else "")
         except ToolError as exc:
             return Outcome(error=str(exc))
         except Exception as exc:  # noqa: BLE001 - the client gets a fixed sentence instead
