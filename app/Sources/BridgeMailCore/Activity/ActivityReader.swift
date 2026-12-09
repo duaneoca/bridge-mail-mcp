@@ -27,6 +27,13 @@ public struct ActivityReader: Sendable {
     /// The newest format this app knows.
     public static let newestFormat = 2
     static let busyTimeoutMS: Int32 = 250
+    /// The longest one read may take, whatever the file holds.
+    static let readDeadlineNS: UInt64 = 2_000_000_000
+    /// The longest text or blob SQLite will hand over. Longer values fail the read.
+    static let maxValueBytes: Int32 = 64 * 1024
+    /// Call ids above this aren't ones the server would ever reach, so a row
+    /// with one can't stop newer calls from showing.
+    static let maxCallID: Int64 = 1 << 53
 
     /// Where activity.db is.
     public let path: String
@@ -125,6 +132,10 @@ public struct ActivityReader: Sendable {
         {
             return .problem(ActivityProblem(.busy, "a server changed it while it was being read"))
         }
+        if case .snapshot(var snapshot) = result, before.1.size > 0 {
+            snapshot.mayBeBehind = true
+            return .snapshot(snapshot)
+        }
         return result
     }
 
@@ -188,8 +199,23 @@ public struct ActivityReader: Sendable {
         defer { sqlite3_close_v2(db) }
         guard opened == SQLITE_OK, let db else { return .problem(problem(db, opened)) }
         sqlite3_busy_timeout(db, busyTimeoutMS)
+        // A hostile file can't make the app run code from its schema, hand over
+        // huge values, or keep a query going: a view that never ends is cut off.
+        sqlite3_limit(db, SQLITE_LIMIT_LENGTH, maxValueBytes)
+        let deadline = UnsafeMutablePointer<UInt64>.allocate(capacity: 1)
+        defer { deadline.deallocate() }
+        deadline.pointee = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + readDeadlineNS
+        sqlite3_progress_handler(
+            db, 1000,
+            { context in
+                guard let context else { return 1 }
+                let limit = context.assumingMemoryBound(to: UInt64.self).pointee
+                return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) > limit ? 1 : 0
+            }, deadline)
+        defer { sqlite3_progress_handler(db, 0, nil, nil) }
         let connection = Connection(db: db)
         do {
+            try connection.execute("PRAGMA trusted_schema = OFF")
             try connection.execute("BEGIN")
             defer { try? connection.execute("COMMIT") }
             let format = try connection.integer("PRAGMA user_version")
@@ -202,6 +228,15 @@ public struct ActivityReader: Sendable {
             }
             if format > Int64(newestFormat) { return .problem(ActivityProblem(.newerFormat)) }
             if format < 1 { return .problem(ActivityProblem(.unreadable, "format \(format)")) }
+            // Only the server's two tables, with no views or triggers that could
+            // stand in for them or run when read.
+            let shape = try connection.integer(
+                "SELECT (SELECT count(*) FROM sqlite_master WHERE type = 'table' "
+                    + "AND name IN ('calls', 'heartbeat')) = 2 AND (SELECT count(*) FROM "
+                    + "sqlite_master WHERE type IN ('view', 'trigger')) = 0")
+            if shape != 1 {
+                return .problem(ActivityProblem(.wrongShape, "its tables aren't the server's"))
+            }
             let beats = try connection.heartbeats(withPin: format >= 2)
             let newCalls: [ActivityCall]
             if let after = request.afterID {
@@ -238,6 +273,8 @@ public struct ActivityReader: Sendable {
         switch code & 0xFF {
         case SQLITE_CORRUPT, SQLITE_NOTADB: return ActivityProblem(.damaged, "it's damaged")
         case SQLITE_BUSY, SQLITE_LOCKED: return ActivityProblem(.busy, message)
+        case SQLITE_INTERRUPT: return ActivityProblem(.wrongShape, "reading it took too long")
+        case SQLITE_TOOBIG: return ActivityProblem(.wrongShape, "it holds a value that is too long")
         default: return ActivityProblem(.unreadable, message)
         }
     }
@@ -335,7 +372,9 @@ private struct Connection {
     func calls(_ clause: String, _ values: [Value]) throws -> [ActivityCall] {
         var calls: [ActivityCall] = []
         try query("SELECT \(Self.callColumns) FROM calls " + clause, values) { row in
-            guard let id = row.integer(0), let tool = row.text(4, limit: 100) else { return }
+            guard let id = row.integer(0), id > 0, id <= ActivityReader.maxCallID,
+                let tool = row.text(4, limit: 100)
+            else { return }
             let outcome: CallOutcome
             if row.isNull(11) {
                 outcome = .running

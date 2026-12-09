@@ -119,6 +119,9 @@ public struct ActivitySnapshot: Sendable, Equatable {
     public let updatedCalls: [ActivityCall]
     /// Whether any call was refused since the requested time.
     public let refusedRecently: Bool
+    /// True when the file was read as unchanging while a `-wal` with content
+    /// sat beside it, so the newest calls may be missing.
+    public internal(set) var mayBeBehind = false
 }
 
 /// Why the activity log couldn't be read.
@@ -129,6 +132,8 @@ public struct ActivityProblem: Error, Sendable, Equatable {
         case unsafe
         case damaged
         case newerFormat
+        /// Its tables aren't the ones the server makes, or reading it took too long.
+        case wrongShape
         /// Another process held it, or a server started during the read. Try again.
         case busy
         case unreadable

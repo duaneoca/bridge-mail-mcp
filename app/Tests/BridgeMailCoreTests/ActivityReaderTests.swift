@@ -140,7 +140,60 @@ struct ActivityReaderTests {
         let read = ActivityReader(path: crashed.path + "/activity.db").read(
             .init(afterID: nil, refresh: [], refusalsSince: .now))
         guard case .snapshot(let snapshot) = read else { Issue.record("\(read)"); return }
-        #expect(snapshot.newCalls.map(\.id).contains(1))
+        #expect(snapshot.newCalls.map(\.id) == [2, 1])
+        #expect(!snapshot.mayBeBehind)
+
+        // Without -shm, only what was checkpointed can be read, and the snapshot says so.
+        unlink(crashed.path + "/activity.db-shm")
+        let behind = ActivityReader(path: crashed.path + "/activity.db").read(
+            .init(afterID: nil, refresh: [], refusalsSince: .now))
+        guard case .snapshot(let older) = behind else {
+            Issue.record("\(behind)")
+            return
+        }
+        #expect(older.newCalls.map(\.id) == [1])
+        #expect(older.mayBeBehind)
+        #expect(!FileManager.default.fileExists(atPath: crashed.path + "/activity.db-shm"))
+    }
+
+    @Test func viewsTriggersAndMissingTablesAreRefusedBeforeReading() throws {
+        let endless =
+            "WITH RECURSIVE r(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM r) SELECT id, "
+            + "'x' AS started_at, 'stdio' AS transport, 'x' AS caller, 'search' AS tool, 1 AS allowed, "
+            + "NULL AS reason, 0 AS is_write, NULL AS folder, NULL AS message_count, NULL AS subject, "
+            + "'ok' AS outcome, NULL AS summary, NULL AS duration_ms FROM r"
+        let schemas = [
+            "CREATE TABLE heartbeat (pid); CREATE VIEW calls AS \(endless); PRAGMA user_version = 2;",
+            TestLog.format2
+                + "CREATE TRIGGER t AFTER INSERT ON heartbeat BEGIN DELETE FROM calls; END;",
+            "CREATE TABLE heartbeat (pid); PRAGMA user_version = 2;",
+        ]
+        for schema in schemas {
+            let log = try TestLog(schema: schema)
+            let started = Date()
+            #expect(problemKind(log.read()) == .wrongShape)
+            #expect(Date().timeIntervalSince(started) < 1)
+        }
+    }
+
+    @Test func hugeValuesFailTheReadInsteadOfLoading() throws {
+        let log = try TestLog()
+        try log.call(1, extra: "'\(String(repeating: "x", count: 70_000))'")
+        guard case .problem(let problem) = log.read() else {
+            Issue.record("expected a problem")
+            return
+        }
+        #expect(problem.kind == .wrongShape)
+        #expect(problem.message.contains("too long"))
+    }
+
+    @Test func idsNoServerReachesAreDropped() throws {
+        let log = try TestLog()
+        try log.call(1)
+        try log.exec(
+            "INSERT INTO calls (id, started_at, transport, caller, tool, allowed, is_write, outcome) "
+                + "VALUES (9223372036854775807, 'x', 'stdio', 'x', 'search', 1, 0, 'ok')")
+        #expect(try log.snapshot().newCalls.map(\.id) == [1])
     }
 
     @Test func readsFormat1WithoutCertificateStatus() throws {

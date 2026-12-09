@@ -126,12 +126,49 @@ struct StatusModelTests {
         )
     }
 
-    @Test func theNewestCheckAmongServersWins() {
-        let older = Self.beat(bridge: false, bridgeAgo: 9, pin: false, pinAgo: 9)
-        let newer = Self.beat(bridge: true, bridgeAgo: 1, pin: true, pinAgo: 1)
-        let status = Self.status([older, newer])
-        #expect(status.level == .good)
+    @Test func anyServersFailureCountsWhateverTheTimesSay() {
+        let bad = Self.beat(bridge: false, bridgeAgo: 9, pin: false, pinAgo: 9)
+        let good = Self.beat(bridge: true, bridgeAgo: -1_000_000, pin: true, pinAgo: -1_000_000)
+        let status = Self.status([bad, good])
         #expect(Self.line(status, .aiApp)?.text == "2 AI apps are running bridge-mail-mcp")
+        #expect(Self.line(status, .bridge)?.level == .problem)
+        #expect(Self.line(status, .certificate)?.level == .problem)
+    }
+
+    @Test func aMismatchWithoutATimeIsStillRed() {
+        let beat = ServerBeat(
+            pid: 1, startedAt: nil, lastSeen: Self.now, version: "x", transport: "stdio",
+            settingsState: .ok, profile: nil, bridgeReachable: true, bridgeCheckedAt: nil,
+            pinOK: false,
+            pinCheckedAt: nil)
+        #expect(Self.status([beat]).level == .problem)
+    }
+
+    @Test func aServerThatRefusesEverythingWinsOverTheAppsRead() {
+        for (state, text) in [
+            (ServerSettingsState.invalid, StatusModel.settingsProblem),
+            (.missing, StatusModel.notSetUp),
+        ] {
+            let beat = ServerBeat(
+                pid: 1, startedAt: nil, lastSeen: Self.now, version: "x", transport: "stdio",
+                settingsState: state, profile: nil, bridgeReachable: nil, bridgeCheckedAt: nil,
+                pinOK: nil, pinCheckedAt: nil)
+            let status = Self.status([beat])
+            #expect(status.level == .problem)
+            #expect(Self.line(status, .settings)?.text == text)
+        }
+    }
+
+    @Test func aFeedThatMayBeBehindIsANotice() {
+        var feed = ActivityFeed()
+        var snapshot = ActivitySnapshot(
+            file: FileIdentity(device: 1, inode: 1), format: 2, heartbeats: [Self.beat()],
+            newCalls: [],
+            updatedCalls: [], refusedRecently: false)
+        snapshot.mayBeBehind = true
+        feed.apply(.snapshot(snapshot))
+        let status = StatusModel.evaluate(feed: feed, settings: Self.organize, now: Self.now)
+        #expect(status.summary == "The activity list may be missing the newest calls")
     }
 
     @Test func anUnreadableLogIsRedButAPassingProblemIsnt() {

@@ -20,6 +20,8 @@ public struct ActivityFeed: Sendable, Equatable {
     public private(set) var hasLog = false
     /// The log's format, from the last read.
     public private(set) var format: Int?
+    /// Whether the last read may have missed the newest calls (see `ActivitySnapshot`).
+    public private(set) var mayBeBehind = false
     /// The last problem, until a read succeeds.
     public private(set) var problem: ActivityProblem?
     /// How many reads in a row had a passing problem. After a few, the
@@ -66,6 +68,7 @@ public struct ActivityFeed: Sendable, Equatable {
             format = snapshot.format
             heartbeats = snapshot.heartbeats
             refusedRecently = snapshot.refusedRecently
+            mayBeBehind = snapshot.mayBeBehind
             if snapshot.file != file {
                 // A new file: what was read against the old one doesn't apply.
                 let restarting = file != nil

@@ -69,6 +69,10 @@ public enum StatusModel {
     /// A heartbeat row counts when it was written within this many seconds.
     public static let freshSeconds: TimeInterval = 10
 
+    static let notSetUp = "bridge-mail-mcp isn't set up yet"
+    static let settingsProblem =
+        "bridge-mail-mcp's settings file has a problem, so every tool refuses until it's fixed"
+
     /// The status for what was read, at `now`.
     public static func evaluate(
         feed: ActivityFeed, settings: LoadedSettings, now: Date
@@ -92,16 +96,19 @@ public enum StatusModel {
                 StatusLine(.aiApp, .good, "\(fresh.count) AI apps are running bridge-mail-mcp"))
         }
 
-        // Settings, from the app's own read of settings.json
+        // Settings: the app's own read of settings.json, unless a running
+        // server says every tool refuses, which wins. (A server re-reads the
+        // file every 2 seconds, so right after a fix this can lag that long.)
+        let serverStates = Set(fresh.compactMap(\.settingsState))
         switch settings {
         case .missing:
-            lines.append(StatusLine(.settings, .problem, "bridge-mail-mcp isn't set up yet"))
+            lines.append(StatusLine(.settings, .problem, notSetUp))
         case .invalid:
-            lines.append(
-                StatusLine(
-                    .settings, .problem,
-                    "bridge-mail-mcp's settings file has a problem, so every tool refuses until it's fixed"
-                ))
+            lines.append(StatusLine(.settings, .problem, settingsProblem))
+        case .valid where serverStates.contains(.invalid):
+            lines.append(StatusLine(.settings, .problem, settingsProblem))
+        case .valid where serverStates.contains(.missing):
+            lines.append(StatusLine(.settings, .problem, notSetUp))
         case .valid(let current):
             if current.killSwitch {
                 lines.append(
@@ -115,43 +122,43 @@ public enum StatusModel {
             }
         }
 
-        // Bridge: the newest check among running servers
-        let bridge = newest(fresh.filter { $0.bridgeReachable != nil }, by: \.bridgeCheckedAt)
-        let bridgeDown = bridge?.bridgeReachable == false
-        switch bridge?.bridgeReachable {
-        case true?: lines.append(StatusLine(.bridge, .good, "Bridge is reachable"))
-        case false?: lines.append(StatusLine(.bridge, .problem, "Can't reach Proton Mail Bridge"))
-        case nil: lines.append(StatusLine(.bridge, .unknown, "Not checked yet"))
+        // Bridge and certificate: any running server's failure counts, so one
+        // server's good result can't hide another's bad one, whatever times
+        // the rows claim.
+        let bridgeDown = fresh.contains { $0.bridgeReachable == false }
+        if bridgeDown {
+            lines.append(StatusLine(.bridge, .problem, "Can't reach Proton Mail Bridge"))
+        } else if fresh.contains(where: { $0.bridgeReachable == true }) {
+            lines.append(StatusLine(.bridge, .good, "Bridge is reachable"))
+        } else {
+            lines.append(StatusLine(.bridge, .unknown, "Not checked yet"))
         }
 
-        // Certificate: the newest check among running servers
-        let pin = newest(fresh.filter { $0.pinOK != nil }, by: \.pinCheckedAt)
-        switch pin?.pinOK {
-        case false?:
+        if fresh.contains(where: { $0.pinOK == false }) {
             lines.append(
                 StatusLine(
                     .certificate, .problem,
                     "Bridge's certificate didn't match the last time the server connected"))
-        case true? where bridgeDown:
-            // An old match says nothing about whatever answers now.
-            lines.append(
-                StatusLine(.certificate, .unknown, "Not checked since Bridge became unreachable"))
-        case true?:
-            lines.append(StatusLine(.certificate, .good, "Matches the certificate you trusted"))
-        case nil:
+        } else if fresh.contains(where: { $0.pinOK == true }) {
+            if bridgeDown {
+                // An old match says nothing about whatever answers now.
+                lines.append(
+                    StatusLine(
+                        .certificate, .unknown, "Not checked since Bridge became unreachable"))
+            } else {
+                lines.append(StatusLine(.certificate, .good, "Matches the certificate you trusted"))
+            }
+        } else {
             lines.append(StatusLine(.certificate, .unknown, "Not checked yet"))
         }
 
         if feed.refusedRecently {
             lines.append(StatusLine(.refusals, .notice, "A call was refused in the last 5 minutes"))
         }
+        if feed.mayBeBehind && !fresh.isEmpty {
+            lines.append(
+                StatusLine(.refusals, .notice, "The activity list may be missing the newest calls"))
+        }
         return AppStatus(lines: lines)
-    }
-
-    /// The beat with the latest time in `key`, ignoring beats without one.
-    private static func newest(_ beats: [ServerBeat], by key: KeyPath<ServerBeat, Date?>)
-        -> ServerBeat?
-    {
-        beats.compactMap { beat in beat[keyPath: key].map { (beat, $0) } }.max { $0.1 < $1.1 }?.0
     }
 }
