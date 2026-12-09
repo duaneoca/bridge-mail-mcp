@@ -178,7 +178,7 @@ It should list your Proton folders and labels. Then try:
 
 ## Optional: install the menu bar app
 
-The [menu bar app](app.md) shows status and activity, and lets you change permissions without Terminal. It needs macOS 15 or later, and arrives in release 0.2.0; until then, the releases page has no app to download. If you'd rather not use it, skip this section; the server works the same without the app.
+The [menu bar app](app.md) shows status and activity, and lets you change permissions without Terminal. It needs macOS 15 or later, and is part of every release from 0.2.0 on. If you'd rather not use it, skip this section; the server works the same without the app.
 
 1. Open the [latest release](https://github.com/duaneoca/bridge-mail-mcp/releases/latest) and download `BridgeMailMCP-` followed by the version number and `.zip`, under **Assets**.
 2. Open your Downloads folder and double-click the zip. Finder unzips it to `BridgeMailMCP.app`. If Downloads already has `BridgeMailMCP.app` and no zip, your browser unzipped it for you; go on to step 3.

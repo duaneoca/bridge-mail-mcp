@@ -2,7 +2,7 @@
 
 Let an AI assistant read, search, and organize your Proton Mail, and write drafts for you to send. It can't send mail or delete anything.
 
-> **Status: in development.** Release 0.1.0 has the server and a manual install. The menu bar app is being built for 0.2.0; until that release, its pages describe what it will do.
+> **Status: in development.** Release 0.2.0 has the server, a manual install, and the optional menu bar app for macOS 15 or later.
 
 ## What it does
 

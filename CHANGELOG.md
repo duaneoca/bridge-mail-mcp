@@ -4,14 +4,20 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
 ### Added
 
-- Documentation for the menu bar app coming in 0.2.0: [docs/app.md](docs/app.md), a section in the install guide for installing it, its messages in troubleshooting, and what it can and can't do in the threat model. The app needs macOS 15 or later.
-- The menu bar app will be a download, signed with the project's Developer ID and notarized by Apple, so it opens without security warnings and needs no Xcode. The install guide's app section now describes the download; building from source moves to the development guide. `scripts/release-app.sh` builds, signs, notarizes, and zips it for each release.
-- The menu bar app's menu and window: an icon colored by the status, a menu with Pause or Resume and Open at Login, and Status, Activity, Permissions, and Account tabs. Permissions changes the profile, tools, blocked folders, pause, and subject logging, and each change applies to the assistant's next tool call. Blocked folders are compared the way the server compares them, and a failed Pause gives the Terminal command that always works. See [docs/app.md](docs/app.md).
-- The menu bar app reads the activity log and works out its status (no window yet): it reads `activity.db` read-only without ever changing or creating anything, never opens a linked or shared log, shows every refused call with its reason in plain words, and turns red, yellow, or green by the rules in [docs/app.md](docs/app.md#the-icon).
-- The menu bar app reads and saves `settings.json` with the server's own rules: it reaches the server's verdict on every shared test file and gives the same message, CI checks that the server accepts exactly what the app writes, and the app never creates or changes a missing or broken file.
-- The menu bar app's project in `app/`: a placeholder app with a menu bar icon that opens an empty window, built with XcodeGen and checked in CI. It builds from source with the development guide's commands and signs ad hoc unless you add your own team.
+- The menu bar app, for macOS 15 or later. Its icon turns green, yellow, or red within a few seconds of any change, by the rules in [docs/app.md](docs/app.md#the-icon). Its menu has Pause or Resume and Open at Login. Its window has four tabs:
+  - **Status:** whether an AI app is running the server, the settings, Bridge, and Bridge's certificate, with the time each was checked.
+  - **Activity:** every tool call, with refused calls highlighted and their reasons in plain words.
+  - **Permissions:** the profile, tool switches, blocked folders, pause, and subject logging. Each change applies to the assistant's next tool call.
+  - **Account:** the Bridge account, read only.
+- The app is a download, signed with the project's Developer ID and notarized by Apple, so it opens without security warnings and needs no Xcode. See [install the menu bar app](docs/install.md#optional-install-the-menu-bar-app). `scripts/release-app.sh` builds, signs, notarizes, and zips it for each release. Building from source is in the development guide.
+- The app saves `settings.json` by the server's own rules, and CI checks that the server accepts exactly what it writes. It never creates or changes a missing or broken settings file, and if Pause fails, it gives the Terminal command that always works.
+- The app compares blocked folder names the same way the server does, so the two always agree on what is blocked.
+- The app reads `activity.db` without ever changing or creating anything, and never opens a linked or shared log. It treats everything in the log as untrusted text.
+- Documentation for the app: [docs/app.md](docs/app.md), its section in the install guide, every message it shows with its fix in troubleshooting, and what it can and can't do in the threat model.
 
 ### Changed
 
