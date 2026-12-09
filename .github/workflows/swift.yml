@@ -32,12 +32,22 @@ env:
 
 jobs:
   app:
+    # GitHub-hosted macOS image with Xcode 27 (actions/runner-images issue 15397).
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: No local signing override is committed
+        # Config/Signing.xcconfig includes Local.xcconfig, which can change any
+        # build setting. It is gitignored, but git add -f gets past that.
+        run: |
+          if git ls-files --error-unmatch Config/Local.xcconfig >/dev/null 2>&1; then
+            echo "app/Config/Local.xcconfig is committed. It is for local use only; remove it."
+            exit 1
+          fi
 
       - name: Select Xcode
         run: |
@@ -48,7 +58,7 @@ jobs:
         run: |
           dir="$RUNNER_TEMP/xcodegen"
           mkdir -p "$dir"
-          curl -fsSL --proto '=https' --tlsv1.2 -o "$dir/xcodegen.zip" \
+          curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "$dir/xcodegen.zip" \
             "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
           echo "${XCODEGEN_SHA256}  $dir/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$dir/xcodegen.zip" -d "$dir"
@@ -75,6 +85,15 @@ jobs:
         run: |
           app=build/Build/Products/Release/BridgeMailMCP.app
           codesign --verify --strict "$app"
+          # Hardened runtime on, and no entitlements at all (an entitlement such
+          # as disable-library-validation would weaken it).
+          codesign -d --verbose=4 "$app" 2>&1 | grep -E '^CodeDirectory .*flags=.*\bruntime\b'
+          entitlements=$(codesign -d --entitlements - --xml "$app" 2>/dev/null || true)
+          if [ -n "$entitlements" ]; then
+            echo "The app has entitlements; none are expected:"
+            echo "$entitlements"
+            exit 1
+          fi
           "$app/Contents/MacOS/BridgeMailMCP" &
           pid=$!
           sleep 10

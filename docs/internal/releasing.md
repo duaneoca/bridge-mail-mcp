@@ -7,6 +7,7 @@ Each milestone ends with a release. M1 is `0.1.0`, M2 `0.2.0`, M3 `0.3.0`, M4 `0
 - Every done criterion for the milestone in `SPEC.md` section 13 is met.
 - CI is green on `main`.
 - No open PRs that should be in this release.
+- The Xcode and XcodeGen pins in `.github/workflows/swift.yml` are current. Dependabot doesn't update them; see [development.md](development.md#updating-xcode-or-xcodegen-in-ci).
 - Private vulnerability reporting is on (repo Settings > Code security), because SECURITY.md relies on it.
 
 ## Steps
