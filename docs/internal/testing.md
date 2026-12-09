@@ -19,6 +19,9 @@ Swift Testing, run by `xcodebuild test` in the `swift` workflow. They test `Brid
 
 - Settings parser: syntax errors at the line and column Python reports, `NaN` and `Infinity`, integers over 4,300 digits, nesting far past the limit without overflowing the stack, surrogate pairs, and duplicate names compared by code point (`StrictJSONTests.swift`)
 - Settings file and store: missing and unreadable files, never creating a file, leaving an invalid file alone, mode 0600, no temp file left behind, refusing a change that breaks a rule or throws, waiting for and then giving up on another writer's lock, and refusing a linked or shared folder and a linked lock file (`SettingsStoreTests.swift`)
+- Activity reader: databases made from `shared/activity.sql` and the 0.1.0 schema, read while a server holds them, after it stopped, and as a crashed server left them; a newer format; a log being created; new and refreshed calls and the 500 limit; refusals inside the 5-minute window only; a linked, hard-linked, or folder log and a linked `-wal` never opened; a damaged file; paths with spaces and `%`; and a hostile file with no column types, where bidi controls and NULs are escaped, long text capped, and rows of the wrong type dropped (`ActivityReaderTests.swift`)
+- Status: every rule in SPEC section 8 as a table of cases, including red over yellow, stale and future heartbeats, several servers, and a certificate match while Bridge is unreachable; the feed's merging, 500 limit, and restart on a replaced log (`StatusModelTests.swift`)
+- Every refusal code the server can store has words in the app, and the app lists no others (`server/tests/unit/test_refusal_codes_in_app.py`)
 
 ### Integration tests (`server/tests/integration/`, marker `integration`)
 
