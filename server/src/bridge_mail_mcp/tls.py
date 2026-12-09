@@ -88,6 +88,7 @@ class PinCheck:
     """The result of the last time a connection's certificate was checked."""
 
     pinned_sha256: bytes  # which pin it was checked against
+    endpoint: tuple[str, int, str]  # host, port, and security it connected with
     ok: bool
     at: datetime
 
@@ -96,9 +97,9 @@ _last_check: PinCheck | None = None
 _last_check_lock = threading.Lock()
 
 
-def _record_check(pinned: bytes, *, ok: bool) -> None:
+def _record_check(pinned: bytes, endpoint: tuple[str, int, str], *, ok: bool) -> None:
     global _last_check  # noqa: PLW0603 - one result per process, read by the heartbeat
-    check = PinCheck(hashlib.sha256(pinned).digest(), ok, datetime.now(UTC))
+    check = PinCheck(hashlib.sha256(pinned).digest(), endpoint, ok, datetime.now(UTC))
     with _last_check_lock:
         _last_check = check
 
@@ -292,9 +293,9 @@ def open_verified(
         try:
             verify_pin(der, pinned)
         except PinMismatchError:
-            _record_check(pinned, ok=False)
+            _record_check(pinned, (host, port, security), ok=False)
             raise
-        _record_check(pinned, ok=True)
+        _record_check(pinned, (host, port, security), ok=True)
     except BaseException:
         secure.close()
         raise

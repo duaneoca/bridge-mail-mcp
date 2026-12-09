@@ -669,8 +669,9 @@ class Heartbeat:
     goes to server.log. Old calls are pruned once a day.
 
     The certificate status comes from the last real connection's pin check
-    (`tls.last_pin_check`), counted only if it was against the pin saved now,
-    so a repin shows as not checked yet. A pin file that is missing or
+    (`tls.last_pin_check`), counted only if it was against the pin saved now
+    and the Bridge address in the settings now, so a repin or a new port shows
+    as not checked yet. A pin file that is missing or
     unusable shows as a failure straight away. Reading the pin is a local file
     read; nothing connects to Bridge to find out.
     """
@@ -802,14 +803,20 @@ class Heartbeat:
             self._bridge_checked, self._bridge_checked_at = now, elapsed
 
     def _pin_status(self, loaded: LoadedSettings, now: datetime) -> tuple[bool | None, str | None]:
-        if self.pin_path is None or loaded.settings.account is None or loaded.settings.locked:
+        account = loaded.settings.account
+        if self.pin_path is None or account is None or loaded.settings.locked:
             return None, None
         try:
             pinned = tls.load_pin(self.pin_path)
         except (tls.TlsError, OSError):  # a read error must not stop the beat
             return False, timestamp(now)
         last = self.pin_checks()
-        if last is None or last.pinned_sha256 != hashlib.sha256(pinned).digest():
+        endpoint = (account.imap_host, account.imap_port, account.imap_security)
+        if (
+            last is None
+            or last.pinned_sha256 != hashlib.sha256(pinned).digest()
+            or last.endpoint != endpoint
+        ):
             return None, None
         return last.ok, timestamp(last.at)
 

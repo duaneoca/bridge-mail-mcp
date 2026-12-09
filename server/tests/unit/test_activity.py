@@ -1421,6 +1421,9 @@ def test_pin_columns_are_written(log: ActivityLog) -> None:
     assert (row["pin_ok"], row["pin_checked_at"]) == (None, None)
 
 
+ENDPOINT = ("127.0.0.1", 1143, "starttls")
+
+
 class PinChecks:
     def __init__(self) -> None:
         self.last: tls.PinCheck | None = None
@@ -1455,13 +1458,18 @@ def test_pin_status_follows_the_last_check_against_the_saved_pin(
     assert pin_row(log) == (None, None)
 
     at = START - timedelta(minutes=1)
-    checks.last = tls.PinCheck(hashlib.sha256(bridge_cert.der).digest(), True, at)
+    checks.last = tls.PinCheck(hashlib.sha256(bridge_cert.der).digest(), ENDPOINT, True, at)
     heartbeat.tick()
     assert pin_row(log) == (1, timestamp(at))
 
-    checks.last = tls.PinCheck(hashlib.sha256(bridge_cert.der).digest(), False, at)
+    checks.last = tls.PinCheck(hashlib.sha256(bridge_cert.der).digest(), ENDPOINT, False, at)
     heartbeat.tick()
     assert pin_row(log) == (0, timestamp(at))
+
+    save(settings_file, replace(DEFAULT_SETTINGS, account=replace(ACCOUNT, imap_port=1144)))
+    heartbeat.tick()  # checked at another address: doesn't count for this one
+    assert pin_row(log) == (None, None)
+    save(settings_file, replace(DEFAULT_SETTINGS, account=ACCOUNT))
 
     tls.save_pin(pin, other_cert.der)  # the user repinned: the old result no longer counts
     heartbeat.tick()

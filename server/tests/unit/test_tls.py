@@ -347,6 +347,7 @@ def test_open_verified_remembers_its_last_pin_check(
         good = tls.last_pin_check()
         assert good is not None
         assert (good.pinned_sha256, good.ok) == (hashlib.sha256(bridge_cert.der).digest(), True)
+        assert good.endpoint == (bridge.host, bridge.port, "ssl")
         with pytest.raises(tls.PinMismatchError):
             tls.open_verified(bridge.host, bridge.port, "ssl", other_cert.der)
         bad = tls.last_pin_check()
