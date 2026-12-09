@@ -1,0 +1,3 @@
+# Settings vectors are exact bytes (CRLF, byte order marks, invalid UTF-8). Never convert them; diffs stay visible so vector changes can be reviewed.
+shared/settings-vectors/valid/** -text
+shared/settings-vectors/invalid/** -text

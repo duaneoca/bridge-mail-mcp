@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "kill_switch": false,
+  "profile": "read_only",
+  "attachments": {
+    "download_dir": ""
+  }
+}

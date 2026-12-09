@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "kill_switch": false,
+  "profile": "read_only",
+  "account": {
+    "bridge_user": "user@example.com",
+    "imap_host": "127.0.0.1",
+    "imap_port": 1143,
+    "imap_security": "starttls",
+    "keychain_service": ""
+  }
+}

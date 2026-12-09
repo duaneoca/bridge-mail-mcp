@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "kill_switch": 1,
+  "profile": "read_only"
+}

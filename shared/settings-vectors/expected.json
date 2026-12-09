@@ -1,0 +1,1359 @@
+{
+  "valid": {
+    "minimal.json": {
+      "note": "Only the three required settings",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false
+    },
+    "full.json": {
+      "note": "Every setting, as setup writes it",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": true
+    },
+    "custom-toggles.json": {
+      "note": "Custom profile with one tool on",
+      "profile": "custom",
+      "kill_switch": false,
+      "enabled_tools": [
+        "create_draft"
+      ],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false
+    },
+    "reserved-download-attachment.json": {
+      "note": "download_attachment is accepted but ignored until the tool ships",
+      "profile": "custom",
+      "kill_switch": false,
+      "enabled_tools": [
+        "move_message"
+      ],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false
+    },
+    "paused-organize.json": {
+      "note": "Kill switch on",
+      "profile": "organize",
+      "kill_switch": true,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false
+    },
+    "ipv6-ssl.json": {
+      "note": "IPv6 loopback and implicit TLS",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": true
+    },
+    "port-bounds.json": {
+      "note": "Highest port",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": true
+    },
+    "port-one.json": {
+      "note": "Lowest port",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": true
+    },
+    "keychain-service-64.json": {
+      "note": "keychain_service at its 64-character limit, every allowed kind of character",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": true
+    },
+    "blocked-folders.json": {
+      "note": "Blocked folders, one non-ASCII and one at the 512-character limit",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [
+        "Folders/Receipts",
+        "Labels/Work",
+        "Folders/Re\u00e7us",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ],
+      "include_subjects": false,
+      "has_account": false
+    },
+    "blocked-folders-200.json": {
+      "note": "Exactly 200 blocked folders",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [
+        "Folders/F0",
+        "Folders/F1",
+        "Folders/F2",
+        "Folders/F3",
+        "Folders/F4",
+        "Folders/F5",
+        "Folders/F6",
+        "Folders/F7",
+        "Folders/F8",
+        "Folders/F9",
+        "Folders/F10",
+        "Folders/F11",
+        "Folders/F12",
+        "Folders/F13",
+        "Folders/F14",
+        "Folders/F15",
+        "Folders/F16",
+        "Folders/F17",
+        "Folders/F18",
+        "Folders/F19",
+        "Folders/F20",
+        "Folders/F21",
+        "Folders/F22",
+        "Folders/F23",
+        "Folders/F24",
+        "Folders/F25",
+        "Folders/F26",
+        "Folders/F27",
+        "Folders/F28",
+        "Folders/F29",
+        "Folders/F30",
+        "Folders/F31",
+        "Folders/F32",
+        "Folders/F33",
+        "Folders/F34",
+        "Folders/F35",
+        "Folders/F36",
+        "Folders/F37",
+        "Folders/F38",
+        "Folders/F39",
+        "Folders/F40",
+        "Folders/F41",
+        "Folders/F42",
+        "Folders/F43",
+        "Folders/F44",
+        "Folders/F45",
+        "Folders/F46",
+        "Folders/F47",
+        "Folders/F48",
+        "Folders/F49",
+        "Folders/F50",
+        "Folders/F51",
+        "Folders/F52",
+        "Folders/F53",
+        "Folders/F54",
+        "Folders/F55",
+        "Folders/F56",
+        "Folders/F57",
+        "Folders/F58",
+        "Folders/F59",
+        "Folders/F60",
+        "Folders/F61",
+        "Folders/F62",
+        "Folders/F63",
+        "Folders/F64",
+        "Folders/F65",
+        "Folders/F66",
+        "Folders/F67",
+        "Folders/F68",
+        "Folders/F69",
+        "Folders/F70",
+        "Folders/F71",
+        "Folders/F72",
+        "Folders/F73",
+        "Folders/F74",
+        "Folders/F75",
+        "Folders/F76",
+        "Folders/F77",
+        "Folders/F78",
+        "Folders/F79",
+        "Folders/F80",
+        "Folders/F81",
+        "Folders/F82",
+        "Folders/F83",
+        "Folders/F84",
+        "Folders/F85",
+        "Folders/F86",
+        "Folders/F87",
+        "Folders/F88",
+        "Folders/F89",
+        "Folders/F90",
+        "Folders/F91",
+        "Folders/F92",
+        "Folders/F93",
+        "Folders/F94",
+        "Folders/F95",
+        "Folders/F96",
+        "Folders/F97",
+        "Folders/F98",
+        "Folders/F99",
+        "Folders/F100",
+        "Folders/F101",
+        "Folders/F102",
+        "Folders/F103",
+        "Folders/F104",
+        "Folders/F105",
+        "Folders/F106",
+        "Folders/F107",
+        "Folders/F108",
+        "Folders/F109",
+        "Folders/F110",
+        "Folders/F111",
+        "Folders/F112",
+        "Folders/F113",
+        "Folders/F114",
+        "Folders/F115",
+        "Folders/F116",
+        "Folders/F117",
+        "Folders/F118",
+        "Folders/F119",
+        "Folders/F120",
+        "Folders/F121",
+        "Folders/F122",
+        "Folders/F123",
+        "Folders/F124",
+        "Folders/F125",
+        "Folders/F126",
+        "Folders/F127",
+        "Folders/F128",
+        "Folders/F129",
+        "Folders/F130",
+        "Folders/F131",
+        "Folders/F132",
+        "Folders/F133",
+        "Folders/F134",
+        "Folders/F135",
+        "Folders/F136",
+        "Folders/F137",
+        "Folders/F138",
+        "Folders/F139",
+        "Folders/F140",
+        "Folders/F141",
+        "Folders/F142",
+        "Folders/F143",
+        "Folders/F144",
+        "Folders/F145",
+        "Folders/F146",
+        "Folders/F147",
+        "Folders/F148",
+        "Folders/F149",
+        "Folders/F150",
+        "Folders/F151",
+        "Folders/F152",
+        "Folders/F153",
+        "Folders/F154",
+        "Folders/F155",
+        "Folders/F156",
+        "Folders/F157",
+        "Folders/F158",
+        "Folders/F159",
+        "Folders/F160",
+        "Folders/F161",
+        "Folders/F162",
+        "Folders/F163",
+        "Folders/F164",
+        "Folders/F165",
+        "Folders/F166",
+        "Folders/F167",
+        "Folders/F168",
+        "Folders/F169",
+        "Folders/F170",
+        "Folders/F171",
+        "Folders/F172",
+        "Folders/F173",
+        "Folders/F174",
+        "Folders/F175",
+        "Folders/F176",
+        "Folders/F177",
+        "Folders/F178",
+        "Folders/F179",
+        "Folders/F180",
+        "Folders/F181",
+        "Folders/F182",
+        "Folders/F183",
+        "Folders/F184",
+        "Folders/F185",
+        "Folders/F186",
+        "Folders/F187",
+        "Folders/F188",
+        "Folders/F189",
+        "Folders/F190",
+        "Folders/F191",
+        "Folders/F192",
+        "Folders/F193",
+        "Folders/F194",
+        "Folders/F195",
+        "Folders/F196",
+        "Folders/F197",
+        "Folders/F198",
+        "Folders/F199"
+      ],
+      "include_subjects": false,
+      "has_account": false
+    },
+    "subjects-on.json": {
+      "note": "Subjects logged",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": true,
+      "has_account": false
+    },
+    "about-1000.json": {
+      "note": "_about at its 1000-character limit",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false
+    },
+    "about-hand-edited.json": {
+      "note": "Any _about text is accepted and ignored",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false
+    },
+    "bridge-user-320-scalars.json": {
+      "note": "Lengths count Unicode code points: 320 two-byte characters",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": true
+    },
+    "bridge-user-astral.json": {
+      "note": "320 characters outside the Basic Multilingual Plane count as 320, not 640",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": true
+    },
+    "bridge-user-combining.json": {
+      "note": "160 letters with combining accents are 320 code points, within the limit",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": true
+    },
+    "bridge-user-unusual.json": {
+      "note": "Bidi, C1, and zero-width characters aren't control characters by the server's rule, so they're allowed. Displays must escape them",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": true
+    },
+    "escaped-strings.json": {
+      "note": "Escapes in values decode before checking",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": true
+    },
+    "escaped-key.json": {
+      "note": "An escaped key decodes before checking",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false
+    },
+    "whitespace-crlf-tabs.json": {
+      "note": "CRLF line endings, tabs, and spaces around separators",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false
+    },
+    "no-trailing-newline.json": {
+      "note": "No final newline",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false
+    },
+    "size-64kb.json": {
+      "note": "Exactly 65536 bytes, the largest allowed",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false
+    }
+  },
+  "invalid": {
+    "size-64kb-plus-one.json": {
+      "note": "One byte over 65536",
+      "kind": "too_large"
+    },
+    "not-utf8-latin1.json": {
+      "note": "A Latin-1 byte",
+      "kind": "not_utf8"
+    },
+    "not-utf8-overlong.json": {
+      "note": "An overlong encoding of /",
+      "kind": "not_utf8"
+    },
+    "not-utf8-surrogate.json": {
+      "note": "A UTF-16 surrogate encoded as UTF-8",
+      "kind": "not_utf8"
+    },
+    "not-utf8-truncated.json": {
+      "note": "A multi-byte sequence cut off at the end",
+      "kind": "not_utf8"
+    },
+    "syntax-empty.json": {
+      "note": "An empty file",
+      "kind": "syntax",
+      "line": 1,
+      "column": 1
+    },
+    "syntax-whitespace-only.json": {
+      "note": "Only whitespace",
+      "kind": "syntax",
+      "line": 2,
+      "column": 1
+    },
+    "syntax-bom.json": {
+      "note": "A UTF-8 byte order mark before the JSON",
+      "kind": "syntax",
+      "line": 1,
+      "column": 1
+    },
+    "syntax-trailing-comma-object.json": {
+      "note": "A comma after the last setting",
+      "kind": "syntax",
+      "line": 4,
+      "column": 25
+    },
+    "syntax-trailing-comma-array.json": {
+      "note": "A comma after the last list entry",
+      "kind": "syntax",
+      "line": 2,
+      "column": 34
+    },
+    "syntax-missing-comma.json": {
+      "note": "A missing comma between settings",
+      "kind": "syntax",
+      "line": 3,
+      "column": 3
+    },
+    "syntax-single-quotes.json": {
+      "note": "Single quotes",
+      "kind": "syntax",
+      "line": 1,
+      "column": 2
+    },
+    "syntax-smart-quotes.json": {
+      "note": "Curly quotes from a word processor",
+      "kind": "syntax",
+      "line": 1,
+      "column": 2
+    },
+    "syntax-comment.json": {
+      "note": "A // comment",
+      "kind": "syntax",
+      "line": 2,
+      "column": 3
+    },
+    "syntax-leading-zero.json": {
+      "note": "A number with a leading zero",
+      "kind": "syntax",
+      "line": 2,
+      "column": 28
+    },
+    "syntax-plus-sign.json": {
+      "note": "A number with a plus sign",
+      "kind": "syntax",
+      "line": 1,
+      "column": 20
+    },
+    "syntax-bare-decimal.json": {
+      "note": "A number starting with a dot",
+      "kind": "syntax",
+      "line": 1,
+      "column": 20
+    },
+    "syntax-hex-number.json": {
+      "note": "A hex number",
+      "kind": "syntax",
+      "line": 1,
+      "column": 21
+    },
+    "syntax-extra-data.json": {
+      "note": "A second JSON value",
+      "kind": "syntax",
+      "line": 2,
+      "column": 1
+    },
+    "syntax-unterminated-string.json": {
+      "note": "A string with no closing quote",
+      "kind": "syntax",
+      "line": 1,
+      "column": 66
+    },
+    "syntax-raw-tab-in-string.json": {
+      "note": "A literal tab inside a string (must be written \\t)",
+      "kind": "syntax",
+      "line": 1,
+      "column": 61
+    },
+    "syntax-raw-newline-in-string.json": {
+      "note": "A literal line break inside a string",
+      "kind": "syntax",
+      "line": 1,
+      "column": 61
+    },
+    "syntax-bad-escape.json": {
+      "note": "An escape JSON doesn't have",
+      "kind": "syntax",
+      "line": 1,
+      "column": 61
+    },
+    "syntax-short-unicode-escape.json": {
+      "note": "A \\u escape with too few digits",
+      "kind": "syntax",
+      "line": 1,
+      "column": 58
+    },
+    "syntax-true-capitalized.json": {
+      "note": "False with a capital F",
+      "kind": "syntax",
+      "line": 1,
+      "column": 38
+    },
+    "syntax-unclosed-object.json": {
+      "note": "No closing brace",
+      "kind": "syntax",
+      "line": 2,
+      "column": 1
+    },
+    "syntax-key-not-string.json": {
+      "note": "A setting name without quotes",
+      "kind": "syntax",
+      "line": 1,
+      "column": 2
+    },
+    "constant-nan.json": {
+      "note": "NaN isn't JSON",
+      "kind": "constant"
+    },
+    "constant-infinity.json": {
+      "note": "Infinity isn't JSON",
+      "kind": "constant"
+    },
+    "constant-negative-infinity.json": {
+      "note": "-Infinity isn't JSON",
+      "kind": "constant"
+    },
+    "number-too-long.json": {
+      "note": "A 5000-digit number",
+      "kind": "number_too_long"
+    },
+    "depth-9.json": {
+      "note": "Nesting 9 levels deep (the file's own braces count as 1)",
+      "kind": "too_deep"
+    },
+    "depth-10000.json": {
+      "note": "Nesting 10000 levels deep",
+      "kind": "too_deep"
+    },
+    "depth-8-unknown.json": {
+      "note": "Nesting exactly 8 levels is allowed, so the unknown setting is the problem",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "",
+          "rule": "unknown_key"
+        }
+      ]
+    },
+    "duplicate-top.json": {
+      "note": "profile written twice; the second is on line 5",
+      "kind": "duplicate_key",
+      "key": "profile",
+      "lines": [
+        5
+      ]
+    },
+    "duplicate-in-account.json": {
+      "note": "imap_port written twice inside account",
+      "kind": "duplicate_key",
+      "key": "imap_port",
+      "lines": [
+        9
+      ]
+    },
+    "duplicate-three-places.json": {
+      "note": "The same name in two sections: every line is listed",
+      "kind": "duplicate_key",
+      "key": "set_flags",
+      "lines": [
+        5,
+        6,
+        6
+      ]
+    },
+    "duplicate-escaped.json": {
+      "note": "A duplicate written with an escape: no line can be given",
+      "kind": "duplicate_key",
+      "key": "profile",
+      "lines": []
+    },
+    "order-top-duplicate-then-syntax.json": {
+      "note": "A top-level duplicate is found only at the closing brace, so the syntax error before it wins",
+      "kind": "syntax",
+      "line": 1,
+      "column": 92
+    },
+    "order-inner-duplicate-then-syntax.json": {
+      "note": "The inner section closes before the syntax error, so its duplicate wins",
+      "kind": "duplicate_key",
+      "key": "blocked_folders",
+      "lines": [
+        1
+      ]
+    },
+    "order-inner-duplicate-then-constant.json": {
+      "note": "The inner duplicate is found before the parser reaches NaN",
+      "kind": "duplicate_key",
+      "key": "blocked_folders",
+      "lines": [
+        1
+      ]
+    },
+    "order-constant-inside-duplicate.json": {
+      "note": "NaN is met before the section with the duplicate closes",
+      "kind": "constant"
+    },
+    "top-array.json": {
+      "note": "The file must be one object",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "",
+          "rule": "type"
+        }
+      ]
+    },
+    "top-string.json": {
+      "note": "The file must be one object",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "",
+          "rule": "type"
+        }
+      ]
+    },
+    "missing-required.json": {
+      "note": "kill_switch and profile missing (one problem names both)",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "",
+          "rule": "missing"
+        }
+      ]
+    },
+    "unknown-top.json": {
+      "note": "A misspelled setting",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "",
+          "rule": "unknown_key"
+        }
+      ]
+    },
+    "unknown-and-missing.json": {
+      "note": "Misspelled, so the real one is missing too",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "",
+          "rule": "missing"
+        },
+        {
+          "path": "",
+          "rule": "unknown_key"
+        }
+      ]
+    },
+    "unknown-in-tools.json": {
+      "note": "An unknown setting inside tools",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "tools",
+          "rule": "unknown_key"
+        }
+      ]
+    },
+    "unknown-in-move.json": {
+      "note": "An unknown setting inside move",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "move",
+          "rule": "unknown_key"
+        }
+      ]
+    },
+    "unknown-in-activity.json": {
+      "note": "An unknown setting inside activity",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "activity",
+          "rule": "unknown_key"
+        }
+      ]
+    },
+    "unknown-in-attachments.json": {
+      "note": "An unknown setting inside attachments",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "attachments",
+          "rule": "unknown_key"
+        }
+      ]
+    },
+    "unknown-in-account.json": {
+      "note": "A password pasted into the account section",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account",
+          "rule": "unknown_key"
+        }
+      ]
+    },
+    "account-missing-field.json": {
+      "note": "account without imap_port",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account",
+          "rule": "missing"
+        }
+      ]
+    },
+    "schema-version-2.json": {
+      "note": "A future format",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "schema_version",
+          "rule": "const"
+        }
+      ]
+    },
+    "schema-version-float.json": {
+      "note": "1.0 isn't a whole number as written",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "schema_version",
+          "rule": "type"
+        }
+      ]
+    },
+    "kill-switch-one.json": {
+      "note": "1 for true",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "kill_switch",
+          "rule": "type"
+        }
+      ]
+    },
+    "kill-switch-string.json": {
+      "note": "A boolean in quotes",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "kill_switch",
+          "rule": "type"
+        }
+      ]
+    },
+    "kill-switch-null.json": {
+      "note": "null",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "kill_switch",
+          "rule": "type"
+        }
+      ]
+    },
+    "profile-unknown.json": {
+      "note": "A profile that doesn't exist",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "profile",
+          "rule": "enum"
+        }
+      ]
+    },
+    "profile-case.json": {
+      "note": "Profiles are case-sensitive",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "profile",
+          "rule": "enum"
+        }
+      ]
+    },
+    "port-string.json": {
+      "note": "A port in quotes",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_port",
+          "rule": "type"
+        }
+      ]
+    },
+    "port-float.json": {
+      "note": "A port with a decimal point",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_port",
+          "rule": "type"
+        }
+      ]
+    },
+    "port-exponent.json": {
+      "note": "A port written with an exponent",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_port",
+          "rule": "type"
+        }
+      ]
+    },
+    "port-exponent-huge.json": {
+      "note": "An exponent too large for a double reads as infinity: the wrong type and out of range",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_port",
+          "rule": "type"
+        },
+        {
+          "path": "account.imap_port",
+          "rule": "range"
+        }
+      ]
+    },
+    "port-fraction-out-of-range.json": {
+      "note": "The range applies to any number, so a fraction can break both rules",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_port",
+          "rule": "type"
+        },
+        {
+          "path": "account.imap_port",
+          "rule": "range"
+        }
+      ]
+    },
+    "port-fraction.json": {
+      "note": "A fraction",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_port",
+          "rule": "type"
+        }
+      ]
+    },
+    "port-zero.json": {
+      "note": "Port 0",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_port",
+          "rule": "range"
+        }
+      ]
+    },
+    "port-negative-zero.json": {
+      "note": "-0 is the integer 0",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_port",
+          "rule": "range"
+        }
+      ]
+    },
+    "port-negative.json": {
+      "note": "A negative port",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_port",
+          "rule": "range"
+        }
+      ]
+    },
+    "port-65536.json": {
+      "note": "One past the highest port",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_port",
+          "rule": "range"
+        }
+      ]
+    },
+    "port-huge.json": {
+      "note": "A whole number far beyond 64 bits",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_port",
+          "rule": "range"
+        }
+      ]
+    },
+    "port-true.json": {
+      "note": "true is not a number",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_port",
+          "rule": "type"
+        }
+      ]
+    },
+    "host-localhost.json": {
+      "note": "imap_host 'localhost' isn't a loopback address the server accepts",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_host",
+          "rule": "enum"
+        }
+      ]
+    },
+    "host-10-0-0-5.json": {
+      "note": "imap_host '10.0.0.5' isn't a loopback address the server accepts",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_host",
+          "rule": "enum"
+        }
+      ]
+    },
+    "host-127-0-0-2.json": {
+      "note": "imap_host '127.0.0.2' isn't a loopback address the server accepts",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_host",
+          "rule": "enum"
+        }
+      ]
+    },
+    "host-0-0-0-0.json": {
+      "note": "imap_host '0.0.0.0' isn't a loopback address the server accepts",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_host",
+          "rule": "enum"
+        }
+      ]
+    },
+    "host---ffff-127-0-0-1.json": {
+      "note": "imap_host '::ffff:127.0.0.1' isn't a loopback address the server accepts",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_host",
+          "rule": "enum"
+        }
+      ]
+    },
+    "host-127-0-0-1-space.json": {
+      "note": "imap_host '127.0.0.1 ' isn't a loopback address the server accepts",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_host",
+          "rule": "enum"
+        }
+      ]
+    },
+    "security-tls.json": {
+      "note": "A connection security that doesn't exist",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_security",
+          "rule": "enum"
+        }
+      ]
+    },
+    "keychain-space.json": {
+      "note": "A space",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.keychain_service",
+          "rule": "pattern"
+        }
+      ]
+    },
+    "keychain-newline.json": {
+      "note": "A trailing line break, which some regex engines let through",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.keychain_service",
+          "rule": "pattern"
+        }
+      ]
+    },
+    "keychain-65.json": {
+      "note": "65 characters",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.keychain_service",
+          "rule": "pattern"
+        }
+      ]
+    },
+    "keychain-empty.json": {
+      "note": "Empty",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.keychain_service",
+          "rule": "pattern"
+        }
+      ]
+    },
+    "keychain-unicode.json": {
+      "note": "A non-ASCII letter",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.keychain_service",
+          "rule": "pattern"
+        }
+      ]
+    },
+    "bridge-user-empty.json": {
+      "note": "Empty",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.bridge_user",
+          "rule": "length"
+        }
+      ]
+    },
+    "bridge-user-321.json": {
+      "note": "321 code points",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.bridge_user",
+          "rule": "length"
+        }
+      ]
+    },
+    "bridge-user-nul.json": {
+      "note": "A NUL written as an escape",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.bridge_user",
+          "rule": "control_character"
+        }
+      ]
+    },
+    "bridge-user-newline.json": {
+      "note": "A line break written as an escape",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.bridge_user",
+          "rule": "control_character"
+        }
+      ]
+    },
+    "bridge-user-del.json": {
+      "note": "DEL",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.bridge_user",
+          "rule": "control_character"
+        }
+      ]
+    },
+    "bridge-user-tab.json": {
+      "note": "A tab written as an escape",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.bridge_user",
+          "rule": "control_character"
+        }
+      ]
+    },
+    "bridge-user-number.json": {
+      "note": "A number",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.bridge_user",
+          "rule": "type"
+        }
+      ]
+    },
+    "account-not-object.json": {
+      "note": "account must be a section",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account",
+          "rule": "type"
+        }
+      ]
+    },
+    "tools-null.json": {
+      "note": "tools must be a section",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "tools",
+          "rule": "type"
+        }
+      ]
+    },
+    "tool-string.json": {
+      "note": "A switch in quotes",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "tools.create_draft",
+          "rule": "type"
+        }
+      ]
+    },
+    "subjects-zero.json": {
+      "note": "0 for false",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "activity.include_subjects",
+          "rule": "type"
+        }
+      ]
+    },
+    "download-dir-empty.json": {
+      "note": "Empty",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "attachments.download_dir",
+          "rule": "length"
+        }
+      ]
+    },
+    "download-dir-1025.json": {
+      "note": "Over 1024 characters",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "attachments.download_dir",
+          "rule": "length"
+        }
+      ]
+    },
+    "about-1001.json": {
+      "note": "_about over 1000 characters",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "_about",
+          "rule": "length"
+        }
+      ]
+    },
+    "about-number.json": {
+      "note": "_about must be text",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "_about",
+          "rule": "type"
+        }
+      ]
+    },
+    "blocked-duplicate.json": {
+      "note": "The same folder twice",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "move.blocked_folders",
+          "rule": "unique"
+        }
+      ]
+    },
+    "blocked-201.json": {
+      "note": "201 folders",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "move.blocked_folders",
+          "rule": "max_items"
+        }
+      ]
+    },
+    "blocked-empty-name.json": {
+      "note": "An empty folder name, as the second entry",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "move.blocked_folders.1",
+          "rule": "length"
+        }
+      ]
+    },
+    "blocked-513.json": {
+      "note": "A folder name over 512 characters",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "move.blocked_folders.0",
+          "rule": "length"
+        }
+      ]
+    },
+    "blocked-number.json": {
+      "note": "A number in the list",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "move.blocked_folders.1",
+          "rule": "type"
+        }
+      ]
+    },
+    "blocked-string.json": {
+      "note": "A single name instead of a list",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "move.blocked_folders",
+          "rule": "type"
+        }
+      ]
+    },
+    "many-problems.json": {
+      "note": "Eleven problems in six places; every one is reported, though messages show five",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "account.imap_host",
+          "rule": "enum"
+        },
+        {
+          "path": "account.imap_port",
+          "rule": "type"
+        },
+        {
+          "path": "kill_switch",
+          "rule": "type"
+        },
+        {
+          "path": "move.blocked_folders",
+          "rule": "unique"
+        },
+        {
+          "path": "move.blocked_folders.0",
+          "rule": "length"
+        },
+        {
+          "path": "move.blocked_folders.1",
+          "rule": "length"
+        },
+        {
+          "path": "move.blocked_folders.2",
+          "rule": "type"
+        },
+        {
+          "path": "profile",
+          "rule": "enum"
+        },
+        {
+          "path": "schema_version",
+          "rule": "const"
+        },
+        {
+          "path": "tools",
+          "rule": "unknown_key"
+        },
+        {
+          "path": "tools.create_draft",
+          "rule": "type"
+        }
+      ]
+    }
+  }
+}

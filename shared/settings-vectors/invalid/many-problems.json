@@ -1,0 +1,23 @@
+{
+  "schema_version": 2,
+  "kill_switch": 1,
+  "profile": "admin",
+  "tools": {
+    "create_draft": "yes",
+    "nope": true
+  },
+  "account": {
+    "bridge_user": "user@example.com",
+    "imap_host": "localhost",
+    "imap_port": 1143.0,
+    "imap_security": "starttls",
+    "keychain_service": "bridge_mail_mcp"
+  },
+  "move": {
+    "blocked_folders": [
+      "",
+      "",
+      1
+    ]
+  }
+}
