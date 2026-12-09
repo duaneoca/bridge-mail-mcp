@@ -29,12 +29,15 @@ public struct StatusLine: Sendable, Equatable {
     public let level: StatusLevel
     /// Plain words. For a problem, the heading of its troubleshooting section.
     public let text: String
+    /// When the server found what the line says, for Bridge and the certificate.
+    public let checkedAt: Date?
 
     /// A line.
-    public init(_ kind: Kind, _ level: StatusLevel, _ text: String) {
+    public init(_ kind: Kind, _ level: StatusLevel, _ text: String, checkedAt: Date? = nil) {
         self.kind = kind
         self.level = level
         self.text = text
+        self.checkedAt = checkedAt
     }
 }
 
@@ -125,28 +128,47 @@ public enum StatusModel {
         // Bridge and certificate: any running server's failure counts, so one
         // server's good result can't hide another's bad one, whatever times
         // the rows claim.
-        let bridgeDown = fresh.contains { $0.bridgeReachable == false }
+        // The time shown is the newest one among the rows that say it, and
+        // only if it isn't in the future.
+        func newest(_ beats: [ServerBeat], _ time: (ServerBeat) -> Date?) -> Date? {
+            beats.compactMap(time).filter { $0 <= now.addingTimeInterval(freshSeconds) }.max()
+        }
+        let unreachable = fresh.filter { $0.bridgeReachable == false }
+        let reachable = fresh.filter { $0.bridgeReachable == true }
+        let bridgeDown = !unreachable.isEmpty
         if bridgeDown {
-            lines.append(StatusLine(.bridge, .problem, "Can't reach Proton Mail Bridge"))
-        } else if fresh.contains(where: { $0.bridgeReachable == true }) {
-            lines.append(StatusLine(.bridge, .good, "Bridge is reachable"))
+            lines.append(
+                StatusLine(
+                    .bridge, .problem, "Can't reach Proton Mail Bridge",
+                    checkedAt: newest(unreachable, \.bridgeCheckedAt)))
+        } else if !reachable.isEmpty {
+            lines.append(
+                StatusLine(
+                    .bridge, .good, "Bridge is reachable",
+                    checkedAt: newest(reachable, \.bridgeCheckedAt)))
         } else {
             lines.append(StatusLine(.bridge, .unknown, "Not checked yet"))
         }
 
-        if fresh.contains(where: { $0.pinOK == false }) {
+        let mismatched = fresh.filter { $0.pinOK == false }
+        let matched = fresh.filter { $0.pinOK == true }
+        if !mismatched.isEmpty {
             lines.append(
                 StatusLine(
                     .certificate, .problem,
-                    "Bridge's certificate didn't match the last time the server connected"))
-        } else if fresh.contains(where: { $0.pinOK == true }) {
+                    "Bridge's certificate didn't match the last time the server connected",
+                    checkedAt: newest(mismatched, \.pinCheckedAt)))
+        } else if !matched.isEmpty {
             if bridgeDown {
                 // An old match says nothing about whatever answers now.
                 lines.append(
                     StatusLine(
                         .certificate, .unknown, "Not checked since Bridge became unreachable"))
             } else {
-                lines.append(StatusLine(.certificate, .good, "Matches the certificate you trusted"))
+                lines.append(
+                    StatusLine(
+                        .certificate, .good, "Matches the certificate you trusted",
+                        checkedAt: newest(matched, \.pinCheckedAt)))
             }
         } else {
             lines.append(StatusLine(.certificate, .unknown, "Not checked yet"))

@@ -76,12 +76,14 @@ Planned in this milestone; this section is completed as it is built. See SPEC se
 ```text
   BridgeMailMCP.app (SwiftUI, macOS 15+, not sandboxed)
   +-------------------------------------------+
-  | UI: MenuBarExtra and window               |
+  | UI: MenuBarExtra and window, login item   |
   +-------------------------------------------+
   | BridgeMailCore (static framework, no UI)  |
+  |  AppModel (read loop, saves)              |
   |  StrictJSON, SettingsRules,               |---- read, lock, atomic write ---> settings.json
-  |  SettingsFile, SettingsStore              |
-  |  ActivityReader (SQLite, read-only),     |<--- read every 1 s ------------- activity.db
+  |  SettingsFile, SettingsStore,             |
+  |  BlockedFolders                           |
+  |  ActivityReader (SQLite, read-only),      |<--- read every 1 s ------------- activity.db
   |  ActivityFeed, StatusModel (pure)         |
   +-------------------------------------------+
 ```
@@ -94,9 +96,13 @@ Planned in this milestone; this section is completed as it is built. See SPEC se
 | `SettingsStore` | Loads (fail closed: missing or invalid), and saves under `.settings.lock` with a temp file, fsync, mode 0600, and rename, after checking the exact bytes with the reading rules. Refuses to edit a missing or invalid file, never creates one, refuses a data folder that is a link or belongs to someone else, and makes one others can change private (0700) as the server does, so Pause still works. Refuses a lock file that is a link or has another name. Release builds ignore `BRIDGE_MAIL_MCP_HOME`. Waits at most 5 seconds for another writer |
 | `ActivityReader` | Opens `activity.db` read-only and afresh for each read, in one short transaction, so it never holds up the server's checkpoints and always reads the current file. First checks with `lstat` that the data folder isn't a link and that the file, `-wal`, and `-shm` aren't links, second names, or another user's files. Resolves links above the data folder, because SQLite's no-follow option refuses a link anywhere in the path. With no `-shm` (no server running) or files a read-only connection can't use (a crashed server), reads the main file as unchanging, and throws the result away if the file or `-wal` changed meanwhile. Reads formats 1 and 2, and only when the file has the server's two tables and no views or triggers. Schema code isn't trusted, values over 64 KB fail the read, and a read is cut off after 2 seconds, so a hostile file can't hang or flood the app. Checks every value's stored type, ignores call ids no server reaches, drops rows it can't read, keeps refusal codes only in the server's shape, and escapes and caps all text again |
 | `ActivityFeed` | Builds up the newest 500 calls from successive reads: new calls by id, calls that were running read again, and a fresh start when the server replaced the log. A passing problem (the file was busy) keeps the last picture; any other clears it |
-| `StatusModel` | Turns the feed, the app's own read of `settings.json`, and the time into green, yellow, or red lines with reasons, worded as the troubleshooting headings. A heartbeat counts when its `last_seen` is within 10 seconds either way. Any running server's failure counts (Bridge unreachable, certificate mismatch, or settings it can't use), whatever times the rows claim, so one server's good result can't hide another's bad one. A certificate match isn't shown as current while Bridge is unreachable. No I/O, so every case is a unit test |
+| `BlockedFolders` | Adds and removes blocked folders with the server's own comparison (`policy.normalize_folder_name`): NFKC, Python's full case folding, and the same trimming, so the app and server agree on duplicates and on Trash and Spam. The case folding is a table generated from Python's `str.casefold` (`CaseFolding.swift`); a Python test fails if it drifts, and `shared/folder-names.json` holds cases both sides check |
+| `AppModel` | The one object the UI watches. Reads `settings.json` and `activity.db` off the main thread once a second, works out the status, and saves each change through `SettingsStore.update`, which applies just that change to the file as it is on disk under the lock. A failed Pause also gives the `bridge-mail-mcp pause` command, which works when the app can't save |
+| `StatusModel` | Turns the feed, the app's own read of `settings.json`, and the time into green, yellow, or red lines with reasons, worded as the troubleshooting headings. A heartbeat counts when its `last_seen` is within 10 seconds either way. Any running server's failure counts (Bridge unreachable, certificate mismatch, or settings it can't use), whatever times the rows claim, so one server's good result can't hide another's bad one. A certificate match isn't shown as current while Bridge is unreachable. Bridge and certificate lines carry the time the server found the result, never a time in the future. No I/O, so every case is a unit test |
 
 `BridgeMailCore` is a static framework linked into the app binary. A dynamic one would be refused at launch: the hardened runtime loads only libraries signed by the app's own team, and the default ad-hoc signature has no team. The UI target stays thin; anything worth testing goes in the core, which `BridgeMailCoreTests` tests without starting the app.
+
+The UI target holds the menu (status line, Pause or Resume, open the window, Open at Login through `SMAppService`, Quit), the icon (an envelope colored by the status, plain until the first read, with a spoken label), and the window's Status, Activity, Permissions, and Account tabs. Every control writes through `AppModel`; a failed save shows its message. Text from either file is shown with `Text(verbatim:)`, after `DisplayText` escaping, so nothing in it is read as Markdown, and rows clip their contents.
 
 The app's only writes are to `settings.json`. In M2 it has no Keychain, IMAP, SMTP, or MCP client config code (decision 0014); those arrive, for Keychain and client config only, in M4.
 

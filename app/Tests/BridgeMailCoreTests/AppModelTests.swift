@@ -1,0 +1,88 @@
+import Foundation
+import Testing
+
+@testable import BridgeMailCore
+
+@MainActor
+struct AppModelTests {
+    static let readOnly =
+        "{\"schema_version\": 1, \"kill_switch\": false, \"profile\": \"read_only\"}"
+
+    static func model(_ folder: TempFolder) -> AppModel {
+        AppModel(
+            reader: ActivityReader(path: folder.path + "/activity.db"), store: folder.store,
+            clock: { StatusModelTests.now })
+    }
+
+    @Test func refreshReadsBothFiles() async throws {
+        let folder = try TempFolder()
+        let model = Self.model(folder)
+        #expect(!model.hasRead)
+        await model.refresh()
+        #expect(model.hasRead)
+        #expect(model.settings == .missing)
+        #expect(model.status.level == .problem)
+
+        try folder.write(Self.readOnly)
+        await model.refresh()
+        guard case .valid(let settings) = model.settings else {
+            Issue.record("\(model.settings)")
+            return
+        }
+        #expect(settings.profile == .readOnly)
+    }
+
+    @Test func changesSaveAndShowAtOnce() async throws {
+        let folder = try TempFolder()
+        try folder.write(Self.readOnly)
+        let model = Self.model(folder)
+        #expect(await model.change { $0.profile = .organize } == nil)
+        #expect(model.settings.validSettings?.profile == .organize)
+        #expect(try folder.read().contains("\"profile\": \"organize\""))
+        #expect(!model.isSaving)
+
+        #expect(await model.setPaused(true) == nil)
+        #expect(model.settings.validSettings?.killSwitch == true)
+        #expect(await model.setPaused(false) == nil)
+        #expect(model.settings.validSettings?.killSwitch == false)
+    }
+
+    @Test func blockingFollowsTheServersRules() async throws {
+        let folder = try TempFolder()
+        try folder.write(Self.readOnly)
+        let model = Self.model(folder)
+        #expect(await model.block(" Folders/Receipts ") == nil)
+        #expect(await model.block("folders/RECEIPTS/") == "That folder is already blocked")
+        #expect(await model.block("Folders/Trash") == "Trash and Spam are always blocked")
+        #expect(model.settings.validSettings?.blockedFolders == ["Folders/Receipts"])
+        #expect(await model.unblock("Folders/Receipts") == nil)
+        #expect(model.settings.validSettings?.blockedFolders == [])
+    }
+
+    @Test func aFailedPauseSaysHowToPauseFromTerminal() async throws {
+        let folder = try TempFolder()
+        try folder.write("{ not json")
+        let model = Self.model(folder)
+        let message = try #require(await model.setPaused(true))
+        #expect(message.hasPrefix("The settings file has a problem, so the app won't change it."))
+        #expect(message.hasSuffix(AppModel.pauseCommand))
+        // Resuming has no such fallback: there's nothing to undo from Terminal.
+        let resume = try #require(await model.setPaused(false))
+        #expect(!resume.contains(AppModel.pauseCommand))
+    }
+
+    @Test func aMissingFileIsNeverCreated() async throws {
+        let folder = try TempFolder()
+        let model = Self.model(folder)
+        #expect(
+            await model.change { $0.includeSubjects = true } == SettingsWriteError.notSetUp.message)
+        #expect(try folder.names().isEmpty)
+    }
+}
+
+extension LoadedSettings {
+    var validSettings: Settings? {
+        if case .valid(let settings) = self { return settings }
+        return nil
+    }
+}
