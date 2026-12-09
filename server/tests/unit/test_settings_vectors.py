@@ -29,12 +29,15 @@ _RULES = [
     ("characters that aren't allowed", "pattern"),
     ("use 1 to 64 letters", "pattern"),
     ("control character", "control_character"),
-    ("should be 1, but", "const"),
     ("should be ", "type"),
 ]
 
 
 def _rule(text: str) -> str:
+    # Drop the echoed value, so text from the file can't look like another rule.
+    text = text.split(", but is ", 1)[0]
+    if text == "should be 1":  # schema_version's only allowed value
+        return "const"
     for marker, rule in _RULES:
         if marker in text:
             return rule
@@ -73,12 +76,14 @@ def _duplicate_lines(problem: str) -> list[int]:
 
 def test_every_vector_has_an_expectation() -> None:
     for folder in ("valid", "invalid"):
-        on_disk = {path.name for path in (VECTORS / folder).iterdir()}
+        on_disk = {
+            path.name for path in (VECTORS / folder).iterdir() if not path.name.startswith(".")
+        }
         assert on_disk == set(EXPECTED[folder]), f"{folder}/ and expected.json list different files"
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED["valid"]))
-def test_valid_vector(name: str, tmp_path: Path) -> None:
+def test_valid_vector(name: str) -> None:
     want = EXPECTED["valid"][name]
     loaded = load(VECTORS / "valid" / name)
     assert loaded.problem is None

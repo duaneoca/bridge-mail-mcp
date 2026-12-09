@@ -637,6 +637,32 @@
       "key": "profile",
       "lines": []
     },
+    "order-top-duplicate-then-syntax.json": {
+      "note": "A top-level duplicate is found only at the closing brace, so the syntax error before it wins",
+      "kind": "syntax",
+      "line": 1,
+      "column": 92
+    },
+    "order-inner-duplicate-then-syntax.json": {
+      "note": "The inner section closes before the syntax error, so its duplicate wins",
+      "kind": "duplicate_key",
+      "key": "blocked_folders",
+      "lines": [
+        1
+      ]
+    },
+    "order-inner-duplicate-then-constant.json": {
+      "note": "The inner duplicate is found before the parser reaches NaN",
+      "kind": "duplicate_key",
+      "key": "blocked_folders",
+      "lines": [
+        1
+      ]
+    },
+    "order-constant-inside-duplicate.json": {
+      "note": "NaN is met before the section with the duplicate closes",
+      "kind": "constant"
+    },
     "top-array.json": {
       "note": "The file must be one object",
       "kind": "schema",
