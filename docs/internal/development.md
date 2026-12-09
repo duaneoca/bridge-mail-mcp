@@ -6,6 +6,7 @@
 - [uv](https://docs.astral.sh/uv/) (installs Python 3.13 for you)
 - Docker Desktop, for integration tests
 - GitHub CLI (`gh`), for PRs
+- For the Swift app: Xcode 16 or later (CI uses 27.2) and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
 
 ## Python server
 
@@ -54,11 +55,12 @@ Every PR and every push to `main` runs these. Where noted, they also run on a sc
 | `python` | `lint`, `test`, `integration`, `coverage`, `audit` | ruff, ruff format, mypy strict; unit tests on macOS with the 100% gate on the permission code; integration tests against GreenMail in a Linux service container; the 90% overall gate on both runs combined; known vulnerabilities and an allowlist of licenses for runtime dependencies (macOS resolution). Also runs weekly |
 | `docs` | `markdown-lint`, `style`, `links`, `changelog` | Markdown lint; no em or en dashes; local links and anchors (external links weekly); `CHANGELOG.md` updated unless the PR is labeled `no-changelog` |
 | `codeql` | `analyze` | CodeQL security queries for Python and GitHub Actions |
+| `swift` | `app` | On the pinned Xcode with a pinned, checksum-verified XcodeGen: generate the project, `swift-format lint --strict`, run the tests, build Release with the install guide's command, and check the built app launches and stays running |
 | `secrets` | `gitleaks` | Secret scan of the commits in each PR or push; the full history weekly and on manual runs. Accepted false positives: an inline `gitleaks:allow` comment, or a fingerprint with a reason in `.gitleaksignore` for findings already in history |
 
 These workflows are not filtered by path, because they are required checks on `main` and a required check that doesn't run blocks the PR. Actions are pinned by commit SHA; Dependabot proposes updates weekly.
 
-The `integration` and `coverage` jobs were added in M1 step 6. The owner adds them to the required checks on `main`.
+The `integration` and `coverage` jobs were added in M1 step 6, and the `swift` workflow's `app` job in M2 step 2. The owner adds them to the required checks on `main`.
 
 ## Rules for working on this repo
 
@@ -80,7 +82,83 @@ The `integration` and `coverage` jobs were added in M1 step 6. The owner adds th
 
 ## Swift app
 
-Added in milestone 2.
+The menu bar app lives in `app/`. `app/project.yml` describes it for XcodeGen, which generates `BridgeMailMCP.xcodeproj`. The generated project is gitignored; never commit it. Run `xcodegen generate` again after pulling or after adding, removing, or renaming a Swift file.
+
+| Target | What it is |
+|---|---|
+| `BridgeMailMCP` | The app: SwiftUI, a `MenuBarExtra` and one window. Keep it thin |
+| `BridgeMailCore` | A static framework with no UI. Settings, activity, and status logic go here |
+| `BridgeMailCoreTests` | Tests for `BridgeMailCore`, with Swift Testing. They run without starting the app |
+
+The app targets macOS 15, builds with Swift 6 and complete concurrency checking, treats warnings as errors, and runs with the hardened runtime. It is not sandboxed (SPEC section 8).
+
+### Set up once
+
+Point the command line tools at Xcode, and install XcodeGen:
+
+```bash
+sudo xcode-select -s /Applications/Xcode.app
+```
+
+```bash
+brew install xcodegen
+```
+
+### Build and test
+
+From the repo root:
+
+```bash
+cd app && xcodegen generate && xcodebuild -scheme BridgeMailMCP -destination 'platform=macOS' test
+```
+
+Check formatting the way CI does. `swift-format` comes with Xcode:
+
+```bash
+cd app && xcrun swift-format lint --strict --recursive Sources Tests
+```
+
+To fix formatting in place:
+
+```bash
+cd app && xcrun swift-format format --in-place --recursive Sources Tests
+```
+
+To build the app the way the [install guide](../install.md#optional-install-the-menu-bar-app) does, and run it:
+
+```bash
+cd app && xcodebuild -scheme BridgeMailMCP -configuration Release -derivedDataPath build build && open build/Build/Products/Release/BridgeMailMCP.app
+```
+
+You can also open `app/BridgeMailMCP.xcodeproj` in Xcode after generating it, and run the `BridgeMailMCP` scheme.
+
+### Signing
+
+By default every target is signed ad hoc (`CODE_SIGN_IDENTITY = -`), which needs no Apple account. An ad-hoc build runs on the Mac that built it. The settings are in `app/Config/Signing.xcconfig`.
+
+To sign with your own Apple developer team, copy the example override and put your team ID in it:
+
+```bash
+cp app/Config/Local.xcconfig.example app/Config/Local.xcconfig
+```
+
+```bash
+open -e app/Config/Local.xcconfig
+```
+
+Replace `YOUR_TEAM_ID` with the 10-character team ID from [your Apple developer account](https://developer.apple.com/account) (Membership details), save, then run `xcodegen generate` and build again. `Local.xcconfig` is gitignored. Delete it to go back to ad-hoc signing.
+
+Don't put signing settings in `project.yml`: target settings there would override `Local.xcconfig`.
+
+`BridgeMailCore` is static because the hardened runtime refuses to load a dynamic framework whose signature has no team, which is every ad-hoc build. See [architecture.md](architecture.md#menu-bar-app-m2).
+
+### Updating Xcode or XcodeGen in CI
+
+The `swift` workflow pins both. To move to a newer Xcode, check that the runner image lists it, then change `XCODE_APP` (and `runs-on` for a new major version) in `.github/workflows/swift.yml`. To move to a newer XcodeGen, change `XCODEGEN_VERSION` and `XCODEGEN_SHA256`, taking the checksum from GitHub's own record of the release:
+
+```bash
+gh release view 2.49.0 -R yonaskolb/XcodeGen --json assets --jq '.assets[] | [.name, .digest] | @tsv'
+```
 
 ## Releasing
 

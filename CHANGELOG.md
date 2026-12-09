@@ -7,6 +7,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Added
 
 - Documentation for the menu bar app coming in 0.2.0: [docs/app.md](docs/app.md), a section in the install guide for building it, its messages in troubleshooting, and what it can and can't do in the threat model. The app needs macOS 15 or later.
+- The menu bar app's project in `app/`: a placeholder app with a menu bar icon that opens an empty window, built with XcodeGen and checked in CI. It builds with the install guide's commands and signs ad hoc unless you add your own team.
 
 ## [0.1.0] - 2026-12-08
 

@@ -1,0 +1,74 @@
+# XcodeGen spec for the menu bar app. Generate the Xcode project with
+# `xcodegen generate` from this folder. Never commit the generated .xcodeproj.
+name: BridgeMailMCP
+
+options:
+  bundleIdPrefix: io.github.duaneoca
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+
+# Signing lives in Config/Signing.xcconfig, not here, so a gitignored
+# Config/Local.xcconfig can override it. Target settings below would win over
+# the xcconfig, so none of them may set a signing key.
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+    GCC_TREAT_WARNINGS_AS_ERRORS: YES
+    ENABLE_HARDENED_RUNTIME: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEAD_CODE_STRIPPING: YES
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+configFiles:
+  Debug: Config/Signing.xcconfig
+  Release: Config/Signing.xcconfig
+
+targets:
+  BridgeMailMCP:
+    type: application
+    platform: macOS
+    sources: [Sources/BridgeMailMCP]
+    dependencies:
+      - target: BridgeMailCore
+        embed: false
+    settings:
+      base:
+        PRODUCT_NAME: BridgeMailMCP
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.duaneoca.BridgeMailMCP
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: bridge-mail-mcp
+        INFOPLIST_KEY_LSUIElement: YES
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+        # Not sandboxed: the app reads Application Support and, from M4, MCP
+        # client configs. See SPEC section 8.
+        ENABLE_APP_SANDBOX: NO
+    scheme:
+      testTargets: [BridgeMailCoreTests]
+      gatherCoverageData: true
+
+  # Static, so it is linked into the app binary. A dynamic framework would be
+  # refused at launch: the hardened runtime only loads libraries signed by the
+  # same team, and an ad-hoc signature has no team.
+  BridgeMailCore:
+    type: framework.static
+    platform: macOS
+    sources: [Sources/BridgeMailCore]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.duaneoca.BridgeMailCore
+        GENERATE_INFOPLIST_FILE: YES
+
+  BridgeMailCoreTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests/BridgeMailCoreTests]
+    dependencies:
+      - target: BridgeMailCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.duaneoca.BridgeMailCoreTests
+        GENERATE_INFOPLIST_FILE: YES

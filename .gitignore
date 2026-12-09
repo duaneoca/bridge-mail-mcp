@@ -17,8 +17,11 @@ dist/
 build/
 *.egg-info/
 
-# Swift / Xcode
-app/*.xcodeproj/
+# Swift / Xcode (generate the project with XcodeGen; never commit it)
+*.xcodeproj/
+app/build/
+app/Config/Local.xcconfig
+*.profraw
 xcuserdata/
 DerivedData/
 .build/

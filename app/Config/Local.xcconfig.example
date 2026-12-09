@@ -1,0 +1,9 @@
+// Copy this file to Local.xcconfig (same folder) to sign with your own team.
+// Local.xcconfig is gitignored; never commit it.
+//
+// Find your team ID at https://developer.apple.com/account under Membership
+// details, or in Xcode under Settings, Accounts.
+
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_IDENTITY = Apple Development
+DEVELOPMENT_TEAM = YOUR_TEAM_ID

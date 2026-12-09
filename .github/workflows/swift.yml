@@ -1,0 +1,81 @@
+name: swift
+
+# Not filtered by path: this job is a required check on main, and a required
+# check that never runs would block PRs that don't touch the app.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swift-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: app
+
+env:
+  # Pinned. To update: change both lines, taking the checksum from the
+  # release's own digest (gh release view <tag> -R yonaskolb/XcodeGen --json assets).
+  XCODEGEN_VERSION: "2.49.0"
+  XCODEGEN_SHA256: "ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53"
+  # Pinned. The runner image lists its Xcode versions; a missing one fails the job.
+  XCODE_APP: /Applications/Xcode_27.2.app
+
+jobs:
+  app:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s "$XCODE_APP"
+          xcodebuild -version
+
+      - name: Install XcodeGen (pinned, checksum verified)
+        run: |
+          dir="$RUNNER_TEMP/xcodegen"
+          mkdir -p "$dir"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$dir/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "${XCODEGEN_SHA256}  $dir/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$dir/xcodegen.zip" -d "$dir"
+          echo "$dir/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - run: xcodegen --version
+      - run: xcodegen generate
+
+      - name: Lint
+        run: xcrun swift-format lint --strict --recursive Sources Tests
+
+      - name: Test
+        run: xcodebuild -scheme BridgeMailMCP -destination 'platform=macOS' test
+
+      # The same command as docs/install.md, so the install guide stays true.
+      - name: Release build
+        run: xcodebuild -scheme BridgeMailMCP -configuration Release -derivedDataPath build build
+
+      - name: The release build launches
+        # Catches signing and linking problems that only show at launch, such as
+        # the hardened runtime refusing a library.
+        run: |
+          app=build/Build/Products/Release/BridgeMailMCP.app
+          codesign --verify --strict "$app"
+          "$app/Contents/MacOS/BridgeMailMCP" &
+          pid=$!
+          sleep 10
+          if ! kill -0 "$pid" 2>/dev/null; then
+            wait "$pid" || true
+            echo "The app exited within 10 seconds of launch."
+            exit 1
+          fi
+          kill "$pid"
