@@ -27,7 +27,7 @@ Each line is green when it's fine, or red with what to do.
 - **AI app.** Whether an AI app is running bridge-mail-mcp right now. Your AI app starts the server when it opens and stops it when it quits, so this is red while the AI app is closed. If two AI apps both use bridge-mail-mcp, it says so.
 - **Settings.** Your profile, or why every tool refuses: not set up, a problem in the settings file, or paused.
 - **Bridge.** Whether Proton Mail Bridge answers on the port in your settings. The server checks this every 10 seconds without logging in.
-- **Certificate.** Whether Bridge's certificate matched the one you trusted during setup, the last time the server connected. Until the assistant uses a tool, this says **Not checked yet**.
+- **Certificate.** Whether Bridge's certificate matched the one you trusted during setup, the last time the server connected. Until the assistant uses a tool, and again right after you trust a new certificate with `setup --repin`, this says **Not checked yet**. If the trusted certificate is missing or can't be used, it shows the problem straight away, without waiting for a tool.
 
 Every red line has its fix on the [troubleshooting](troubleshooting.md#menu-bar-app) page.
 

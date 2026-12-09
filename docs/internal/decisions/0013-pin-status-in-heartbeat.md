@@ -4,7 +4,7 @@ Status: accepted, 2026-12-08
 
 ## Decision
 
-Each server's heartbeat row records the result of the last time it checked Bridge's certificate against the pin: `pin_ok` (1, 0, or empty when it hasn't checked yet) and `pin_checked_at`. The result comes from real connections only (tool calls and `check`); the server makes no extra connections to find out. This changes `activity.db` to format 2. A server that finds a format 1 file adds the two columns in one transaction, setting the format version last.
+Each server's heartbeat row records the result of the last time it checked Bridge's certificate against the pin: `pin_ok` (1, 0, or empty when it hasn't checked yet) and `pin_checked_at`. The result comes from the server's own real connections only, that is tool calls; the server makes no extra connections to find out. (`check` runs in its own process, which has no heartbeat row, so its result isn't recorded.) Each beat the server also reads the pin file, which is a local read: a missing or unusable pin shows as 0 straight away, and a connection's result counts only while the pin it was checked against is still the saved one and the Bridge address is unchanged, so after `setup --repin` the status goes back to not checked yet. This changes `activity.db` to format 2. A server that finds a format 1 file adds the two columns in one transaction, setting the format version last.
 
 ## Why
 

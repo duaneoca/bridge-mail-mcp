@@ -273,7 +273,7 @@ SQLite couldn't read `activity.db`, so bridge-mail-mcp renamed it to `activity.d
 
 ### The activity log was made by a different version of bridge-mail-mcp
 
-`activity.db` comes from a newer or older version of bridge-mail-mcp, so this version leaves it alone. Because it can't log calls, it refuses them. Update bridge-mail-mcp to the latest version. If you don't need the old entries, quit your MCP client, move `activity.db` out of the data folder, and start the client again:
+`activity.db` comes from a newer or older version of bridge-mail-mcp, so this version leaves it alone. Because it can't log calls, it refuses them. Update bridge-mail-mcp to the latest version, then quit and reopen every MCP client that uses it, so none still runs the old version. If you don't need the old entries, quit your MCP client, move `activity.db` out of the data folder, and start the client again:
 
 ```bash
 mv ~/Library/Application\ Support/BridgeMailMCP/activity.db ~/Desktop/old-activity.db
@@ -608,7 +608,7 @@ The app found no running server. Your AI app starts bridge-mail-mcp when it open
 
 ### Bridge's certificate didn't match the last time the server connected
 
-The server connected to Bridge and the certificate wasn't the one you trusted, or the pinned certificate was missing or couldn't be used. The server didn't send your password. Run the health check to see which:
+The server connected to Bridge and the certificate wasn't the one you trusted. The app shows the same message, without any connection, when the pinned certificate file is missing or can't be used. The server didn't send your password. Run the health check to see which:
 
 ```bash
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp check

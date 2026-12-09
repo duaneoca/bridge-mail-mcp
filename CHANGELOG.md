@@ -13,6 +13,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Changed
 
+- The activity log (`activity.db`) is now format 2: each server's heartbeat row also records whether Bridge's certificate matched the pin the last time the server connected, so the menu bar app can show it. The server reads the pin file to notice a missing pin or a repin, and never connects to Bridge just to check. A 0.2.0 server upgrades a 0.1.0 log in place and keeps its entries. Update the server before or together with the app: an older server refuses a format 2 log and so refuses every call, with [the activity log was made by a different version of bridge-mail-mcp](docs/troubleshooting.md#the-activity-log-was-made-by-a-different-version-of-bridge-mail-mcp).
 - A settings file with a `\u` escape for half of a character pair on its own (such as `\ud800`) is now invalid, so every tool refuses until it's fixed, the same as a file that isn't UTF-8. These escapes aren't real text, and the menu bar app can't read them. Settings commands never write them.
 
 ## [0.1.0] - 2026-12-08
