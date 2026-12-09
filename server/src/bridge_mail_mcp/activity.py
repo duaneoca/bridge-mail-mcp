@@ -806,7 +806,7 @@ class Heartbeat:
             return None, None
         try:
             pinned = tls.load_pin(self.pin_path)
-        except tls.TlsError:
+        except (tls.TlsError, OSError):  # a read error must not stop the beat
             return False, timestamp(now)
         last = self.pin_checks()
         if last is None or last.pinned_sha256 != hashlib.sha256(pinned).digest():

@@ -1499,3 +1499,18 @@ def test_format_2_with_other_tables_is_set_aside(tmp_path: Path, clock: FakeCloc
     opened.open()
     opened.close()
     assert len(list(tmp_path.glob("activity.db.damaged-*"))) == 1
+
+
+def test_pin_read_error_is_a_failure_not_a_lost_beat(
+    log: ActivityLog, clock: FakeClock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings_file = tmp_path / "settings.json"
+    save(settings_file, replace(DEFAULT_SETTINGS, account=ACCOUNT))
+
+    def unreadable(_path: Path) -> bytes:
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(tls, "load_pin", unreadable)
+    heartbeat, _, _ = make_heartbeat(log, settings_file, pin_path=tmp_path / "pin.pem")
+    heartbeat.tick()
+    assert pin_row(log) == (0, timestamp(clock()))

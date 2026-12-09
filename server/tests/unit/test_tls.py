@@ -1,6 +1,7 @@
 import contextlib
 import hashlib
 import os
+import socket
 import ssl
 import stat
 import threading
@@ -335,8 +336,11 @@ def test_open_verified_remembers_its_last_pin_check(
     bridge_cert: BridgeCertificate, other_cert: BridgeCertificate, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(tls, "_last_check", None)
+    with socket.socket() as closed:  # a port nothing listens on
+        closed.bind(("127.0.0.1", 0))
+        port = closed.getsockname()[1]
     with pytest.raises(tls.BridgeUnreachableError):
-        tls.open_verified("127.0.0.1", 9, "ssl", bridge_cert.der, timeout=0.5)
+        tls.open_verified("127.0.0.1", port, "ssl", bridge_cert.der, timeout=0.5)
     assert tls.last_pin_check() is None  # never reached the certificate
     with FakeBridge(bridge_cert, "ssl") as bridge:
         tls.open_verified(bridge.host, bridge.port, "ssl", bridge_cert.der).close()
