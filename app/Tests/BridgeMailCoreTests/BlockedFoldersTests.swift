@@ -49,6 +49,27 @@ import Testing
         #expect(try BlockedFolders.adding(String(repeating: "x", count: 512), to: []).count == 1)
     }
 
+    @Test func namesTheServerCouldNeverMatchAreRefused() throws {
+        for name in ["/", ".", "/Folders/Receipts", "Folders//Receipts", "a/./b"] {
+            #expect(throws: BlockedFolderError.emptyPart) {
+                try BlockedFolders.adding(name, to: [])
+            }
+        }
+        // Outlined letters that newer Unicode folds to plain ones, and the server's doesn't.
+        if BlockedFolders.pythonUnicodeVersion < "16" {
+            #expect(throws: BlockedFolderError.unknownCharacter) {
+                try BlockedFolders.adding("\u{1CCD6}\u{1CCD7}", to: [])
+            }
+        }
+        #expect(BlockedFolders.isUnassigned(Unicode.Scalar(0x0378)!) == true)
+        #expect(BlockedFolders.isUnassigned("a") == false)
+    }
+
+    @Test func theListShowsInvisibleCharacters() {
+        #expect(BlockedFolders.display("Receipts\u{FE0F}") == "Receipts\\ufe0f")
+        #expect(BlockedFolders.display("Folders/Receipts") == "Folders/Receipts")
+    }
+
     @Test func removingMatchesTheEntryExactly() {
         let list = ["caf\u{e9}", "cafe\u{301}", "Other"]
         #expect(BlockedFolders.removing("cafe\u{301}", from: list) == ["caf\u{e9}", "Other"])

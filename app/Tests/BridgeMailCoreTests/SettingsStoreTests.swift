@@ -134,6 +134,29 @@ struct SettingsStoreTests {
         #expect(try temp.read() == Self.minimal)
     }
 
+    @Test func concurrentFirstSavesAllLand() throws {
+        // Before any lock file exists, writers racing to create it all succeed.
+        for _ in 0..<5 {
+            let folder = try TempFolder()
+            try folder.write(Self.minimal)
+            let store = folder.store
+            let failures = Failures()
+            DispatchQueue.concurrentPerform(iterations: 40) { index in
+                do {
+                    try store.update { $0.blockedFolders.append("f\(index)") }
+                } catch {
+                    failures.add("\(error)")
+                }
+            }
+            #expect(failures.all.isEmpty)
+            guard case .valid(let settings) = store.load() else {
+                Issue.record("not valid")
+                return
+            }
+            #expect(settings.blockedFolders.count == 40)
+        }
+    }
+
     @Test func anotherWriterHoldingTheLockMakesTheChangeWaitThenGiveUp() throws {
         let temp = try TempFolder()
         try temp.write(Self.minimal)
@@ -208,5 +231,23 @@ struct SettingsStoreTests {
             return
         }
         #expect(problem.kind == .tooLarge)
+    }
+}
+
+/// Errors collected from several threads.
+final class Failures: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [String] = []
+
+    func add(_ item: String) {
+        lock.lock()
+        items.append(item)
+        lock.unlock()
+    }
+
+    var all: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return items
     }
 }

@@ -299,7 +299,7 @@ A status line, Pause or Resume, Open bridge-mail-mcp, Open at Login (a checkmark
 
 - **Status:** Bridge, server, MCP client, cert. Each with a plain-language fix when it's red
 - **Activity:** live feed from `activity.db`, rejected calls highlighted, with a filter to show only refusals. The newest 500 calls are kept in memory
-- **Permissions:** profile picker, per-tool toggles under Custom, blocked folders (Trash and Spam listed as always blocked; names compared as `policy.normalize_folder_name` compares them, kept in step by `shared/folder-names.json` and a case-folding table generated from Python), kill switch (a failed Pause gives the `bridge-mail-mcp pause` command), subjects in the activity log
+- **Permissions:** profile picker, per-tool toggles under Custom, blocked folders (Trash and Spam listed as always blocked; names compared as `policy.normalize_folder_name` compares them, kept in step by `shared/folder-names.json` and case-folding and unassigned-character tables generated from Python), kill switch (a failed Pause gives the `bridge-mail-mcp pause` command), subjects in the activity log
 - **Account:** Bridge username, host, port, and connection security, read-only, with the `bridge-mail-mcp setup` command for changes. Editing them, writing the app password to the Keychain, and re-pinning the certificate are M4
 - **Setup (M4):** install or update the server runtime, add or repair the MCP client config entry, restart the client
 

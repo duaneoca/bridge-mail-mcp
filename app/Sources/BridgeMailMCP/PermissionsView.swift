@@ -20,8 +20,10 @@ struct PermissionsView: View {
         case .invalid(let problem):
             Form {
                 Text("The settings file has a problem, so the app won't change it.")
-                Text(verbatim: problem.message)
+                Text(verbatim: DisplayText.clean(problem.message, limit: 1_500))
                     .textSelection(.enabled)
+                    .lineLimit(12)
+                    .clipped()
                 Text("Every tool refuses until it's fixed. To see the problem, run:")
                 CommandText(command: Links.settingsShowCommand)
                 Text("To make every tool refuse on purpose while you fix it, run:")
@@ -98,7 +100,7 @@ private struct PermissionsForm: View {
                             Alerts.saving { await model.unblock(folder) }
                         }
                     } label: {
-                        Text(verbatim: DisplayText.clean(folder, limit: 512))
+                        Text(verbatim: BlockedFolders.display(folder))
                             .lineLimit(1)
                             .clipped()
                     }

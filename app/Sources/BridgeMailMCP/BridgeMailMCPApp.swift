@@ -60,8 +60,13 @@ enum Alerts {
     static func show(_ message: String) {
         let alert = NSAlert()
         let parts = message.split(separator: "\n", maxSplits: 1)
-        alert.messageText = parts.first.map(String.init) ?? message
-        alert.informativeText = parts.count > 1 ? String(parts[1]) : ""
+        // Messages can quote the settings file, so they are escaped like any file text.
+        alert.messageText = DisplayText.clean(parts.first.map(String.init) ?? message, limit: 300)
+        alert.informativeText =
+            parts.count > 1
+            ? String(parts[1]).split(separator: "\n", omittingEmptySubsequences: false)
+                .map { DisplayText.clean(String($0), limit: 1_500) }.joined(separator: "\n")
+            : ""
         alert.alertStyle = .warning
         NSApplication.shared.activate()
         alert.runModal()

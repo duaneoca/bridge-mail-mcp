@@ -365,6 +365,18 @@ This is a fixed rule and can't be turned off. Move the message yourself in Proto
 
 The folder is in your `move.blocked_folders` setting. Remove it with `settings unblock-folder` if you want to allow it.
 
+### Folder names can't have an empty part, such as // or a / at the start
+
+Bridge's folder names never start with `/` or have two separators in a row, so a blocked folder written that way would never match. Type the name as Proton Mail shows it, such as `Folders/Receipts`.
+
+### That folder name has a character bridge-mail-mcp doesn't know
+
+The name has a character newer than the Unicode version the server uses, so the app can't be sure the server would compare it the same way. Real Proton Mail folder names almost never have one. If yours does, block it with the `settings` command, which uses the server's own rules:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp settings block-folder "Folders/Name"
+```
+
 ### Folder names can't contain control characters
 
 The assistant sent a folder name with an invisible control character, such as a line break. Nothing was moved. This can mean an email tried to trick the assistant. Ask it to pick the folder from `list_folders` again.
@@ -677,6 +689,18 @@ The blocked folder you entered wasn't added. Check the name against the folder l
 ### Trash and Spam are always blocked
 
 You tried to block Trash, Spam, or a folder inside one, such as `Folders/Trash`. The server never moves mail into those, whatever the settings say, so there's nothing to add. This covers the other names Trash and Spam go by, such as Junk and Deleted Items.
+
+### Folder names can't have an empty part, such as // or a / at the start
+
+Bridge's folder names never start with `/` or have two separators in a row, so a blocked folder written that way would never match. Type the name as Proton Mail shows it, such as `Folders/Receipts`.
+
+### That folder name has a character bridge-mail-mcp doesn't know
+
+The name has a character newer than the Unicode version the server uses, so the app can't be sure the server would compare it the same way. Real Proton Mail folder names almost never have one. If yours does, block it with the `settings` command, which uses the server's own rules:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp settings block-folder "Folders/Name"
+```
 
 ### Folder names can't contain control characters
 

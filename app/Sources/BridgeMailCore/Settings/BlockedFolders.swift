@@ -14,6 +14,11 @@ public enum BlockedFolderError: Error, Equatable, Sendable {
     case alreadyBlocked
     /// Trash and Spam are blocked whatever the settings say.
     case alwaysBlocked
+    /// An empty part, such as `//` or a `/` at the start, which no folder has.
+    case emptyPart
+    /// A character the server's Unicode doesn't know, so the app can't be
+    /// sure it compares the name as the server does.
+    case unknownCharacter
 
     /// What to show the user.
     public var message: String {
@@ -24,6 +29,10 @@ public enum BlockedFolderError: Error, Equatable, Sendable {
         case .tooMany: return "You can block at most 200 folders"
         case .alreadyBlocked: return "That folder is already blocked"
         case .alwaysBlocked: return "Trash and Spam are always blocked"
+        case .emptyPart:
+            return "Folder names can't have an empty part, such as // or a / at the start"
+        case .unknownCharacter:
+            return "That folder name has a character bridge-mail-mcp doesn't know"
         }
     }
 }
@@ -71,6 +80,11 @@ public enum BlockedFolders {
             throw BlockedFolderError.controlCharacter
         }
         if trimmed.unicodeScalars.count > maxLength { throw BlockedFolderError.tooLong }
+        if trimmed.unicodeScalars.contains(where: isUnassigned) {
+            throw BlockedFolderError.unknownCharacter
+        }
+        let segmentsOfName = segments(normalize(trimmed))
+        if segmentsOfName.contains(where: \.isEmpty) { throw BlockedFolderError.emptyPart }
         if isAlwaysBlocked(trimmed) { throw BlockedFolderError.alwaysBlocked }
         let wanted = normalize(trimmed)
         if list.contains(where: { normalize($0) == wanted }) {
@@ -78,6 +92,34 @@ public enum BlockedFolders {
         }
         if list.count >= maxCount { throw BlockedFolderError.tooMany }
         return list + [trimmed]
+    }
+
+    /// A blocked folder as the list shows it: escaped as `DisplayText` does,
+    /// and with invisible characters (such as variation selectors) shown as
+    /// escapes too, so a name that only looks right can be spotted.
+    public static func display(_ name: String) -> String {
+        var out = ""
+        for scalar in DisplayText.clean(name, limit: maxLength).unicodeScalars {
+            if scalar.properties.isDefaultIgnorableCodePoint {
+                out += String(format: "\\u%04x", scalar.value)
+            } else {
+                out.unicodeScalars.append(scalar)
+            }
+        }
+        return out
+    }
+
+    /// Whether the server's Unicode leaves `scalar` unassigned.
+    static func isUnassigned(_ scalar: Unicode.Scalar) -> Bool {
+        unassigned.contains { $0.contains(scalar.value) }
+    }
+
+    /// `unassignedTable`, parsed once.
+    static let unassigned: [ClosedRange<UInt32>] = unassignedTable.split(separator: "\n").compactMap
+    {
+        let values = $0.split(separator: " ").compactMap { UInt32($0, radix: 16) }
+        guard values.count == 2, values[0] <= values[1] else { return nil }
+        return values[0]...values[1]
     }
 
     /// The list without `name`, compared exactly: the app removes the entry
@@ -88,7 +130,7 @@ public enum BlockedFolders {
 
     // MARK: Python's text rules
 
-    /// Python's `str.casefold`, from the table made from Python's own (CaseFolding.swift).
+    /// Python's `str.casefold`, from the table made from Python's own (PythonUnicode.swift).
     static func casefold(_ text: String) -> String {
         var out = String.UnicodeScalarView()
         for scalar in text.unicodeScalars {
