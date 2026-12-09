@@ -13,9 +13,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
   - **Activity:** every tool call, with refused calls highlighted and their reasons in plain words.
   - **Permissions:** the profile, tool switches, blocked folders, pause, and subject logging. Each change applies to the assistant's next tool call.
   - **Account:** the Bridge account, read only.
-- The app is a download, signed with the project's Developer ID and notarized by Apple, so it opens without security warnings and needs no Xcode. See [install the menu bar app](docs/install.md#optional-install-the-menu-bar-app). `scripts/release-app.sh` builds, signs, notarizes, and zips it for each release. Building from source is in the development guide.
+- The app is a download, signed with the project's Developer ID and notarized by Apple, so it opens without security warnings and needs no Xcode. See [install the menu bar app](docs/install.md#optional-install-the-menu-bar-app). `scripts/release-app.sh` builds, signs, notarizes, and zips it for each release. Building from source is in the [development guide](docs/internal/development.md#swift-app).
 - The app saves `settings.json` by the server's own rules, and CI checks that the server accepts exactly what it writes. It never creates or changes a missing or broken settings file, and if Pause fails, it gives the Terminal command that always works.
-- The app compares blocked folder names the same way the server does, so the two always agree on what is blocked.
+- The app compares blocked folder names the same way the server does, so the two agree on every folder the app adds. A name it can't be sure to compare the same way is refused, with a message saying how to block it with the `settings` command.
 - The app reads `activity.db` without ever changing or creating anything, and never opens a linked or shared log. It treats everything in the log as untrusted text.
 - Documentation for the app: [docs/app.md](docs/app.md), its section in the install guide, every message it shows with its fix in troubleshooting, and what it can and can't do in the threat model.
 
