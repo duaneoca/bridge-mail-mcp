@@ -724,6 +724,10 @@ The app couldn't open `activity.db`, so the Activity list is empty and the statu
 
 The server was updated and the app wasn't. Download the app from the same release as your server: see [install the menu bar app](install.md#optional-install-the-menu-bar-app).
 
+### A call was refused in the last 5 minutes
+
+This is a notice, not a fault: the icon is yellow because the server refused a tool call recently, so nothing was changed by that call. Open the window's **Activity** tab and turn on **Show only refusals** to see which call and why. The reason is in plain words, such as "Moving to Trash or Spam is disabled". If the refusal is one you expect, there's nothing to do; the icon goes back to green 5 minutes after the last refusal. If the assistant needs that tool, change its permission under **Permissions**.
+
 ### The activity list may be missing the newest calls
 
 A server is running, but the app could read only the part of the activity log that the server has already saved into `activity.db` itself, usually because `activity.db-shm` was removed while the server ran. The status is still right; only the newest calls may be missing from the list. Quit and reopen your AI app.

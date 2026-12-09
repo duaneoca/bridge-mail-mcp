@@ -16,18 +16,20 @@ The icon in the menu bar is a small envelope. Its color tells you the overall st
 | Yellow | Working, with something to know: the profile is read-only, bridge-mail-mcp is paused, or a call was refused in the last 5 minutes |
 | Red | Something needs fixing before the assistant can get mail. Open the window to see what and how to fix it |
 
-Red wins over yellow: if anything is red, the icon is red. The app checks every second, so the icon catches up within a few seconds of any change. With VoiceOver, the icon reads its meaning in words.
+Red wins over yellow: if anything is red, the icon is red. For a moment after the app opens, before its first check, the envelope is plain. The app checks every second, so the icon catches up within a few seconds of any change. With VoiceOver, the icon reads its meaning in words.
 
 Click the icon for a menu with a one-line status, **Pause** or **Resume**, **Open bridge-mail-mcp**, **Open at Login**, and **Quit**. If the settings file is missing or has a problem, **Pause** says why it can't save and gives the command that pauses from Terminal.
 
 ## Status
 
-Each line is green when it's fine, or red with what to do.
+Each line has a colored dot: green when it's fine, yellow for something to know, red when something needs fixing, and grey when the server hasn't checked yet.
 
 - **AI app.** Whether an AI app is running bridge-mail-mcp right now. Your AI app starts the server when it opens and stops it when it quits, so this is red while the AI app is closed. If two AI apps both use bridge-mail-mcp, it says so.
 - **Settings.** Your profile, or why every tool refuses: not set up, a problem in the settings file, or paused.
 - **Bridge.** Whether Proton Mail Bridge answers on the port in your settings. The server checks this every 10 seconds without logging in.
 - **Certificate.** Whether Bridge's certificate matched the one you trusted during setup, the last time the server connected. Until the assistant uses a tool, and again right after you trust a new certificate with `setup --repin`, this says **Not checked yet**. If the trusted certificate is missing or can't be used, it shows the problem straight away, without waiting for a tool. While Bridge can't be reached, an earlier match says **Not checked since Bridge became unreachable**, because it says nothing about whatever answers now.
+
+- **Activity.** Shown only when there's something to know: a call was refused in the last 5 minutes, or the activity list may be missing the newest calls.
 
 The Bridge and certificate lines show the time the server found that result.
 
