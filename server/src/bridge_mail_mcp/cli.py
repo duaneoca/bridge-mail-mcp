@@ -15,13 +15,15 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 from bridge_mail_mcp import __version__, keychain, paths, policy, setup_flow
 from bridge_mail_mcp.settings import (
     LoadedSettings,
+    Remote,
     Settings,
     SettingsError,
+    is_https_url,
     load,
     save,
     settings_lock,
@@ -32,6 +34,8 @@ EXIT_OK = 0
 EXIT_REFUSED = 1
 
 PROFILES = ("read_only", "organize", "custom")
+REMOTE_PROFILES = ("read_only", "organize")
+_REMOTE_HELP = "docs/remote.md"
 
 
 class CommandError(Exception):
@@ -63,6 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
     unblock.add_argument("folder")
     subjects = actions.add_parser("subjects", help="record subjects in the activity log")
     subjects.add_argument("state", choices=("on", "off"))
+    _add_remote_settings(actions)
 
     setup = commands.add_parser("setup", help="connect to Bridge: account, password, certificate")
     setup.add_argument(
@@ -75,6 +80,25 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("pause", help="make every tool refuse (kill switch on)")
     commands.add_parser("resume", help="turn the kill switch off")
     return parser
+
+
+def _add_remote_settings(actions: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    remote = actions.add_parser("remote", help="remote access settings (see docs/remote.md)")
+    changes = remote.add_subparsers(dest="remote_action", metavar="setting", required=True)
+    changes.add_parser("on", help="let the remote server answer tool calls")
+    changes.add_parser("off", help="make every remote call refuse")
+    url = changes.add_parser("url", help="the public https:// address your tunnel gives")
+    url.add_argument("value")
+    issuer = changes.add_parser("issuer", help="your identity provider's issuer address")
+    issuer.add_argument("value")
+    port = changes.add_parser("port", help="the port on 127.0.0.1 the remote server uses")
+    port.add_argument("value", type=int)
+    ceiling = changes.add_parser("max-profile", help="the most a remote caller may do")
+    ceiling.add_argument("value", choices=REMOTE_PROFILES)
+    allow = changes.add_parser("allow-subject", help="let a token subject in")
+    allow.add_argument("value")
+    disallow = changes.add_parser("disallow-subject", help="stop letting a token subject in")
+    disallow.add_argument("value")
 
 
 def _load_for_edit(path: Path) -> Settings:
@@ -139,6 +163,11 @@ def _show(loaded: LoadedSettings, path: Path, out: TextIO) -> None:
         print("Paused: every tool refuses.", file=out)
     else:
         print(f"Allowed tools: {', '.join(allowed)}", file=out)
+    remote = loaded.settings.remote
+    if remote is None or not remote.enabled:
+        print("Remote access: off.", file=out)
+    else:
+        print(f"Remote access: on, at most {remote.max_profile}.", file=out)
     print(json.dumps(to_document(loaded.settings), indent=2), file=out)
 
 
@@ -185,6 +214,106 @@ def _unblock(folder: str) -> Callable[[Settings], Settings]:
         return replace(settings, blocked_folders=kept)
 
     return change
+
+
+def _remote_of(settings: Settings) -> Remote:
+    return settings.remote if settings.remote is not None else Remote()
+
+
+def _change_remote(**fields: object) -> Callable[[Settings], Settings]:
+    def change(settings: Settings) -> Settings:
+        return replace(settings, remote=replace(_remote_of(settings), **fields))  # type: ignore[arg-type]
+
+    return change
+
+
+def remote_switch(on: bool) -> Callable[[Settings], Settings]:
+    """Turn remote access on or off. On refuses until the setup is complete."""
+
+    def change(settings: Settings) -> Settings:
+        remote = settings.remote
+        if not on:
+            if remote is None:
+                return settings
+            return replace(settings, remote=replace(remote, enabled=False))
+        current = _remote_of(settings)
+        missing = current.missing_for_start
+        if missing:
+            raise CommandError(
+                f"Remote access wasn't turned on, because {', '.join(missing)} "
+                f"isn't set yet. See {_REMOTE_HELP} for each step."
+            )
+        return replace(settings, remote=replace(current, enabled=True))
+
+    return change
+
+
+def _url_change(name: str, value: str) -> Callable[[Settings], Settings]:
+    if not is_https_url(value):
+        raise CommandError(
+            f"That isn't a usable address, so nothing was changed. The {name} must start "
+            "with https://, and can't contain a user name, ?, #, spaces, or letters "
+            "outside A to Z."
+        )
+    return _change_remote(**{name: value})
+
+
+def _port_change(value: int) -> Callable[[Settings], Settings]:
+    if not 1024 <= value <= 65535:  # noqa: PLR2004 - the schema's range
+        raise CommandError("The port must be from 1024 to 65535, so nothing was changed.")
+    return _change_remote(port=value)
+
+
+def _allow_subject(subject: str) -> Callable[[Settings], Settings]:
+    def change(settings: Settings) -> Settings:
+        remote = _remote_of(settings)
+        if subject in remote.allowed_subjects:
+            return settings
+        return replace(
+            settings, remote=replace(remote, allowed_subjects=(*remote.allowed_subjects, subject))
+        )
+
+    return change
+
+
+def _disallow_subject(subject: str) -> Callable[[Settings], Settings]:
+    def change(settings: Settings) -> Settings:
+        if settings.remote is None:
+            return settings
+        kept = tuple(name for name in settings.remote.allowed_subjects if name != subject)
+        return replace(settings, remote=replace(settings.remote, allowed_subjects=kept))
+
+    return change
+
+
+def _run_remote_settings(path: Path, args: argparse.Namespace, out: TextIO) -> None:
+    action = args.remote_action
+    value: Any = getattr(args, "value", None)
+    if action in ("on", "off"):
+        _edit(path, remote_switch(action == "on"))
+        if action == "on":
+            print("Remote access is on. Remote calls are allowed by your settings.", file=out)
+        else:
+            print("Remote access is off. Every remote call now refuses.", file=out)
+        return
+    changes: dict[str, Callable[[], Callable[[Settings], Settings]]] = {
+        "url": lambda: _url_change("public_url", value),
+        "issuer": lambda: _url_change("issuer", value),
+        "port": lambda: _port_change(value),
+        "max-profile": lambda: _change_remote(max_profile=value),
+        "allow-subject": lambda: _allow_subject(value),
+        "disallow-subject": lambda: _disallow_subject(value),
+    }
+    _edit(path, changes[action]())
+    messages = {
+        "url": "Remote address set.",
+        "issuer": "Identity provider issuer set.",
+        "port": f"Remote port set to {value}. Point your tunnel at 127.0.0.1:{value}.",
+        "max-profile": f"Remote callers can now do at most what {value} allows.",
+        "allow-subject": "Subject allowed.",
+        "disallow-subject": "Subject no longer allowed.",
+    }
+    print(messages[action], file=out)
 
 
 def _back_up(path: Path) -> Path:
@@ -250,7 +379,7 @@ def _run_setup(args: argparse.Namespace, out: TextIO) -> int:
     return EXIT_OK if flow(_console(out), settings_file, pin_file) else EXIT_REFUSED
 
 
-def _run(args: argparse.Namespace, out: TextIO) -> int:  # noqa: PLR0911 - one branch per command
+def _run(args: argparse.Namespace, out: TextIO) -> int:  # noqa: PLR0911, PLR0912 - one branch per command
     path = paths.settings_path()
     if args.command == "serve":
         from bridge_mail_mcp import server  # noqa: PLC0415 - only `serve` needs the MCP SDK
@@ -285,6 +414,8 @@ def _run(args: argparse.Namespace, out: TextIO) -> int:  # noqa: PLR0911 - one b
     elif action == "block-folder":
         _edit(path, _block(args.folder))
         print(f"Moves into {args.folder!r} are now blocked.", file=out)
+    elif action == "remote":
+        _run_remote_settings(path, args, out)
     elif action == "unblock-folder":
         _edit(path, _unblock(args.folder))
         print(f"Moves into {args.folder!r} are no longer blocked by your settings.", file=out)

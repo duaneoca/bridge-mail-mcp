@@ -57,6 +57,46 @@ public struct Account: Equatable, Sendable {
     }
 }
 
+/// The most a remote caller may do. See docs/configuration.md#remote.
+public enum RemoteProfile: String, CaseIterable, Sendable {
+    /// Read tools only. The default.
+    case readOnly = "read_only"
+    /// Read tools plus drafts, moves, and flags.
+    case organize
+}
+
+/// Remote access settings. A missing section means remote access is off.
+public struct RemoteSettings: Equatable, Sendable {
+    /// The port the server uses on 127.0.0.1 when the file doesn't say.
+    public static let defaultPort = 8765
+
+    /// Whether the remote server answers tool calls.
+    public var enabled = false
+    /// The public https:// address the tunnel gives, if set.
+    public var publicURL: String?
+    /// The identity provider's issuer address, if set.
+    public var issuer: String?
+    /// Token subjects allowed in. Empty lets nobody in.
+    public var allowedSubjects: [String] = []
+    /// The most a remote caller may do.
+    public var maxProfile = RemoteProfile.readOnly
+    /// The port the remote server listens on, on 127.0.0.1.
+    public var port = RemoteSettings.defaultPort
+
+    /// Remote access as a new section has it: off, nothing set.
+    public init() {}
+
+    /// The settings remote access needs before it can be switched on, as the
+    /// server names them. Empty when it's ready.
+    public var missingForStart: [String] {
+        var missing: [String] = []
+        if publicURL == nil { missing.append("remote.public_url") }
+        if issuer == nil { missing.append("remote.issuer") }
+        if allowedSubjects.isEmpty { missing.append("remote.allowed_subjects") }
+        return missing
+    }
+}
+
 /// Everything in settings.json, as the server reads it.
 ///
 /// Text is kept exactly as written: Swift's `==` treats some differently
@@ -76,6 +116,8 @@ public struct Settings: Equatable, Sendable {
     public var includeSubjects = false
     /// Reserved for the attachment download tool.
     public var downloadDir = "~/Downloads/BridgeMailMCP"
+    /// Remote access, if the file has a remote section.
+    public var remote: RemoteSettings?
 
     /// Settings as a fresh install has them: read-only, nothing else set.
     public init() {}
@@ -131,6 +173,9 @@ extension Settings {
         if case .string(let text) = document["attachments"]?["download_dir"] {
             downloadDir = text.string
         }
+        if let raw = document["remote"] {
+            remote = RemoteSettings(validSection: raw)
+        }
     }
 
     /// The document saved to disk, in the order the server writes it.
@@ -141,7 +186,9 @@ extension Settings {
         }
         var members = [
             member("_about", text(Self.about)),
-            member("schema_version", .integer(JSONInteger(negative: false, digits: "1"))),
+            member(
+                "schema_version",
+                .integer(JSONInteger(negative: false, digits: remote == nil ? "1" : "2"))),
             member("kill_switch", .bool(killSwitch)),
             member("profile", text(profile.rawValue)),
             member(
@@ -166,6 +213,41 @@ extension Settings {
         members.append(
             member("activity", .object([member("include_subjects", .bool(includeSubjects))])))
         members.append(member("attachments", .object([member("download_dir", text(downloadDir))])))
+        if let remote {
+            var fields = [member("enabled", .bool(remote.enabled))]
+            if let url = remote.publicURL { fields.append(member("public_url", text(url))) }
+            if let issuer = remote.issuer { fields.append(member("issuer", text(issuer))) }
+            fields.append(member("allowed_subjects", .array(remote.allowedSubjects.map(text))))
+            fields.append(member("max_profile", text(remote.maxProfile.rawValue)))
+            fields.append(
+                member(
+                    "port",
+                    .integer(
+                        JSONInteger(
+                            negative: remote.port < 0, digits: String(remote.port.magnitude)))))
+            members.append(member("remote", .object(fields)))
+        }
         return .object(members)
+    }
+}
+
+extension RemoteSettings {
+    /// Remote settings from a section that has passed every rule.
+    init(validSection raw: JSONValue) {
+        if case .bool(let flag) = raw["enabled"] { enabled = flag }
+        if case .string(let text) = raw["public_url"] { publicURL = text.string }
+        if case .string(let text) = raw["issuer"] { issuer = text.string }
+        if case .array(let items) = raw["allowed_subjects"] {
+            allowedSubjects = items.compactMap { item in
+                if case .string(let text) = item { return text.string }
+                return nil
+            }
+        }
+        if case .string(let name) = raw["max_profile"],
+            let value = RemoteProfile(rawValue: name.string)
+        {
+            maxProfile = value
+        }
+        if case .integer(let number) = raw["port"], let value = number.intValue { port = value }
     }
 }

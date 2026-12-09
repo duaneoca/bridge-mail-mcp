@@ -47,7 +47,18 @@ def test_the_server_accepts_and_would_write_the_same_bytes(path: Path) -> None:
     intent = json.loads(path.with_suffix(".intent").read_text("utf-8"))
     settings = loaded.settings
     account = settings.account
+    remote = settings.remote
     assert intent == {
+        "remote": None
+        if remote is None
+        else {
+            "enabled": remote.enabled,
+            "public_url": remote.public_url,
+            "issuer": remote.issuer,
+            "allowed_subjects": list(remote.allowed_subjects),
+            "max_profile": remote.max_profile,
+            "port": remote.port,
+        },
         "kill_switch": settings.kill_switch,
         "profile": settings.profile,
         "enabled_tools": sorted(settings.enabled_tools),

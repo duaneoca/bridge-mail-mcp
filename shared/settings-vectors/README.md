@@ -34,13 +34,15 @@ A `path` names the setting with dots, as the server's messages do: `account.imap
 | `type` | Wrong kind of value. Whole numbers must be written without a decimal point or exponent, so `1143.0`, `1e3`, and `1e400` are the wrong type; `true` is not a number and `1` is not a boolean |
 | `missing` | A required setting is missing. One problem per section, however many are missing |
 | `unknown_key` | A setting that doesn't exist. One problem per section, however many there are |
-| `enum` | Not one of the allowed values. Case matters |
-| `const` | `schema_version` isn't `1` |
+| `enum` | Not one of the allowed values. Case matters. For `schema_version`, not `1` or `2` |
 | `range` | A number outside its range, including whole numbers far beyond 64 bits. The range is checked for any number, so `70000.5` breaks both `type` and `range`, and `1e400`, which reads as infinity, does too |
 | `length` | Text too short or too long. Lengths count Unicode code points |
 | `max_items` | Too many list entries |
 | `unique` | The same list entry twice |
 | `pattern` | `keychain_service` isn't 1 to 64 of `A-Z a-z 0-9 . _ -`. A trailing line break counts as a bad character |
-| `control_character` | `bridge_user` has a character from U+0000 to U+001F or U+007F. Other invisible characters, such as bidi controls, are allowed and must be escaped wherever they're shown |
+| `control_character` | `bridge_user` or an entry in `remote.allowed_subjects` has a character from U+0000 to U+001F or U+007F. Other invisible characters, such as bidi controls, are allowed and must be escaped wherever they're shown |
 
-`account` text rules (`pattern` on `keychain_service`, `control_character` on `bridge_user`) are checked only when the rest of `account` has no problems, so a broken `account` section reports its other problems first.
+| `url` | `remote.public_url` or `remote.issuer` isn't `https://`, then a host of ASCII letters, digits, dots, and dashes starting with a letter or digit, then optionally `:` and a port of 1 to 5 digits from 1 to 65535, then optionally a path starting with `/` made only of ASCII letters, digits, and ``._~!$&'()*+,;=:@%/-``. Nothing may follow: no `?`, no `#`, no line break |
+| `version` | The file has a `remote` section but `schema_version` isn't `2` (including when `schema_version` is missing) |
+
+`account` text rules (`pattern` on `keychain_service`, `control_character` on `bridge_user`) are checked only when the rest of `account` has no problems, so a broken `account` section reports its other problems first. `remote` text rules (`url`, then `control_character` on each subject) work the same way for the `remote` section. The `version` rule is checked only when `schema_version` has no problem of its own. These problems come after the schema's, in this order: `account`, then `remote`, then `version`.

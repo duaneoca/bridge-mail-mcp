@@ -95,6 +95,49 @@ struct SettingsStoreTests {
         #expect(try temp.names() == [".settings.lock", "settings.json"])
     }
 
+    @Test func aChangeKeepsTheRemoteSection() throws {
+        let temp = try TempFolder()
+        try temp.write(
+            """
+            {"schema_version": 2, "kill_switch": false, "profile": "read_only",
+             "remote": {"enabled": true, "public_url": "https://mail.example.com/mcp",
+                        "issuer": "https://idp.example.com/", "allowed_subjects": ["a|1"],
+                        "max_profile": "organize", "port": 9000}}
+            """)
+        let saved = try temp.store.update { $0.profile = .organize }
+        let remote = try #require(saved.remote)
+        #expect(remote.enabled)
+        #expect(remote.publicURL == "https://mail.example.com/mcp")
+        #expect(remote.allowedSubjects == ["a|1"])
+        #expect(remote.maxProfile == .organize)
+        #expect(remote.port == 9000)
+        #expect(try temp.read().contains("\"schema_version\": 2"))
+    }
+
+    @Test func aRemoteSectionNeedsVersion2() throws {
+        let temp = try TempFolder()
+        try temp.write(
+            "{\"schema_version\": 1, \"kill_switch\": false, \"profile\": \"read_only\", \"remote\": {}}"
+        )
+        guard case .invalid(let problem) = temp.store.load() else {
+            Issue.record("a version 1 file with remote should be invalid")
+            return
+        }
+        #expect(problem.message.contains("should be 2, because the file has a remote section"))
+    }
+
+    @Test func remoteMissingForStartNamesEveryGap() {
+        var remote = RemoteSettings()
+        #expect(
+            remote.missingForStart == [
+                "remote.public_url", "remote.issuer", "remote.allowed_subjects",
+            ])
+        remote.publicURL = "https://a.example/mcp"
+        remote.issuer = "https://b.example/"
+        remote.allowedSubjects = ["x"]
+        #expect(remote.missingForStart.isEmpty)
+    }
+
     @Test func savingDropsTheReservedToolAndRewritesTheNote() throws {
         let temp = try TempFolder()
         try temp.write(

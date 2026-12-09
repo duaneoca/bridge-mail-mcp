@@ -30,13 +30,14 @@ enum SettingsRule: String, Sendable {
     case missing
     case unknownKey = "unknown_key"
     case enumeration = "enum"
-    case const
     case range
     case length
     case maxItems = "max_items"
     case unique
     case pattern
     case controlCharacter = "control_character"
+    case url
+    case version
 }
 
 /// A valid JSON document that breaks a settings rule.
@@ -68,6 +69,9 @@ enum SettingsRules {
     static let profiles = ["read_only", "organize", "custom"]
     static let hosts = ["127.0.0.1", "::1"]
     static let securities = ["starttls", "ssl"]
+    static let remoteProfiles = ["read_only", "organize"]
+    /// The schema version of a file with a remote section.
+    static let remoteSchemaVersion = 2
 
     /// How deeply objects and arrays nest, counting the outermost as 1.
     static func nestingDepth(_ document: JSONValue) -> Int {
@@ -124,13 +128,90 @@ enum SettingsRules {
         }.map(\.element)
         var seen = Set<String>()
         var result = sorted.filter { seen.insert($0.line).inserted }
-        let accountHasProblems = checker.found.contains { $0.path.first == .key("account") }
-        if !accountHasProblems, let account = document["account"],
+        guard case .object = document else { return result }
+        func hasProblems(_ section: String) -> Bool {
+            checker.found.contains { $0.path.first == .key(section) }
+        }
+        if !hasProblems("account"), let account = document["account"],
             let problem = accountTextProblem(account)
         {
             result.append(problem)
         }
+        if let remote = document["remote"] {
+            if !hasProblems("remote") { result += remoteTextProblems(remote) }
+            let isTwo = SettingsRules.equal(
+                document["schema_version"] ?? .null,
+                .integer(JSONInteger(negative: false, digits: String(remoteSchemaVersion))))
+            if !hasProblems("schema_version"), !isTwo {
+                result.append(
+                    SchemaProblem(
+                        path: [.key("schema_version")], rule: .version,
+                        text: "should be 2, because the file has a remote section"))
+            }
+        }
         return result
+    }
+
+    static let urlProblem =
+        "should be an https:// address with no user name, ? or #, "
+        + "and only letters, digits, and URL punctuation"
+
+    /// The checks the schema can't express for `remote`, in the server's order:
+    /// both addresses, then each subject with a control character.
+    private static func remoteTextProblems(_ remote: JSONValue) -> [SchemaProblem] {
+        var problems: [SchemaProblem] = []
+        for name in ["public_url", "issuer"] {
+            if case .string(let text) = remote[name], !isHTTPSURL(text.codePoints) {
+                problems.append(
+                    SchemaProblem(
+                        path: [.key("remote"), .key(name)], rule: .url, text: urlProblem))
+            }
+        }
+        if case .array(let subjects) = remote["allowed_subjects"] {
+            for (index, subject) in subjects.enumerated() {
+                if case .string(let text) = subject,
+                    text.codePoints.contains(where: { $0 <= 0x1F || $0 == 0x7F })
+                {
+                    problems.append(
+                        SchemaProblem(
+                            path: [.key("remote"), .key("allowed_subjects"), .index(index)],
+                            rule: .controlCharacter,
+                            text: "contains a control character or line break"))
+                }
+            }
+        }
+        return problems
+    }
+
+    /// The rule for `remote.public_url` and `remote.issuer`, the same as the
+    /// server's `is_https_url`: `https://`, a host of ASCII letters, digits, dots,
+    /// and dashes starting with a letter or digit, an optional port from 1 to
+    /// 65535 written with 1 to 5 digits, and an optional path starting with `/`
+    /// of URL path characters. Nothing else: no user name, query, or fragment.
+    static func isHTTPSURL(_ codePoints: [UInt32]) -> Bool {
+        let scheme = Array("https://".unicodeScalars.map(\.value))
+        guard codePoints.starts(with: scheme) else { return false }
+        var rest = codePoints.dropFirst(scheme.count)
+        func isAlphanumeric(_ value: UInt32) -> Bool {
+            (0x41...0x5A).contains(value) || (0x61...0x7A).contains(value)
+                || (0x30...0x39).contains(value)
+        }
+        guard let first = rest.first, isAlphanumeric(first) else { return false }
+        while let next = rest.first, isAlphanumeric(next) || next == 0x2E || next == 0x2D {
+            rest.removeFirst()
+        }
+        if rest.first == 0x3A {  // ":" and a port
+            rest.removeFirst()
+            let digits = rest.prefix { (0x30...0x39).contains($0) }
+            guard (1...5).contains(digits.count) else { return false }
+            let port = digits.reduce(0) { $0 * 10 + Int($1 - 0x30) }
+            guard (1...65535).contains(port) else { return false }
+            rest.removeFirst(digits.count)
+        }
+        guard let slash = rest.first else { return true }
+        guard slash == 0x2F else { return false }
+        let pathPunctuation: Set<UInt32> = Set("._~!$&'()*+,;=:@%/-".unicodeScalars.map(\.value))
+        return rest.allSatisfy { isAlphanumeric($0) || pathPunctuation.contains($0) }
     }
 
     /// Checks the schema can't express exactly: control characters in
@@ -302,7 +383,7 @@ private struct Checker {
 
     private static let topLevel = [
         "_about", "schema_version", "kill_switch", "profile", "tools", "account", "move",
-        "activity", "attachments",
+        "activity", "remote", "attachments",
     ]
 
     mutating func root(_ document: JSONValue) {
@@ -317,9 +398,11 @@ private struct Checker {
                 if type(value, "string", path) { length(value, min: 0, max: 1000, path) }
             case "schema_version":
                 _ = type(value, "integer", path)
-                if !SettingsRules.equal(value, .integer(JSONInteger(negative: false, digits: "1")))
-                {
-                    add(path, .const, "should be 1, but is \(Self.shown(value))")
+                let versions = ["1", "2"].map {
+                    JSONValue.integer(JSONInteger(negative: false, digits: $0))
+                }
+                if !versions.contains(where: { SettingsRules.equal(value, $0) }) {
+                    add(path, .enumeration, "should be one of 1, 2, but is \(Self.shown(value))")
                 }
             case "kill_switch":
                 _ = type(value, "boolean", path)
@@ -331,6 +414,8 @@ private struct Checker {
                 account(value, path)
             case "move":
                 move(value, path)
+            case "remote":
+                remote(value, path)
             case "activity":
                 section(value, path, ["include_subjects"]) { checker, value, path in
                     _ = checker.type(value, "boolean", path)
@@ -419,6 +504,42 @@ private struct Checker {
                 if checker.type(item, "string", itemPath) {
                     checker.length(item, min: 1, max: 512, itemPath)
                 }
+            }
+        }
+    }
+
+    private static let remoteFields = [
+        "enabled", "public_url", "issuer", "allowed_subjects", "max_profile", "port",
+    ]
+
+    private mutating func remote(_ value: JSONValue, _ path: [SettingsPathPart]) {
+        section(value, path, Self.remoteFields) { checker, value, path in
+            switch path.last {
+            case .key("enabled"):
+                _ = checker.type(value, "boolean", path)
+            case .key("public_url"), .key("issuer"):
+                if checker.type(value, "string", path) {
+                    checker.length(value, min: 1, max: 2048, path)
+                }
+            case .key("allowed_subjects"):
+                guard checker.type(value, "array", path), case .array(let items) = value else {
+                    return
+                }
+                if items.count > 20 { checker.add(path, .maxItems, "has more than 20 entries") }
+                if Self.hasRepeat(items) {
+                    checker.add(path, .unique, "lists the same entry more than once")
+                }
+                for (index, item) in items.enumerated() {
+                    let itemPath = path + [.index(index)]
+                    if checker.type(item, "string", itemPath) {
+                        checker.length(item, min: 1, max: 255, itemPath)
+                    }
+                }
+            case .key("max_profile"):
+                checker.oneOf(value, SettingsRules.remoteProfiles, path)
+            default:  // port
+                _ = checker.type(value, "integer", path)
+                checker.range(value, 1024, 65535, path)
             }
         }
     }

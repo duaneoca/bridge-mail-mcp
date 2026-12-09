@@ -7,7 +7,8 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": false
+      "has_account": false,
+      "remote": null
     },
     "full.json": {
       "note": "Every setting, as setup writes it",
@@ -16,7 +17,8 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": true
+      "has_account": true,
+      "remote": null
     },
     "custom-toggles.json": {
       "note": "Custom profile with one tool on",
@@ -27,7 +29,8 @@
       ],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": false
+      "has_account": false,
+      "remote": null
     },
     "reserved-download-attachment.json": {
       "note": "download_attachment is accepted but ignored until the tool ships",
@@ -38,7 +41,8 @@
       ],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": false
+      "has_account": false,
+      "remote": null
     },
     "paused-organize.json": {
       "note": "Kill switch on",
@@ -47,7 +51,8 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": false
+      "has_account": false,
+      "remote": null
     },
     "ipv6-ssl.json": {
       "note": "IPv6 loopback and implicit TLS",
@@ -56,7 +61,8 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": true
+      "has_account": true,
+      "remote": null
     },
     "port-bounds.json": {
       "note": "Highest port",
@@ -65,7 +71,8 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": true
+      "has_account": true,
+      "remote": null
     },
     "port-one.json": {
       "note": "Lowest port",
@@ -74,7 +81,8 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": true
+      "has_account": true,
+      "remote": null
     },
     "keychain-service-64.json": {
       "note": "keychain_service at its 64-character limit, every allowed kind of character",
@@ -83,7 +91,8 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": true
+      "has_account": true,
+      "remote": null
     },
     "blocked-folders.json": {
       "note": "Blocked folders, one non-ASCII and one at the 512-character limit",
@@ -97,7 +106,8 @@
         "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
       ],
       "include_subjects": false,
-      "has_account": false
+      "has_account": false,
+      "remote": null
     },
     "blocked-folders-200.json": {
       "note": "Exactly 200 blocked folders",
@@ -307,7 +317,8 @@
         "Folders/F199"
       ],
       "include_subjects": false,
-      "has_account": false
+      "has_account": false,
+      "remote": null
     },
     "subjects-on.json": {
       "note": "Subjects logged",
@@ -316,7 +327,8 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": true,
-      "has_account": false
+      "has_account": false,
+      "remote": null
     },
     "about-1000.json": {
       "note": "_about at its 1000-character limit",
@@ -325,7 +337,8 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": false
+      "has_account": false,
+      "remote": null
     },
     "about-hand-edited.json": {
       "note": "Any _about text is accepted and ignored",
@@ -334,7 +347,8 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": false
+      "has_account": false,
+      "remote": null
     },
     "bridge-user-320-scalars.json": {
       "note": "Lengths count Unicode code points: 320 two-byte characters",
@@ -343,7 +357,8 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": true
+      "has_account": true,
+      "remote": null
     },
     "bridge-user-astral.json": {
       "note": "320 characters outside the Basic Multilingual Plane count as 320, not 640",
@@ -352,7 +367,8 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": true
+      "has_account": true,
+      "remote": null
     },
     "bridge-user-combining.json": {
       "note": "160 letters with combining accents are 320 code points, within the limit",
@@ -361,7 +377,8 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": true
+      "has_account": true,
+      "remote": null
     },
     "bridge-user-unusual.json": {
       "note": "Bidi, C1, and zero-width characters aren't control characters by the server's rule, so they're allowed. Displays must escape them",
@@ -370,7 +387,8 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": true
+      "has_account": true,
+      "remote": null
     },
     "escaped-strings.json": {
       "note": "Escapes in values decode before checking",
@@ -379,7 +397,8 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": true
+      "has_account": true,
+      "remote": null
     },
     "escaped-key.json": {
       "note": "An escaped key decodes before checking",
@@ -388,7 +407,8 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": false
+      "has_account": false,
+      "remote": null
     },
     "whitespace-crlf-tabs.json": {
       "note": "CRLF line endings, tabs, and spaces around separators",
@@ -397,7 +417,8 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": false
+      "has_account": false,
+      "remote": null
     },
     "no-trailing-newline.json": {
       "note": "No final newline",
@@ -406,7 +427,8 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": false
+      "has_account": false,
+      "remote": null
     },
     "size-64kb.json": {
       "note": "Exactly 65536 bytes, the largest allowed",
@@ -415,7 +437,8 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": false
+      "has_account": false,
+      "remote": null
     },
     "surrogate-pair-escape.json": {
       "note": "A correct pair of escapes is one character",
@@ -424,7 +447,119 @@
       "enabled_tools": [],
       "blocked_folders": [],
       "include_subjects": false,
-      "has_account": false
+      "has_account": false,
+      "remote": null
+    },
+    "remote-empty.json": {
+      "note": "An empty remote section: remote access off, every default",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false,
+      "remote": {
+        "enabled": false,
+        "public_url": null,
+        "issuer": null,
+        "allowed_subjects": [],
+        "max_profile": "read_only",
+        "port": 8765
+      }
+    },
+    "remote-full.json": {
+      "note": "Every remote setting, switched on",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false,
+      "remote": {
+        "enabled": true,
+        "public_url": "https://mail.example.com/mcp",
+        "issuer": "https://example.us.auth0.com/",
+        "allowed_subjects": [
+          "auth0|0001",
+          "user-two"
+        ],
+        "max_profile": "organize",
+        "port": 1024
+      }
+    },
+    "remote-url-port-path.json": {
+      "note": "A port, upper-case host letters, and every allowed path character",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false,
+      "remote": {
+        "enabled": false,
+        "public_url": "https://Host-1.example.net:65535/a/b_c~d.e%20f!$&'()*+,;=:@-",
+        "issuer": "https://idp.example.com",
+        "allowed_subjects": [],
+        "max_profile": "read_only",
+        "port": 8765
+      }
+    },
+    "remote-subjects-20.json": {
+      "note": "The most subjects allowed",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false,
+      "remote": {
+        "enabled": false,
+        "public_url": null,
+        "issuer": null,
+        "allowed_subjects": [
+          "subject-0",
+          "subject-1",
+          "subject-2",
+          "subject-3",
+          "subject-4",
+          "subject-5",
+          "subject-6",
+          "subject-7",
+          "subject-8",
+          "subject-9",
+          "subject-10",
+          "subject-11",
+          "subject-12",
+          "subject-13",
+          "subject-14",
+          "subject-15",
+          "subject-16",
+          "subject-17",
+          "subject-18",
+          "subject-19"
+        ],
+        "max_profile": "read_only",
+        "port": 8765
+      }
+    },
+    "remote-subject-unusual.json": {
+      "note": "Non-ASCII and bidi characters are allowed in a subject; only control characters aren't",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false,
+      "remote": {
+        "enabled": false,
+        "public_url": null,
+        "issuer": null,
+        "allowed_subjects": [
+          "\u00e9\u202e\ud83d\ude00 x"
+        ],
+        "max_profile": "read_only",
+        "port": 8765
+      }
     }
   },
   "invalid": {
@@ -807,16 +942,6 @@
         {
           "path": "account",
           "rule": "missing"
-        }
-      ]
-    },
-    "schema-version-2.json": {
-      "note": "A future format",
-      "kind": "schema",
-      "problems": [
-        {
-          "path": "schema_version",
-          "rule": "const"
         }
       ]
     },
@@ -1376,7 +1501,7 @@
         },
         {
           "path": "schema_version",
-          "rule": "const"
+          "rule": "enum"
         },
         {
           "path": "tools",
@@ -1385,6 +1510,364 @@
         {
           "path": "tools.create_draft",
           "rule": "type"
+        }
+      ]
+    },
+    "schema-version-3.json": {
+      "note": "A future format",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "schema_version",
+          "rule": "enum"
+        }
+      ]
+    },
+    "remote-version-1.json": {
+      "note": "A remote section needs schema_version 2",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "schema_version",
+          "rule": "version"
+        }
+      ]
+    },
+    "remote-not-object.json": {
+      "note": "remote must be a section",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote",
+          "rule": "type"
+        }
+      ]
+    },
+    "remote-unknown-key.json": {
+      "note": "A misspelled remote setting",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote",
+          "rule": "unknown_key"
+        }
+      ]
+    },
+    "remote-enabled-string.json": {
+      "note": "enabled is true or false",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.enabled",
+          "rule": "type"
+        }
+      ]
+    },
+    "remote-http.json": {
+      "note": "Plain http isn't allowed",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.public_url",
+          "rule": "url"
+        }
+      ]
+    },
+    "remote-userinfo.json": {
+      "note": "No user name or password in the address",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.public_url",
+          "rule": "url"
+        }
+      ]
+    },
+    "remote-query.json": {
+      "note": "No query",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.public_url",
+          "rule": "url"
+        }
+      ]
+    },
+    "remote-fragment.json": {
+      "note": "No fragment",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.public_url",
+          "rule": "url"
+        }
+      ]
+    },
+    "remote-url-newline.json": {
+      "note": "A trailing line break, which some regex engines let through",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.public_url",
+          "rule": "url"
+        }
+      ]
+    },
+    "remote-url-space.json": {
+      "note": "A space in the path",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.public_url",
+          "rule": "url"
+        }
+      ]
+    },
+    "remote-url-non-ascii.json": {
+      "note": "A letter outside A to Z in the host",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.public_url",
+          "rule": "url"
+        }
+      ]
+    },
+    "remote-url-port-zero.json": {
+      "note": "Port 0",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.public_url",
+          "rule": "url"
+        }
+      ]
+    },
+    "remote-url-port-65536.json": {
+      "note": "A port past 65535",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.public_url",
+          "rule": "url"
+        }
+      ]
+    },
+    "remote-url-port-six-digits.json": {
+      "note": "More than five port digits",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.public_url",
+          "rule": "url"
+        }
+      ]
+    },
+    "remote-url-host-dash.json": {
+      "note": "A host starting with a dash",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.public_url",
+          "rule": "url"
+        }
+      ]
+    },
+    "remote-url-no-host.json": {
+      "note": "No host",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.public_url",
+          "rule": "url"
+        }
+      ]
+    },
+    "remote-url-backslash.json": {
+      "note": "A backslash, which some URL parsers read as a slash",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.public_url",
+          "rule": "url"
+        }
+      ]
+    },
+    "remote-url-empty.json": {
+      "note": "An empty address",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.public_url",
+          "rule": "length"
+        }
+      ]
+    },
+    "remote-url-2049.json": {
+      "note": "One character too long",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.public_url",
+          "rule": "length"
+        }
+      ]
+    },
+    "remote-issuer-http.json": {
+      "note": "The issuer follows the same rules",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.issuer",
+          "rule": "url"
+        }
+      ]
+    },
+    "remote-both-urls.json": {
+      "note": "Both addresses wrong",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.public_url",
+          "rule": "url"
+        },
+        {
+          "path": "remote.issuer",
+          "rule": "url"
+        }
+      ]
+    },
+    "remote-url-skipped-on-type-error.json": {
+      "note": "The address check waits until the rest of remote is right",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.port",
+          "rule": "type"
+        }
+      ]
+    },
+    "remote-subject-tab.json": {
+      "note": "A control character in a subject",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.allowed_subjects.1",
+          "rule": "control_character"
+        }
+      ]
+    },
+    "remote-subject-del.json": {
+      "note": "DEL in a subject",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.allowed_subjects.0",
+          "rule": "control_character"
+        }
+      ]
+    },
+    "remote-subject-empty.json": {
+      "note": "An empty subject",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.allowed_subjects.0",
+          "rule": "length"
+        }
+      ]
+    },
+    "remote-subject-256.json": {
+      "note": "A subject one character too long",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.allowed_subjects.0",
+          "rule": "length"
+        }
+      ]
+    },
+    "remote-subject-number.json": {
+      "note": "A subject must be text",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.allowed_subjects.0",
+          "rule": "type"
+        }
+      ]
+    },
+    "remote-subjects-21.json": {
+      "note": "One subject too many",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.allowed_subjects",
+          "rule": "max_items"
+        }
+      ]
+    },
+    "remote-subject-duplicate.json": {
+      "note": "The same subject twice",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.allowed_subjects",
+          "rule": "unique"
+        }
+      ]
+    },
+    "remote-max-profile-custom.json": {
+      "note": "The remote ceiling can't be custom",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.max_profile",
+          "rule": "enum"
+        }
+      ]
+    },
+    "remote-port-1023.json": {
+      "note": "A port below 1024",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.port",
+          "rule": "range"
+        }
+      ]
+    },
+    "remote-port-65536.json": {
+      "note": "A port past 65535",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.port",
+          "rule": "range"
+        }
+      ]
+    },
+    "remote-port-float.json": {
+      "note": "A port written with a decimal point",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.port",
+          "rule": "type"
+        }
+      ]
+    },
+    "remote-bad-url-and-version-1.json": {
+      "note": "Two problems after the schema: the address, then the version",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "remote.issuer",
+          "rule": "url"
+        },
+        {
+          "path": "schema_version",
+          "rule": "version"
         }
       ]
     }

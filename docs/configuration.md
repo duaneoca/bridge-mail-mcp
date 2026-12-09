@@ -24,6 +24,8 @@ cd ~/bridge-mail-mcp/server
 | Block moves into a folder | `uv run bridge-mail-mcp settings block-folder "Folders/Receipts"` |
 | Unblock a folder | `uv run bridge-mail-mcp settings unblock-folder "Folders/Receipts"` |
 | Include subjects in the activity log | `uv run bridge-mail-mcp settings subjects on` |
+| Set up remote access (from 0.3.0) | `uv run bridge-mail-mcp settings remote ...`; see [remote access](remote.md#step-3-tell-bridge-mail-mcp-about-it) |
+| Turn remote access on or off | `uv run bridge-mail-mcp settings remote on` or `off` |
 | Pause everything | `uv run bridge-mail-mcp pause` |
 | Resume | `uv run bridge-mail-mcp resume` |
 
@@ -72,7 +74,7 @@ In the [menu bar app](app.md), choose **Pause** or **Resume** from the menu.
 | Setting | Default | What it does |
 |---|---|---|
 | `_about` | a note pointing to this page | A note for people reading the file. bridge-mail-mcp ignores it, so you can change it, as long as it stays text of up to 1,000 characters. JSON doesn't allow comments, so this is where the file explains itself. The `settings` commands and `pause` rewrite it each time they save. |
-| `schema_version` | `1` | Version of the settings format. Don't change it. From release 0.3.0 it becomes `2` when a `remote` section is added. |
+| `schema_version` | `1` | Version of the settings format: `1`, or `2` when the file has a `remote` section. A `remote` section in a version `1` file is a mistake. The `settings` commands set it for you. |
 | `kill_switch` | `false` | `true` pauses every tool. |
 | `profile` | `"read_only"` | `read_only`, `organize`, or `custom`. See [profiles](#profiles). |
 

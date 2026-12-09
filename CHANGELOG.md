@@ -7,6 +7,11 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Added
 
 - The plan for remote access in 0.3.0: a draft guide, [docs/remote.md](docs/remote.md), and the `remote` settings in [docs/configuration.md](docs/configuration.md#remote). Remote access itself isn't built yet.
+- A `remote` section in `settings.json` and the `settings remote` commands to fill it in: `url`, `issuer`, `allow-subject`, `disallow-subject`, `max-profile`, `port`, `on`, and `off`. `on` refuses until the address, issuer, and a subject are set. Nothing uses these settings until the remote server arrives later in 0.3.0. See [configuration](docs/configuration.md#remote).
+
+### Changed
+
+- `settings.json` can now be format 2. A file with a `remote` section must say `"schema_version": 2`; files without one stay at 1, so 0.2.0 tools keep reading them. A 0.2.0 server or app refuses a format 2 file, so update both before adding remote settings. The menu bar app keeps the `remote` section when it saves other changes.
 
 ## [0.2.0] - 2026-12-09
 
