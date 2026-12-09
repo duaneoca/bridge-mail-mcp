@@ -27,4 +27,4 @@ The owner wants cloud agents, which run while the Mac is unattended, to read mai
 - This reverses "no network listener" from the original spec, from M3 onward.
 - The threat model must cover the identity provider, the tunnel provider, and token theft.
 - The remote and auth code gets an independent security review before release.
-- Open for M3: pre-registered OAuth client or dynamic client registration.
+- Client registration was left open here and decided in `0016-oauth-client-registration.md`.
