@@ -7,7 +7,9 @@
 -- text of settings problems. Subjects only when activity.include_subjects is on.
 --
 -- The server runs this whole file in one transaction, so user_version is set
--- last and only together with the tables.
+-- last and only together with the tables. Format 2 added pin_ok and
+-- pin_checked_at; a server that opens a format 1 file adds them the same way.
+-- The app reads both formats.
 
 -- One row per tool call. The row is written before the tool runs and
 -- completed afterwards, so nothing happens that isn't logged.
@@ -47,7 +49,12 @@ CREATE TABLE IF NOT EXISTS heartbeat (
     profile TEXT,
     -- 1 or 0 from a TCP connect to Bridge's IMAP port (no login); NULL if no account is set up.
     bridge_reachable INTEGER CHECK (bridge_reachable IS NULL OR bridge_reachable IN (0, 1)),
-    bridge_checked_at TEXT
+    bridge_checked_at TEXT,
+    -- 1 if the last connection's certificate matched the pin, 0 if it didn't or
+    -- the pin is missing or unusable, NULL before any connection reached the
+    -- certificate or with no account. No connection is made to fill it in.
+    pin_ok INTEGER CHECK (pin_ok IS NULL OR pin_ok IN (0, 1)),
+    pin_checked_at TEXT
 ) STRICT;
 
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;

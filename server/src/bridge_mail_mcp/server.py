@@ -398,7 +398,9 @@ def main() -> int:
         _log.error("Every tool refuses until the activity log can be opened")
         _log.error("Details: %s", exc, extra=logs.FILE_ONLY)
     guard = Guard(store, log, paths.bridge_cert_path())
-    heartbeat = Heartbeat(log, store, transport=guard.context.transport)
+    heartbeat = Heartbeat(
+        log, store, transport=guard.context.transport, pin_path=paths.bridge_cert_path()
+    )
 
     def cleanup() -> None:
         heartbeat.stop()

@@ -13,6 +13,9 @@ The pin is the check (decision 0004):
 
 Reading the certificate never logs in and never sends a password. Only
 loopback addresses are contacted.
+
+`open_verified` remembers the result of its last pin check, for the
+heartbeat to report (decision 0013). It never connects just to find out.
 """
 
 import contextlib
@@ -26,6 +29,8 @@ import ssl
 import stat
 import threading
 from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, Literal
 
@@ -76,6 +81,32 @@ class PinMismatchError(TlsError):
         )
         self.expected = expected
         self.actual = actual
+
+
+@dataclass(frozen=True)
+class PinCheck:
+    """The result of the last time a connection's certificate was checked."""
+
+    pinned_sha256: bytes  # which pin it was checked against
+    ok: bool
+    at: datetime
+
+
+_last_check: PinCheck | None = None
+_last_check_lock = threading.Lock()
+
+
+def _record_check(pinned: bytes, *, ok: bool) -> None:
+    global _last_check  # noqa: PLW0603 - one result per process, read by the heartbeat
+    check = PinCheck(hashlib.sha256(pinned).digest(), ok, datetime.now(UTC))
+    with _last_check_lock:
+        _last_check = check
+
+
+def last_pin_check() -> PinCheck | None:
+    """The last pin check in this process, or None if no connection reached one."""
+    with _last_check_lock:
+        return _last_check
 
 
 def fingerprint(der: bytes) -> str:
@@ -257,7 +288,13 @@ def open_verified(
     """
     secure = _handshake(host, port, security, timeout, total)
     try:
-        verify_pin(_peer_certificate(secure), pinned)
+        der = _peer_certificate(secure)
+        try:
+            verify_pin(der, pinned)
+        except PinMismatchError:
+            _record_check(pinned, ok=False)
+            raise
+        _record_check(pinned, ok=True)
     except BaseException:
         secure.close()
         raise

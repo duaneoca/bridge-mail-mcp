@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 import socket
@@ -13,7 +14,7 @@ from typing import Any, cast
 
 import pytest
 
-from bridge_mail_mcp import __version__, activity, paths
+from bridge_mail_mcp import __version__, activity, paths, tls
 from bridge_mail_mcp.activity import (
     ActivityError,
     ActivityLog,
@@ -33,6 +34,7 @@ from bridge_mail_mcp.settings import (
     SettingsStore,
     save,
 )
+from tests.fakebridge import BridgeCertificate
 
 START = datetime(2026, 12, 7, 14, 3, 22, 125_000, tzinfo=UTC)
 ACCOUNT = Account("user@example.test", "127.0.0.1", 1143, "starttls")
@@ -187,7 +189,7 @@ def test_newer_format_is_refused(tmp_path: Path, clock: FakeClock) -> None:
     connection = sqlite3.connect(path)
     connection.execute("PRAGMA user_version = 99")
     connection.close()
-    with pytest.raises(ActivityError, match="format 99, expected 1"):
+    with pytest.raises(ActivityError, match=f"format 99, expected {activity.SCHEMA_VERSION}"):
         ActivityLog(path, clock=clock).open()
 
 
@@ -269,7 +271,7 @@ def test_schema_is_all_or_nothing(
     good = activity._schema_sql()
     monkeypatch.setattr(
         "bridge_mail_mcp.activity._schema_sql",
-        lambda: good.replace("PRAGMA user_version = 1;", "CREATE TABLE broken (;"),
+        lambda: good.replace("PRAGMA user_version = 2;", "CREATE TABLE broken (;"),
     )
     with pytest.raises(ActivityError, match="can't be opened"):
         ActivityLog(path, clock=clock).open()
@@ -1323,3 +1325,177 @@ def test_failed_first_open_is_retried_on_the_next_call(
     opened.begin_call(LOCAL_STDIO, "search", allowed=True, is_write=False)
     assert len(rows(opened)) == 1
     opened.close()
+
+
+# Format 2 (decision 0013)
+
+FORMAT_1_SQL = (Path(__file__).parent / "data" / "activity-format-1.sql").read_text("utf-8")
+
+
+def make_format_1(path: Path) -> None:
+    """A database as 0.1.0 made it, with a call and a heartbeat row in it."""
+    connection = sqlite3.connect(path)
+    connection.executescript(FORMAT_1_SQL)
+    connection.execute(
+        "INSERT INTO calls (started_at, transport, caller, tool, allowed, is_write) "
+        "VALUES ('2026-12-07T14:03:22.125Z', 'stdio', 'local', 'search', 1, 0)"
+    )
+    connection.execute(
+        "INSERT INTO heartbeat (pid, started_at, last_seen, version, transport, settings_state) "
+        "VALUES (1, 'a', 'b', '0.1.0', 'stdio', 'ok')"
+    )
+    connection.commit()
+    connection.close()
+
+
+def user_version(path: Path) -> int:
+    connection = sqlite3.connect(path)
+    try:
+        return int(connection.execute("PRAGMA user_version").fetchone()[0])
+    finally:
+        connection.close()
+
+
+def test_format_1_is_upgraded_and_keeps_its_rows(tmp_path: Path, clock: FakeClock) -> None:
+    path = tmp_path / "activity.db"
+    make_format_1(path)
+    opened = ActivityLog(path, clock=clock)
+    opened.open()
+    try:
+        assert len(rows(opened)) == 1
+        assert activity._table_shapes(opened._db()) == activity._expected_shapes()
+    finally:
+        opened.close()
+    assert user_version(path) == 2
+    assert list(tmp_path.glob("activity.db.damaged-*")) == []
+
+
+def test_format_1_shapes_match_the_old_schema() -> None:
+    reference = sqlite3.connect(":memory:")
+    try:
+        reference.executescript(FORMAT_1_SQL)
+        assert activity._table_shapes(reference) == activity._format_1_shapes()
+    finally:
+        reference.close()
+
+
+def test_failed_upgrade_leaves_format_1(
+    tmp_path: Path, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "activity.db"
+    make_format_1(path)
+    monkeypatch.setattr(
+        activity, "_FORMAT_2_COLUMNS", (("pin_ok", "INTEGER"), ("pin_checked_at", "BROKEN ("))
+    )
+    with pytest.raises(ActivityError, match="can't be opened"):
+        ActivityLog(path, clock=clock).open()
+    assert user_version(path) == 1
+    connection = sqlite3.connect(path)
+    try:
+        columns = [row[1] for row in connection.execute("PRAGMA table_info(heartbeat)")]
+    finally:
+        connection.close()
+    assert "pin_ok" not in columns
+
+
+def test_format_1_with_other_tables_is_set_aside(tmp_path: Path, clock: FakeClock) -> None:
+    path = tmp_path / "activity.db"
+    connection = sqlite3.connect(path)
+    connection.executescript(FORMAT_1_SQL.replace("bridge_checked_at TEXT", "extra TEXT"))
+    connection.close()
+    opened = ActivityLog(path, clock=clock)
+    opened.open()
+    opened.close()
+    assert len(list(tmp_path.glob("activity.db.damaged-*"))) == 1
+    assert user_version(path) == 2
+
+
+def test_pin_columns_are_written(log: ActivityLog) -> None:
+    beat = HeartbeatRow(1, "a", "0.2.0", "stdio", "ok", "read_only", True, "b", False, "c")
+    log.write_heartbeat(beat)
+    log.write_heartbeat(replace(beat, pin_ok=True, pin_checked_at="d"))
+    [row] = rows(log, "heartbeat")
+    assert (row["pin_ok"], row["pin_checked_at"]) == (1, "d")
+    log.write_heartbeat(replace(beat, pin_ok=None, pin_checked_at=None))
+    [row] = rows(log, "heartbeat")
+    assert (row["pin_ok"], row["pin_checked_at"]) == (None, None)
+
+
+class PinChecks:
+    def __init__(self) -> None:
+        self.last: tls.PinCheck | None = None
+
+    def __call__(self) -> tls.PinCheck | None:
+        return self.last
+
+
+def pin_row(log: ActivityLog) -> tuple[object, object]:
+    [row] = rows(log, "heartbeat")
+    return row["pin_ok"], row["pin_checked_at"]
+
+
+def test_pin_status_follows_the_last_check_against_the_saved_pin(
+    log: ActivityLog,
+    clock: FakeClock,
+    tmp_path: Path,
+    bridge_cert: BridgeCertificate,
+    other_cert: BridgeCertificate,
+) -> None:
+    settings_file = tmp_path / "settings.json"
+    save(settings_file, replace(DEFAULT_SETTINGS, account=ACCOUNT))
+    pin = tmp_path / "pin" / "bridge-cert.pem"
+    checks = PinChecks()
+    heartbeat, _, _ = make_heartbeat(log, settings_file, pin_path=pin, pin_checks=checks)
+
+    heartbeat.tick()  # no pin saved: a failure, without connecting
+    assert pin_row(log) == (0, timestamp(clock()))
+
+    tls.save_pin(pin, bridge_cert.der)
+    heartbeat.tick()  # pinned, but no connection has checked it yet
+    assert pin_row(log) == (None, None)
+
+    at = START - timedelta(minutes=1)
+    checks.last = tls.PinCheck(hashlib.sha256(bridge_cert.der).digest(), True, at)
+    heartbeat.tick()
+    assert pin_row(log) == (1, timestamp(at))
+
+    checks.last = tls.PinCheck(hashlib.sha256(bridge_cert.der).digest(), False, at)
+    heartbeat.tick()
+    assert pin_row(log) == (0, timestamp(at))
+
+    tls.save_pin(pin, other_cert.der)  # the user repinned: the old result no longer counts
+    heartbeat.tick()
+    assert pin_row(log) == (None, None)
+
+    pin.write_bytes(b"not a certificate")
+    heartbeat.tick()
+    assert pin_row(log) == (0, timestamp(clock()))
+
+
+def test_pin_status_is_empty_without_account_pin_path_or_valid_settings(
+    log: ActivityLog, tmp_path: Path
+) -> None:
+    settings_file = tmp_path / "settings.json"
+    pin = tmp_path / "missing.pem"
+    save(settings_file, DEFAULT_SETTINGS)
+    heartbeat, _, _ = make_heartbeat(log, settings_file, pin_path=pin)
+    heartbeat.tick()
+    assert pin_row(log) == (None, None)
+    settings_file.write_text("{oops", encoding="utf-8")
+    heartbeat.tick()
+    assert pin_row(log) == (None, None)
+    save(settings_file, replace(DEFAULT_SETTINGS, account=ACCOUNT))
+    heartbeat.pin_path = None
+    heartbeat.tick()
+    assert pin_row(log) == (None, None)
+
+
+def test_format_2_with_other_tables_is_set_aside(tmp_path: Path, clock: FakeClock) -> None:
+    path = tmp_path / "activity.db"
+    connection = sqlite3.connect(path)
+    connection.executescript(activity._schema_sql().replace("pin_checked_at TEXT", "extra TEXT"))
+    connection.close()
+    opened = ActivityLog(path, clock=clock)
+    opened.open()
+    opened.close()
+    assert len(list(tmp_path.glob("activity.db.damaged-*"))) == 1

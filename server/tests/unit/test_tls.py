@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import os
 import ssl
 import stat
@@ -328,3 +329,23 @@ def test_lines_split_across_chunks() -> None:
     assert reader.line() == b"* OK hi"
     assert reader.line() == b"bmm1 OK"
     assert reader.buffer == b""
+
+
+def test_open_verified_remembers_its_last_pin_check(
+    bridge_cert: BridgeCertificate, other_cert: BridgeCertificate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tls, "_last_check", None)
+    with pytest.raises(tls.BridgeUnreachableError):
+        tls.open_verified("127.0.0.1", 9, "ssl", bridge_cert.der, timeout=0.5)
+    assert tls.last_pin_check() is None  # never reached the certificate
+    with FakeBridge(bridge_cert, "ssl") as bridge:
+        tls.open_verified(bridge.host, bridge.port, "ssl", bridge_cert.der).close()
+        good = tls.last_pin_check()
+        assert good is not None
+        assert (good.pinned_sha256, good.ok) == (hashlib.sha256(bridge_cert.der).digest(), True)
+        with pytest.raises(tls.PinMismatchError):
+            tls.open_verified(bridge.host, bridge.port, "ssl", other_cert.der)
+        bad = tls.last_pin_check()
+        assert bad is not None
+        assert (bad.pinned_sha256, bad.ok) == (hashlib.sha256(other_cert.der).digest(), False)
+        assert bad.at >= good.at

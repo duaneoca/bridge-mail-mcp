@@ -15,6 +15,7 @@ Rules:
   three damaged copies are kept.
 """
 
+import hashlib
 import ipaddress
 import logging
 import os
@@ -31,11 +32,11 @@ from importlib import resources
 from pathlib import Path
 from typing import Final, Literal
 
-from bridge_mail_mcp import __version__, logs, paths, policy
+from bridge_mail_mcp import __version__, logs, paths, policy, tls
 from bridge_mail_mcp.context import CallContext, Transport
 from bridge_mail_mcp.settings import LoadedSettings, SettingsStore
 
-SCHEMA_VERSION: Final = 1
+SCHEMA_VERSION: Final = 2
 RETENTION_DAYS: Final = 30
 MAX_CALL_ROWS: Final = 100_000
 DAMAGED_COPIES_KEPT: Final = 3
@@ -208,11 +209,37 @@ def _wrong_version(version: int) -> ActivityError:
     )
 
 
+# Format 2 added these heartbeat columns (decision 0013).
+_FORMAT_2_COLUMNS: Final = (
+    ("pin_ok", "INTEGER CHECK (pin_ok IS NULL OR pin_ok IN (0, 1))"),
+    ("pin_checked_at", "TEXT"),
+)
+
+
+def _format_1_shapes() -> dict[str, list[tuple[object, ...]]]:
+    shapes = dict(_expected_shapes())
+    added = {name for name, _ in _FORMAT_2_COLUMNS}
+    shapes["heartbeat"] = [column for column in shapes["heartbeat"] if column[0] not in added]
+    return shapes
+
+
+def _upgrade_from_format_1(connection: sqlite3.Connection) -> None:
+    """Add the format 2 columns. Runs inside _apply_schema's transaction, so a
+    crash part way leaves format 1."""
+    if _table_shapes(connection) != _format_1_shapes():
+        raise _DamagedError("its tables aren't the expected ones")
+    for name, definition in _FORMAT_2_COLUMNS:
+        connection.execute(f"ALTER TABLE heartbeat ADD COLUMN {name} {definition}")
+    connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+
 def _create_or_check(connection: sqlite3.Connection) -> None:
     version = connection.execute("PRAGMA user_version").fetchone()[0]
     if version == 0:
         for statement in _statements(_schema_sql()):
             connection.execute(statement)
+    elif version == 1:
+        _upgrade_from_format_1(connection)
     elif version != SCHEMA_VERSION:
         raise _wrong_version(version)
     if _table_shapes(connection) != _expected_shapes():
@@ -535,14 +562,16 @@ class ActivityLog:
         with self._lock:
             self._db().execute(
                 "INSERT INTO heartbeat (pid, started_at, last_seen, version, transport, "
-                "settings_state, profile, bridge_reachable, bridge_checked_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "settings_state, profile, bridge_reachable, bridge_checked_at, pin_ok, "
+                "pin_checked_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT (pid) DO UPDATE SET started_at = excluded.started_at, "
                 "last_seen = excluded.last_seen, "
                 "version = excluded.version, transport = excluded.transport, "
                 "settings_state = excluded.settings_state, profile = excluded.profile, "
                 "bridge_reachable = excluded.bridge_reachable, "
-                "bridge_checked_at = excluded.bridge_checked_at",
+                "bridge_checked_at = excluded.bridge_checked_at, "
+                "pin_ok = excluded.pin_ok, pin_checked_at = excluded.pin_checked_at",
                 (
                     beat.pid,
                     beat.started_at,
@@ -553,6 +582,8 @@ class ActivityLog:
                     beat.profile,
                     None if beat.bridge_reachable is None else int(beat.bridge_reachable),
                     beat.bridge_checked_at,
+                    None if beat.pin_ok is None else int(beat.pin_ok),
+                    beat.pin_checked_at,
                 ),
             )
 
@@ -592,6 +623,8 @@ class HeartbeatRow:
     profile: str | None
     bridge_reachable: bool | None
     bridge_checked_at: str | None
+    pin_ok: bool | None = None
+    pin_checked_at: str | None = None
 
 
 def settings_state(loaded: LoadedSettings) -> SettingsState:
@@ -622,6 +655,7 @@ def bridge_reachable(host: str, port: int, timeout: float = BRIDGE_CONNECT_TIMEO
 
 
 Probe = Callable[[str, int], bool]
+PinChecks = Callable[[], tls.PinCheck | None]
 ToolsChanged = Callable[[frozenset[str]], None]
 
 
@@ -633,6 +667,12 @@ class Heartbeat:
     heartbeat thread, so the server can send `tools/list_changed`. When what
     the settings file means changes (valid, paused, missing, invalid), that
     goes to server.log. Old calls are pruned once a day.
+
+    The certificate status comes from the last real connection's pin check
+    (`tls.last_pin_check`), counted only if it was against the pin saved now,
+    so a repin shows as not checked yet. A pin file that is missing or
+    unusable shows as a failure straight away. Reading the pin is a local file
+    read; nothing connects to Bridge to find out.
     """
 
     log: ActivityLog
@@ -640,6 +680,8 @@ class Heartbeat:
     transport: Transport
     on_tools_changed: ToolsChanged | None = None
     probe: Probe = bridge_reachable
+    pin_path: Path | None = None
+    pin_checks: PinChecks = tls.last_pin_check
     interval: float = HEARTBEAT_SECONDS
     bridge_interval: float = BRIDGE_CHECK_SECONDS
     prune_interval: float = PRUNE_SECONDS
@@ -697,6 +739,7 @@ class Heartbeat:
         self._report_settings(state, loaded.problem)
         self._report_tools(policy.allowed_tools(loaded.settings))
         self._check_bridge(loaded, now)
+        pin_ok, pin_checked_at = self._pin_status(loaded, now)
         self._prune_if_due()
         if self._stop.is_set():
             return  # stop() removes the row; don't put it back
@@ -710,6 +753,8 @@ class Heartbeat:
                 profile=None if loaded.settings.locked else loaded.settings.profile,
                 bridge_reachable=self._bridge,
                 bridge_checked_at=timestamp(self._bridge_checked) if self._bridge_checked else None,
+                pin_ok=pin_ok,
+                pin_checked_at=pin_checked_at,
             )
         )
 
@@ -755,6 +800,18 @@ class Heartbeat:
         ):
             self._bridge = self.probe(account.imap_host, account.imap_port)
             self._bridge_checked, self._bridge_checked_at = now, elapsed
+
+    def _pin_status(self, loaded: LoadedSettings, now: datetime) -> tuple[bool | None, str | None]:
+        if self.pin_path is None or loaded.settings.account is None or loaded.settings.locked:
+            return None, None
+        try:
+            pinned = tls.load_pin(self.pin_path)
+        except tls.TlsError:
+            return False, timestamp(now)
+        last = self.pin_checks()
+        if last is None or last.pinned_sha256 != hashlib.sha256(pinned).digest():
+            return None, None
+        return last.ok, timestamp(last.at)
 
     def _prune_if_due(self) -> None:
         elapsed = self.monotonic()
