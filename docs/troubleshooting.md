@@ -592,3 +592,91 @@ cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp client-config
 ### The assistant still sees tools I turned off
 
 Some apps only refresh the tool list when they restart. The server still refuses those tools when they're called. Restart your AI app to update the list.
+
+## Menu bar app
+
+These are the messages the [menu bar app](app.md) shows. When the app shows a message that the server or a command also gives, such as "Can't reach Proton Mail Bridge", the fix is in the section for that message above.
+
+### No AI app is running bridge-mail-mcp
+
+The app found no running server. Your AI app starts bridge-mail-mcp when it opens and stops it when it quits, so this is normal while the AI app is closed.
+
+- Open your AI app. The line turns green within a few seconds.
+- If the AI app is open, quit it completely and open it again.
+- If it stays red, the AI app may not have bridge-mail-mcp in its settings, or can't start it. See [the assistant doesn't see any mail tools](#the-assistant-doesnt-see-any-mail-tools).
+
+### Bridge's certificate didn't match the last time the server connected
+
+The server connected to Bridge and the certificate wasn't the one you trusted, or the pinned certificate was missing or couldn't be used. The server didn't send your password. Run the health check to see which:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp check
+```
+
+Then follow the fix for the line marked `FIX`. Usually that is [Bridge's certificate changed](#bridges-certificate-changed).
+
+### Settings can't be changed here until bridge-mail-mcp is set up
+
+There's no settings file yet, and the app never creates one. Run setup in Terminal, which creates a read-only settings file:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
+```
+
+### The settings file has a problem, so the app won't change it
+
+The settings file has a mistake. The app leaves a broken file alone so it can't make it worse. Every tool refuses until it's fixed. See [the settings file has a problem](#bridge-mail-mcps-settings-file-has-a-problem-so-every-tool-refuses-until-its-fixed) for how to find and fix the mistake.
+
+### Another program is changing the settings. Try again in a moment
+
+A `settings` command or another copy of the app was saving the settings at the same moment, and it didn't finish within 5 seconds. Nothing was changed. Try again. If it keeps happening, quit any other copy of the app and any `bridge-mail-mcp` command still running in Terminal.
+
+### Couldn't save the settings
+
+The app couldn't write the settings file, so nothing changed. The message gives the reason, such as a full disk. Free some disk space, or check that you own the settings folder:
+
+```bash
+ls -ld ~/Library/Application\ Support/BridgeMailMCP
+```
+
+The first column should start with `drwx` and the owner should be you.
+
+### The settings folder isn't safe to use
+
+The settings folder is a link to somewhere else, belongs to another user, or other users can change it. The app won't save settings there. Check it with the command above. If it's a link, or the owner isn't you, move it aside and run setup again:
+
+```bash
+mv ~/Library/Application\ Support/BridgeMailMCP ~/Library/Application\ Support/BridgeMailMCP.old && cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
+```
+
+### That folder is already blocked, Enter a folder name, Folder names can be at most 512 characters, or You can block at most 200 folders
+
+The blocked folder you entered wasn't added. Check the name against the folder list in Proton Mail, or remove a blocked folder you no longer need.
+
+### The activity log can't be read
+
+The app couldn't open `activity.db`, so the Activity list is empty and the status can't tell whether a server is running. The message gives the reason:
+
+- **It's a link, or belongs to another user.** The server refuses such a file too, so every tool refuses. Remove it; the server starts a new one on its next call:
+
+  ```bash
+  rm ~/Library/Application\ Support/BridgeMailMCP/activity.db
+  ```
+
+- **It's damaged.** The server sets a damaged log aside and starts a new one the next time it starts. Quit and reopen your AI app.
+
+### The activity log was made by a newer version of bridge-mail-mcp
+
+The server was updated and the app wasn't. Update the app with steps 4 and 5 of [install the menu bar app](install.md#optional-install-the-menu-bar-app).
+
+### No activity yet
+
+The assistant hasn't used any tools since the activity log was started, or no server has ever run. This isn't an error.
+
+### Couldn't turn Open at Login on or off
+
+macOS didn't accept the change. Open **System Settings > General > Login Items & Extensions** and turn bridge-mail-mcp on or off there.
+
+### You can't use this version of the application with this version of macOS
+
+The app needs macOS 15 or later. Update macOS, or use the server without the app; the `settings` commands do everything the app's Permissions section does.

@@ -27,13 +27,15 @@ cd ~/bridge-mail-mcp/server
 | Pause everything | `uv run bridge-mail-mcp pause` |
 | Resume | `uv run bridge-mail-mcp resume` |
 
+If you installed the [menu bar app](app.md), its **Permissions** section changes the same settings: profile, tool switches, blocked folders, pause, and subjects. It checks each change the same way the commands do and never saves a broken file. The app and the commands can be used side by side; each waits for the other to finish saving.
+
 You can also edit the file in a plain text editor. If you use TextEdit, turn off **Smart Quotes** in **Edit > Substitutions** first, because curly quotes break the file. If the **Format** menu shows **Make Plain Text**, choose it.
 
 ## If the file is missing or broken
 
 bridge-mail-mcp **fails closed**. If the settings file is missing, can't be read, or has any mistake in it, **every tool refuses**, so the assistant gets no mail at all, and the server logs the reason. Nothing in a broken file is trusted, not even settings that look correct. The assistant is told the settings have a problem, and `uv run bridge-mail-mcp settings show` lists what's wrong, with the line number or setting name for each problem. See [troubleshooting](troubleshooting.md#bridge-mail-mcps-settings-file-has-a-problem-so-every-tool-refuses-until-its-fixed) for how to read it.
 
-The settings commands won't edit a broken file, so they can't make it worse. The exception is `pause`: it saves a copy of the broken file (named `settings.json.invalid-` plus the date and time) and then replaces it with a new, paused, read-only file. It keeps your `account` section if that section on its own is correct, so you don't have to run setup again. It resets everything else to the defaults (read-only profile, no tool switches, no blocked folders, subjects off) and tells you so. Copy any settings you want back from the saved copy, or set them again with the `settings` commands, then run `resume`. `pause` works with a broken file as long as the settings folder can be written to. If it can't save the copy, it changes nothing and tells you why.
+The settings commands and the menu bar app won't edit a broken file, so they can't make it worse. The exception is `pause`: it saves a copy of the broken file (named `settings.json.invalid-` plus the date and time) and then replaces it with a new, paused, read-only file. It keeps your `account` section if that section on its own is correct, so you don't have to run setup again. It resets everything else to the defaults (read-only profile, no tool switches, no blocked folders, subjects off) and tells you so. Copy any settings you want back from the saved copy, or set them again with the `settings` commands, then run `resume`. `pause` works with a broken file as long as the settings folder can be written to. If it can't save the copy, it changes nothing and tells you why.
 
 The file must be strict JSON: no duplicate settings, `true` and `false` rather than `1` and `0`, whole numbers without quotes or a decimal point (`1143`, not `"1143"` or `1143.0`), and no settings that aren't listed on this page.
 
@@ -60,6 +62,8 @@ cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp pause
 ```bash
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp resume
 ```
+
+In the [menu bar app](app.md), choose **Pause** or **Resume** from the menu.
 
 ## Every setting
 
@@ -149,8 +153,8 @@ Trash and Spam are always blocked, whether or not they're listed. You can't unbl
 
 | File | What it is |
 |---|---|
-| `activity.db` | Log of every tool call and whether it was allowed, plus a heartbeat from each running server. Never contains message bodies. Entries older than 30 days are removed automatically, and only the newest 100,000 are kept. |
-| `.activity.db.lock`, `logs/.server.log.lock` | Empty files that let several servers share the logs safely. Leave them alone. |
+| `activity.db` | Log of every tool call and whether it was allowed, plus a heartbeat from each running server with whether Bridge answers and whether its certificate matched. The menu bar app reads it. Never contains message bodies. Entries older than 30 days are removed automatically, and only the newest 100,000 are kept. |
+| `.activity.db.lock`, `logs/.server.log.lock`, `.settings.lock` | Empty files that let several servers share the logs, and the commands and the menu bar app take turns saving settings. Leave them alone. |
 | `bridge-cert.pem` | Bridge's pinned certificate, saved by `setup` |
 | `logs/server.log` | Diagnostic log, including why the settings file was rejected. Never contains your password or message bodies. Kept to about 4 MB: when it reaches 1 MB it's renamed `server.log.1`, and the three newest old copies are kept. |
 

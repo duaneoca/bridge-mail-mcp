@@ -1,6 +1,6 @@
 # Architecture
 
-Status: milestone 1 sections are current. The menu bar app (M2) and remote access (M3) sections describe the plan and are completed in those milestones.
+Status: milestone 1 sections are current. The menu bar app (M2) section is being built in M2. The remote access (M3) section describes the plan and is completed in M3.
 
 ## Processes
 
@@ -68,6 +68,33 @@ See SPEC section 3. The schemas in `shared/` are the contract between the Python
 ## Dependencies
 
 The `mcp` package brings HTTP libraries (starlette, uvicorn, httpx) with it. In M1 the server must never import or start the HTTP transport; only stdio exists until M3.
+
+## Menu bar app (M2)
+
+Planned in this milestone; this section is completed as it is built. See SPEC section 8 and decisions 0011 to 0014.
+
+```text
+  BridgeMailMCP.app (SwiftUI, macOS 15+, not sandboxed)
+  +-------------------------------------------+
+  | UI: MenuBarExtra and window               |
+  +-------------------------------------------+
+  | BridgeMailCore (framework, no UI)         |
+  |  StrictJSON, SettingsValidator,           |---- read, lock, atomic write ---> settings.json
+  |  SettingsStore                            |
+  |  ActivityReader (SQLite, read-only)       |<--- read every 1 s ------------- activity.db
+  |  StatusModel (pure)                       |
+  +-------------------------------------------+
+```
+
+| Part | Responsibility |
+|---|---|
+| `StrictJSON` | Parses `settings.json` with the server's rules: 64 KB, strict UTF-8, no duplicate keys, no `NaN` or `Infinity`, depth 8, integers kept as written so `1143.0` is caught |
+| `SettingsValidator` | The checks in `shared/settings.schema.json`, by hand, with the same plain-language problems as Python. Kept in step by `shared/settings-vectors/` |
+| `SettingsStore` | Loads (fail closed: missing or invalid), and saves under `.settings.lock` with a temp file, fsync, mode 0600, and rename. Refuses to edit a missing or invalid file and never creates one |
+| `ActivityReader` | Opens `activity.db` read-only, checks it isn't a link or another user's file, reads formats 1 and 2 in short transactions, follows a replaced file by inode, escapes and caps all text |
+| `StatusModel` | Turns heartbeat rows, settings state, recent refusals, and the time into green, yellow, or red with reasons. No I/O, so every case is a unit test |
+
+The app's only writes are to `settings.json`. In M2 it has no Keychain, IMAP, SMTP, or MCP client config code (decision 0014); those arrive, for Keychain and client config only, in M4.
 
 ## Remote access (M3)
 
