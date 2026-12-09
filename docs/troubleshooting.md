@@ -726,7 +726,7 @@ The server was updated and the app wasn't. Download the app from the same releas
 
 ### A call was refused in the last 5 minutes
 
-This is a notice, not a fault: the icon is yellow because the server refused a tool call recently, so nothing was changed by that call. Open the window's **Activity** tab and turn on **Show only refusals** to see which call and why. The reason is in plain words, such as "Moving to Trash or Spam is disabled". If the refusal is one you expect, there's nothing to do; the icon goes back to green 5 minutes after the last refusal. If the assistant needs that tool, change its permission under **Permissions**.
+This is a notice, not a fault: the icon is yellow because the server refused a tool call recently, so nothing was changed by that call. Open the window's **Activity** tab and turn on **Show only refusals** to see which call and why. The reason is in plain words, such as "Moving to Trash or Spam is disabled". If the refusal is one you expect, there's nothing to do. Five minutes after the last refusal it stops counting, and the icon shows whatever else is true: green, or still yellow if, for example, the profile is Read only. If the assistant needs that tool, change its permission under **Permissions**.
 
 ### The activity list may be missing the newest calls
 
