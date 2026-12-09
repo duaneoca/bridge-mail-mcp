@@ -220,6 +220,33 @@ def test_pause_works_on_invalid_file_and_keeps_a_backup(data_home: Path) -> None
     assert backups[0].read_text(encoding="utf-8") == broken
 
 
+def test_pause_replaces_a_file_with_a_lone_surrogate(data_home: Path) -> None:
+    data_home.mkdir(parents=True)
+    account: dict[str, Any] = {
+        "bridge_user": "user@example.test",
+        "imap_host": "127.0.0.1",
+        "imap_port": 1143,
+        "imap_security": "starttls",
+        "keychain_service": "bridge_mail_mcp",
+    }
+    broken = json.dumps(
+        {
+            "schema_version": 1,
+            "kill_switch": False,
+            "profile": "organize",
+            "_about": "\ud800",
+            "account": account,
+        }
+    )
+    paths.settings_path().write_text(broken, encoding="utf-8")
+    code, out = run("pause")
+    assert code == EXIT_OK
+    assert "Kept the account section from it (user@example.test, port 1143)" in out
+    loaded = load(paths.settings_path())
+    assert loaded.valid
+    assert loaded.settings.kill_switch is True
+
+
 @pytest.mark.usefixtures("existing_settings")
 def test_save_failure_is_reported(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

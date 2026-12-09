@@ -49,6 +49,15 @@ _MAX_PROBLEM_CHARS: Final = 200
 RESERVED_TOOLS: Final = frozenset({"download_attachment"})
 _KEYCHAIN_SERVICE: Final = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 _CONTROL_CHARACTER: Final = re.compile(r"[\x00-\x1f\x7f]")
+# JSON can spell half of a UTF-16 pair as an escape such as \ud800. Python
+# keeps it as a lone surrogate, which isn't a real character: it can't be
+# encoded as UTF-8, and the Swift app can't hold it. Treated like bytes that
+# aren't UTF-8, so the file is invalid.
+_SURROGATE: Final = re.compile("[\ud800-\udfff]")
+LONE_SURROGATE_PROBLEM: Final = (
+    "the settings file has a \\u escape for half of a character pair "
+    "(\\ud800 to \\udfff on its own), which isn't text"
+)
 
 
 @dataclass(frozen=True)
@@ -296,10 +305,31 @@ def _where(error: Any) -> str:
     return ".".join(str(part) for part in error.absolute_path)
 
 
+def has_lone_surrogate(document: Any) -> bool:
+    """Whether any name or text in the document holds half of a UTF-16 pair.
+
+    Iterative, like nesting_depth, so a deep document can't overflow the stack.
+    """
+    pending: list[Any] = [document]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str):
+            if _SURROGATE.search(value):
+                return True
+        elif isinstance(value, Mapping):
+            pending.extend(value.keys())
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+    return False
+
+
 def validation_problems(document: Any) -> list[str]:
     """Every reason the document is invalid, in plain language. Empty if valid."""
     if nesting_depth(document) > MAX_NESTING:
         return ["the settings file is nested too deeply"]
+    if has_lone_surrogate(document):
+        return [LONE_SURROGATE_PROBLEM]
     errors = sorted(_VALIDATOR.iter_errors(document), key=_path_order)
     problems: list[str] = []
     seen: set[str] = set()
@@ -334,6 +364,11 @@ def validation_problem(document: Any) -> str | None:
 
 def _account_problem(raw: Any) -> bool:
     if nesting_depth(raw) > MAX_NESTING:
+        return True
+    # A locked file's account is kept only so pause can save it again. One
+    # holding a lone surrogate anywhere couldn't be saved, so it isn't kept,
+    # whatever the schema allows in each field.
+    if has_lone_surrogate(raw):
         return True
     if any(True for _ in _ACCOUNT_VALIDATOR.iter_errors(raw)):
         return True

@@ -197,6 +197,7 @@ Settings file is invalid, so every tool refuses until it's fixed.
 
 - If you edited the file by hand, open it in a plain text editor and look for curly quotes, a missing or extra comma, a number written with quotes or a decimal point, or a misspelled setting name. See [configuration](configuration.md).
 - If the problem is in the `account` section, run `uv run bridge-mail-mcp setup` again to rewrite it.
+- If it says the file has a `\u` escape for half of a character pair, search the file for `\ud8`, `\ud9`, `\uda`, `\udb`, `\udc`, `\udd`, `\ude`, and `\udf`. Each one must be part of a pair (such as `\ud83d\udceb`, one emoji). Delete any that stands alone, or type the character itself instead of the escape.
 - The `settings` commands can't repair a broken file. They refuse to change it, so they can't make it worse.
 - To start over from a clean file, run `uv run bridge-mail-mcp pause`. It saves a copy of the broken file and writes a new, paused, read-only file that keeps a correct `account` section. Everything else goes back to the defaults, including blocked folders, and `pause` lists what it reset. Copy back what you want from the saved copy or set it again with the `settings` commands, then run `uv run bridge-mail-mcp resume`.
 

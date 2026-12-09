@@ -12,6 +12,7 @@ from bridge_mail_mcp.settings import (
     ABOUT,
     DEFAULT_SETTINGS,
     LOCK_FILE_NAME,
+    LONE_SURROGATE_PROBLEM,
     MAX_MESSAGE_CHARS,
     MAX_NESTING,
     MAX_PROBLEMS_SHOWN,
@@ -23,6 +24,7 @@ from bridge_mail_mcp.settings import (
     SettingsStore,
     _plain_error,
     from_document,
+    has_lone_surrogate,
     load,
     nesting_depth,
     parse_json,
@@ -701,3 +703,59 @@ def test_list_positions_sort_as_numbers() -> None:
 def test_huge_number_gets_a_plain_message() -> None:
     with pytest.raises(ValueError, match=r"^a number in the file is far too long$"):
         parse_json('{"imap_port": ' + "9" * 5000 + "}")
+
+
+# Lone surrogates: half of a UTF-16 pair written as a \u escape isn't text.
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        full_document(_about="note \ud800"),
+        full_document(**{"\udc00x": 1}),
+        full_document(move={"blocked_folders": ["Folders/\udbff"]}),
+        full_document(account={**ACCOUNT, "bridge_user": "user\ud800@example.test"}),
+    ],
+    ids=["value", "key", "list-item", "account"],
+)
+def test_lone_surrogate_escape_locks(tmp_path: Path, document: dict[str, Any]) -> None:
+    path = write_json(tmp_path / "settings.json", document)
+    assert "\\ud" in path.read_text()  # json.dumps writes it as an escape
+    loaded = load(path)
+    assert loaded.problem == LONE_SURROGATE_PROBLEM
+    assert loaded.settings.locked == "invalid"
+
+
+def test_paired_surrogate_escape_is_one_character(tmp_path: Path) -> None:
+    path = write(
+        tmp_path / "settings.json",
+        '{"schema_version": 1, "kill_switch": false, "profile": "read_only",'
+        ' "_about": "\\ud83d\\udceb"}',
+    )
+    assert load(path).valid
+
+
+def test_lone_surrogate_elsewhere_keeps_a_valid_account(tmp_path: Path) -> None:
+    path = write_json(tmp_path / "settings.json", full_document(_about="\ud800"))
+    assert load(path).settings.account == Account(**ACCOUNT)
+
+
+def test_lone_surrogate_in_bridge_user_drops_the_account(tmp_path: Path) -> None:
+    account = {**ACCOUNT, "bridge_user": "user\ud800@example.test"}
+    path = write_json(tmp_path / "settings.json", full_document(account=account))
+    assert load(path).settings.account is None
+
+
+def test_save_refuses_a_lone_surrogate(tmp_path: Path) -> None:
+    account = Account("user\ud800@example.test", "127.0.0.1", 1143, "starttls")
+    with pytest.raises(SettingsError, match="half of a character pair"):
+        save(tmp_path / "settings.json", Settings(account=account))
+    assert not (tmp_path / "settings.json").exists()
+
+
+def test_has_lone_surrogate_walks_deep_documents_without_recursion() -> None:
+    deep: Any = "\udfff"
+    for _ in range(50000):
+        deep = [deep]
+    assert has_lone_surrogate(deep)
+    assert not has_lone_surrogate({"a": [1, True, None, {"b": "\U0001f4eb"}]})

@@ -416,6 +416,15 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": false
+    },
+    "surrogate-pair-escape.json": {
+      "note": "A correct pair of escapes is one character",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false
     }
   },
   "invalid": {
@@ -662,6 +671,30 @@
     "order-constant-inside-duplicate.json": {
       "note": "NaN is met before the section with the duplicate closes",
       "kind": "constant"
+    },
+    "lone-surrogate-value.json": {
+      "note": "A high surrogate on its own",
+      "kind": "lone_surrogate"
+    },
+    "lone-surrogate-low.json": {
+      "note": "A low surrogate on its own",
+      "kind": "lone_surrogate"
+    },
+    "lone-surrogate-reversed-pair.json": {
+      "note": "A pair in the wrong order is two lone halves",
+      "kind": "lone_surrogate"
+    },
+    "lone-surrogate-key.json": {
+      "note": "In a setting name, so it wins over the unknown setting",
+      "kind": "lone_surrogate"
+    },
+    "lone-surrogate-bridge-user.json": {
+      "note": "In bridge_user",
+      "kind": "lone_surrogate"
+    },
+    "order-too-deep-then-lone-surrogate.json": {
+      "note": "Nesting is checked before lone surrogates",
+      "kind": "too_deep"
     },
     "top-array.json": {
       "note": "The file must be one object",

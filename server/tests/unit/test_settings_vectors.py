@@ -59,6 +59,7 @@ def _kind(problem: str) -> str:
         ("isn't UTF-8", "not_utf8"),
         ("nested too deeply", "too_deep"),
         ("is not allowed", "constant"),
+        ("half of a character pair", "lone_surrogate"),
         ("far too long", "number_too_long"),
         ("appears more than once", "duplicate_key"),
         ("isn't valid JSON: line", "syntax"),
