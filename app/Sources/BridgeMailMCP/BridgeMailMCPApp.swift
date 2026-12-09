@@ -4,7 +4,14 @@ import SwiftUI
 
 @main
 struct BridgeMailMCPApp: App {
-    @State private var model = AppModel()
+    @State private var model: AppModel
+
+    init() {
+        let model = AppModel()
+        _model = State(initialValue: model)
+        // Started here, not from a view, so it runs whether or not any view appears.
+        model.start()
+    }
 
     var body: some Scene {
         MenuBarExtra {
@@ -14,8 +21,6 @@ struct BridgeMailMCPApp: App {
                 .accessibilityLabel(
                     model.hasRead ? model.status.accessibilityLabel : "bridge-mail-mcp: checking"
                 )
-                // The label is always shown, so its task runs for the app's whole life.
-                .task { await model.run() }
         }
 
         Window(AppInfo.displayName, id: AppInfo.mainWindowID) {
@@ -73,29 +78,30 @@ enum Alerts {
 struct MenuContent: View {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
-    @State private var opensAtLogin = LoginItem.isEnabled
 
     var body: some View {
         Text(verbatim: model.hasRead ? model.status.summary : "Checking...")
         Divider()
-        if case .valid(let settings) = model.settings {
-            Button(settings.killSwitch ? "Resume" : "Pause") {
-                let pause = !settings.killSwitch
-                Alerts.saving { await model.setPaused(pause) }
-            }
-            .disabled(model.isSaving)
+        // Shown for a missing or broken file too: Pause then explains why it
+        // can't save and gives the Terminal command that always works.
+        let paused = model.settings.isPaused
+        Button(paused ? "Resume" : "Pause") {
+            Alerts.saving { await model.setPaused(!paused) }
         }
+        .disabled(model.isSaving || !model.hasRead)
         Button("Open \(AppInfo.displayName)") {
             openWindow(id: AppInfo.mainWindowID)
             NSApplication.shared.activate()
         }
-        Toggle("Open at Login", isOn: $opensAtLogin)
-            .onChange(of: opensAtLogin) { _, wanted in
-                if let message = LoginItem.set(wanted) {
-                    opensAtLogin = LoginItem.isEnabled
-                    Alerts.show(message)
-                }
-            }
+        // Read from macOS each time the menu is drawn, so a change made in
+        // System Settings shows here too.
+        Toggle(
+            "Open at Login",
+            isOn: Binding(
+                get: { LoginItem.isEnabled },
+                set: { wanted in
+                    if let message = LoginItem.set(wanted) { Alerts.show(message) }
+                }))
         Divider()
         Button("Quit") {
             NSApplication.shared.terminate(nil)

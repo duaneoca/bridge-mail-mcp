@@ -91,7 +91,8 @@ private struct PermissionsForm: View {
                 LabeledContent("Trash and Spam") {
                     Text("Always blocked").foregroundStyle(.secondary)
                 }
-                ForEach(settings.blockedFolders, id: \.self) { folder in
+                // By position: Swift treats some differently written names as equal.
+                ForEach(Array(settings.blockedFolders.enumerated()), id: \.offset) { _, folder in
                     LabeledContent {
                         Button("Remove") {
                             Alerts.saving { await model.unblock(folder) }

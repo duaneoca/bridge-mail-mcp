@@ -18,7 +18,7 @@ The icon in the menu bar is a small envelope. Its color tells you the overall st
 
 Red wins over yellow: if anything is red, the icon is red. The app checks every second, so the icon catches up within a few seconds of any change. With VoiceOver, the icon reads its meaning in words.
 
-Click the icon for a menu with a one-line status, **Pause** or **Resume**, **Open bridge-mail-mcp**, **Open at Login**, and **Quit**.
+Click the icon for a menu with a one-line status, **Pause** or **Resume**, **Open bridge-mail-mcp**, **Open at Login**, and **Quit**. If the settings file is missing or has a problem, **Pause** says why it can't save and gives the command that pauses from Terminal.
 
 ## Status
 

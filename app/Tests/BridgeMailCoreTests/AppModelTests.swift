@@ -71,6 +71,30 @@ struct AppModelTests {
         #expect(!resume.contains(AppModel.pauseCommand))
     }
 
+    @Test func anOlderReadNeverReplacesANewerOne() async throws {
+        let folder = try TempFolder()
+        try folder.write(Self.readOnly)
+        let model = Self.model(folder)
+        // Start a read, save while it runs, and let both finish in either order.
+        async let slow: Void = model.refresh()
+        let saved = await model.change { $0.profile = .organize }
+        await slow
+        #expect(saved == nil)
+        await model.refresh()
+        #expect(model.settings.validSettings?.profile == .organize)
+    }
+
+    @Test func startRunsTheLoopOnce() async throws {
+        let folder = try TempFolder()
+        let model = Self.model(folder)
+        model.start()
+        model.start()
+        for _ in 0..<50 where !model.hasRead {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(model.hasRead)
+    }
+
     @Test func aMissingFileIsNeverCreated() async throws {
         let folder = try TempFolder()
         let model = Self.model(folder)

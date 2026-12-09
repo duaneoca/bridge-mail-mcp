@@ -20,6 +20,10 @@ public final class AppModel {
     public var isSaving: Bool { savesInProgress > 0 }
 
     private var savesInProgress = 0
+    /// Reads are numbered, so one that finishes after a newer one is dropped.
+    private var readsStarted = 0
+    private var readsApplied = 0
+    private var loop: Task<Void, Never>?
     private let reader: ActivityReader
     private let store: SettingsStore
     private let clock: @Sendable () -> Date
@@ -40,23 +44,32 @@ public final class AppModel {
 
     /// Read both files once and update everything shown.
     public func refresh() async {
+        readsStarted += 1
+        let number = readsStarted
         let request = feed.request(now: clock())
         let reader = reader
         let store = store
         let (read, loaded) = await Task.detached {
             (reader.read(request), store.load())
         }.value
+        // A save's refresh can overtake the loop's: never show the older file.
+        guard number > readsApplied else { return }
+        readsApplied = number
         feed.apply(read)
         settings = loaded
         status = StatusModel.evaluate(feed: feed, settings: loaded, now: clock())
         hasRead = true
     }
 
-    /// Refresh every second until the calling task is cancelled.
-    public func run() async {
-        while !Task.isCancelled {
-            await refresh()
-            try? await Task.sleep(for: .seconds(1))
+    /// Start refreshing every second, once. Further calls do nothing.
+    public func start() {
+        guard loop == nil else { return }
+        loop = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.refresh()
+                try? await Task.sleep(for: .seconds(1))
+            }
         }
     }
 

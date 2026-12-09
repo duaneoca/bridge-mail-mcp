@@ -37,6 +37,12 @@ public enum LoadedSettings: Equatable, Sendable {
     /// The file exists but can't be used, so every tool refuses.
     case invalid(SettingsProblem)
 
+    /// Whether the file is valid with the kill switch on.
+    public var isPaused: Bool {
+        if case .valid(let settings) = self { return settings.killSwitch }
+        return false
+    }
+
     /// The text the server gives for a missing file.
     public static let missingMessage =
         "the settings file doesn't exist yet. Run: bridge-mail-mcp setup"

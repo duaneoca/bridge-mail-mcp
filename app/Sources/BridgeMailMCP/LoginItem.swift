@@ -3,7 +3,11 @@ import ServiceManagement
 /// Open at Login, through macOS's login items. Off until the user turns it on.
 @MainActor
 enum LoginItem {
-    static var isEnabled: Bool { SMAppService.mainApp.status == .enabled }
+    /// On, including when macOS is waiting for the user to approve it.
+    static var isEnabled: Bool {
+        let status = SMAppService.mainApp.status
+        return status == .enabled || status == .requiresApproval
+    }
 
     /// Turns it on or off. Returns what to tell the user if macOS refused.
     static func set(_ enabled: Bool) -> String? {
