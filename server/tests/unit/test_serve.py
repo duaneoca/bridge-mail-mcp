@@ -86,8 +86,11 @@ def test_sigterm_stops_serve_while_stdin_is_open(tmp_path: Path) -> None:
     try:
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:  # wait for the first heartbeat row
-            if (home / "activity.db").exists() and rows(home, "SELECT pid FROM heartbeat"):
-                break
+            try:
+                if (home / "activity.db").exists() and rows(home, "SELECT pid FROM heartbeat"):
+                    break
+            except sqlite3.OperationalError:
+                pass  # the file exists before the server has created its tables
             time.sleep(0.1)
         assert rows(home, "SELECT pid FROM heartbeat") == [(process.pid,)]
         process.send_signal(signal.SIGTERM)
