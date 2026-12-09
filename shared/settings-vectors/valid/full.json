@@ -1,0 +1,28 @@
+{
+  "_about": "Settings for bridge-mail-mcp. Every setting is explained at https://github.com/duaneoca/bridge-mail-mcp/blob/main/docs/configuration.md Edit with care: if this file has any mistake, every tool refuses until it is fixed. To change settings safely, use: bridge-mail-mcp settings",
+  "schema_version": 1,
+  "kill_switch": false,
+  "profile": "read_only",
+  "tools": {
+    "create_draft": false,
+    "move_message": false,
+    "set_flags": false,
+    "download_attachment": false
+  },
+  "account": {
+    "bridge_user": "user@example.com",
+    "imap_host": "127.0.0.1",
+    "imap_port": 1143,
+    "imap_security": "starttls",
+    "keychain_service": "bridge_mail_mcp"
+  },
+  "move": {
+    "blocked_folders": []
+  },
+  "activity": {
+    "include_subjects": false
+  },
+  "attachments": {
+    "download_dir": "~/Downloads/BridgeMailMCP"
+  }
+}
