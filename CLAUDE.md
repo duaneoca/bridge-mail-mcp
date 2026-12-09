@@ -82,7 +82,7 @@ docker compose -f server/tests/docker-compose.yml up -d
 (cd server && uv run pytest -m integration)
 
 # Swift app (from the repo root)
-cd app && xcodegen generate && xcodebuild -scheme BridgeMailMCP -destination 'platform=macOS' test
+cd app && xcodegen generate && xcodebuild -scheme BridgeMailMCP -destination 'platform=macOS' test && xcrun swift-format lint --strict --recursive Sources Tests
 ```
 
 ## How to work in this repo

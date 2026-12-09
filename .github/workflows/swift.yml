@@ -1,0 +1,105 @@
+name: swift
+
+# Not filtered by path: this job is a required check on main, and a required
+# check that never runs would block PRs that don't touch the app.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swift-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: app
+
+env:
+  # Pinned. To update: change both lines, taking the checksum from the
+  # release's own digest (gh release view <tag> -R yonaskolb/XcodeGen --json assets).
+  XCODEGEN_VERSION: "2.49.0"
+  XCODEGEN_SHA256: "ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53"
+  # Pinned. The runner image lists its Xcode versions; a missing one fails the job.
+  XCODE_APP: /Applications/Xcode_27.2.app
+  # Warnings are errors here, not in project.yml, so a newer Xcode's new
+  # warnings never stop someone building from the install guide.
+  STRICT: SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES
+
+jobs:
+  app:
+    # GitHub-hosted macOS image with Xcode 27 (actions/runner-images issue 15397).
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: No local signing override is committed
+        # Config/Signing.xcconfig includes Local.xcconfig, which can change any
+        # build setting. It is gitignored, but git add -f gets past that.
+        run: |
+          if git ls-files --error-unmatch Config/Local.xcconfig >/dev/null 2>&1; then
+            echo "app/Config/Local.xcconfig is committed. It is for local use only; remove it."
+            exit 1
+          fi
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s "$XCODE_APP"
+          xcodebuild -version
+
+      - name: Install XcodeGen (pinned, checksum verified)
+        run: |
+          dir="$RUNNER_TEMP/xcodegen"
+          mkdir -p "$dir"
+          curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "$dir/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "${XCODEGEN_SHA256}  $dir/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$dir/xcodegen.zip" -d "$dir"
+          echo "$dir/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - run: xcodegen --version
+      - run: xcodegen generate
+
+      - name: Lint
+        run: xcrun swift-format lint --strict --recursive Sources Tests
+
+      - name: Test
+        # $STRICT is unquoted on purpose: it holds two build settings.
+        run: xcodebuild -scheme BridgeMailMCP -destination 'platform=macOS' test $STRICT
+
+      # The same command as docs/install.md, so the install guide stays true,
+      # plus warnings as errors.
+      - name: Release build
+        run: xcodebuild -scheme BridgeMailMCP -configuration Release -derivedDataPath build build $STRICT
+
+      - name: The release build launches
+        # Catches signing and linking problems that only show at launch, such as
+        # the hardened runtime refusing a library.
+        run: |
+          app=build/Build/Products/Release/BridgeMailMCP.app
+          codesign --verify --strict "$app"
+          # Hardened runtime on, and no entitlements at all (an entitlement such
+          # as disable-library-validation would weaken it).
+          codesign -d --verbose=4 "$app" 2>&1 | grep -E '^CodeDirectory .*flags=.*\bruntime\b'
+          entitlements=$(codesign -d --entitlements - --xml "$app" 2>/dev/null || true)
+          if [ -n "$entitlements" ]; then
+            echo "The app has entitlements; none are expected:"
+            echo "$entitlements"
+            exit 1
+          fi
+          "$app/Contents/MacOS/BridgeMailMCP" &
+          pid=$!
+          sleep 10
+          if ! kill -0 "$pid" 2>/dev/null; then
+            wait "$pid" || true
+            echo "The app exited within 10 seconds of launch."
+            exit 1
+          fi
+          kill "$pid"

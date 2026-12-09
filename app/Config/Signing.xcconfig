@@ -1,0 +1,13 @@
+// Code signing for every target.
+//
+// The default is ad-hoc signing ("-"), which needs no Apple account and runs
+// on the Mac that built it. To sign with your own team, copy
+// Local.xcconfig.example to Local.xcconfig in this folder and fill in your
+// team ID. Local.xcconfig is gitignored.
+
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = -
+DEVELOPMENT_TEAM =
+PROVISIONING_PROFILE_SPECIFIER =
+
+#include? "Local.xcconfig"

@@ -78,7 +78,7 @@ Planned in this milestone; this section is completed as it is built. See SPEC se
   +-------------------------------------------+
   | UI: MenuBarExtra and window               |
   +-------------------------------------------+
-  | BridgeMailCore (framework, no UI)         |
+  | BridgeMailCore (static framework, no UI)  |
   |  StrictJSON, SettingsValidator,           |---- read, lock, atomic write ---> settings.json
   |  SettingsStore                            |
   |  ActivityReader (SQLite, read-only)       |<--- read every 1 s ------------- activity.db
@@ -93,6 +93,8 @@ Planned in this milestone; this section is completed as it is built. See SPEC se
 | `SettingsStore` | Loads (fail closed: missing or invalid), and saves under `.settings.lock` with a temp file, fsync, mode 0600, and rename. Refuses to edit a missing or invalid file and never creates one |
 | `ActivityReader` | Opens `activity.db` read-only, checks it isn't a link or another user's file, reads formats 1 and 2 in short transactions, follows a replaced file by inode, escapes and caps all text |
 | `StatusModel` | Turns heartbeat rows, settings state, recent refusals, and the time into green, yellow, or red with reasons. No I/O, so every case is a unit test |
+
+`BridgeMailCore` is a static framework linked into the app binary. A dynamic one would be refused at launch: the hardened runtime loads only libraries signed by the app's own team, and the default ad-hoc signature has no team. The UI target stays thin; anything worth testing goes in the core, which `BridgeMailCoreTests` tests without starting the app.
 
 The app's only writes are to `settings.json`. In M2 it has no Keychain, IMAP, SMTP, or MCP client config code (decision 0014); those arrive, for Keychain and client config only, in M4.
 
