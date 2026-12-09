@@ -51,7 +51,7 @@ Changes save at once and apply to the assistant's next tool call. You don't need
 - **Profile.** **Read only** (the default), **Organize** (also drafts, moves, and flags), or **Custom**. See [profiles](configuration.md#profiles).
 - **Tools.** Under Custom, one switch each for `create_draft`, `move_message`, and `set_flags`. The read tools are always on.
 - **Blocked folders.** Folders the assistant may not move mail into, as Bridge names them (for example `Folders/Receipts`). Blocking a folder also blocks every folder inside it. Trash and Spam are listed as always blocked and can't be removed.
-- **Pause.** Makes every tool refuse, including `get_permissions`, until you resume. The same as `bridge-mail-mcp pause`.
+- **Pause.** Makes every tool refuse, including `get_permissions`, until you resume. The same as `bridge-mail-mcp pause` for a working settings file. If the file has a problem, every tool already refuses, and only the `pause` command can replace the broken file.
 - **Log subjects.** Adds message subjects to the activity log. Off by default, because any program running as you can read the log.
 
 The app saves your change the same careful way the `settings` commands do: it checks the result first, so it never writes a broken file, and it waits for any other program that is changing the settings at the same moment.

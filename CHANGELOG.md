@@ -8,10 +8,6 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 - Documentation for the menu bar app coming in 0.2.0: [docs/app.md](docs/app.md), a section in the install guide for building it, its messages in troubleshooting, and what it can and can't do in the threat model. The app needs macOS 15 or later.
 
-### Changed
-
-- Planned for 0.2.0: each server's heartbeat in `activity.db` will also record whether Bridge's certificate matched the last time it connected, so the menu bar app can show it. The activity log moves to format 2; update the server before or together with the app.
-
 ## [0.1.0] - 2026-12-08
 
 ### Added

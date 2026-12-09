@@ -178,7 +178,7 @@ It should list your Proton folders and labels. Then try:
 
 ## Optional: install the menu bar app
 
-The [menu bar app](app.md) shows status and activity, and lets you change permissions without Terminal. It needs macOS 15 or later. In this release you build it yourself, which needs Apple's Xcode (a free download of several GB) and Homebrew. If you'd rather not, skip this section; the server works the same without the app.
+The [menu bar app](app.md) shows status and activity, and lets you change permissions without Terminal. It arrives in release 0.2.0; until then, your download has no `app` folder and these steps don't work yet. It needs macOS 15 or later. In this release you build it yourself, which needs Apple's Xcode (a free download of several GB) and Homebrew. If you'd rather not, skip this section; the server works the same without the app.
 
 1. Install [Xcode](https://apps.apple.com/app/xcode/id497799835) from the App Store and open it once to finish installing.
 2. Point the command line tools at Xcode. Terminal asks for your Mac password:
@@ -199,10 +199,10 @@ The [menu bar app](app.md) shows status and activity, and lets you change permis
    cd ~/bridge-mail-mcp/app && xcodegen generate && xcodebuild -scheme BridgeMailMCP -configuration Release -derivedDataPath build build
    ```
 
-5. Copy it to Applications and open it:
+5. Copy it to Applications, replacing any older copy, and open it:
 
    ```bash
-   cp -R ~/bridge-mail-mcp/app/build/Build/Products/Release/BridgeMailMCP.app /Applications/ && open /Applications/BridgeMailMCP.app
+   rm -rf /Applications/BridgeMailMCP.app && cp -R ~/bridge-mail-mcp/app/build/Build/Products/Release/BridgeMailMCP.app /Applications/ && open /Applications/BridgeMailMCP.app
    ```
 
 An envelope appears in the menu bar. Click it to check that everything is green or yellow.

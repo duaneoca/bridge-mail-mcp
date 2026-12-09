@@ -70,7 +70,7 @@ Bridge runs on your Mac and listens only on this computer. bridge-mail-mcp conne
 
 ## The menu bar app
 
-The [menu bar app](app.md) is optional and isn't part of how the assistant reaches your mail. The server enforces every rule whether or not the app is running.
+The [menu bar app](app.md) arrives in release 0.2.0. It is optional and isn't part of how the assistant reaches your mail. The server enforces every rule whether or not the app is running.
 
 - It never connects to Bridge and never reads or stores your Bridge password.
 - Its only change to your Mac is saving `settings.json` when you change a permission, with the same checks the `settings` commands use. It won't change a missing or broken settings file.

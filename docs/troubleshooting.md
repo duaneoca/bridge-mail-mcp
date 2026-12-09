@@ -595,7 +595,7 @@ Some apps only refresh the tool list when they restart. The server still refuses
 
 ## Menu bar app
 
-These are the messages the [menu bar app](app.md) shows. When the app shows a message that the server or a command also gives, such as "Can't reach Proton Mail Bridge", the fix is in the section for that message above.
+These are the messages the [menu bar app](app.md) shows, from release 0.2.0. When the app shows a message that the server or a command also gives, such as "Can't reach Proton Mail Bridge", the fix is in the section for that message above.
 
 ### No AI app is running bridge-mail-mcp
 
@@ -643,7 +643,15 @@ The first column should start with `drwx` and the owner should be you.
 
 ### The settings folder isn't safe to use
 
-The settings folder is a link to somewhere else, belongs to another user, or other users can change it. The app won't save settings there. Check it with the command above. If it's a link, or the owner isn't you, move it aside and run setup again:
+The settings folder is a link to somewhere else, belongs to another user, or other users can change it. The app won't save settings there. Check it with the command above.
+
+If it's yours but other users can change it, make it private:
+
+```bash
+chmod 700 ~/Library/Application\ Support/BridgeMailMCP
+```
+
+If it's a link, or the owner isn't you, move it aside and run setup again. This starts over: setup asks for your Bridge details and certificate again, and your other settings go back to the defaults.
 
 ```bash
 mv ~/Library/Application\ Support/BridgeMailMCP ~/Library/Application\ Support/BridgeMailMCP.old && cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
@@ -660,7 +668,7 @@ The app couldn't open `activity.db`, so the Activity list is empty and the statu
 - **It's a link, or belongs to another user.** The server refuses such a file too, so every tool refuses. Remove it; the server starts a new one on its next call:
 
   ```bash
-  rm ~/Library/Application\ Support/BridgeMailMCP/activity.db
+  cd ~/Library/Application\ Support/BridgeMailMCP && rm -f activity.db activity.db-wal activity.db-shm
   ```
 
 - **It's damaged.** The server sets a damaged log aside and starts a new one the next time it starts. Quit and reopen your AI app.

@@ -27,7 +27,7 @@ cd ~/bridge-mail-mcp/server
 | Pause everything | `uv run bridge-mail-mcp pause` |
 | Resume | `uv run bridge-mail-mcp resume` |
 
-If you installed the [menu bar app](app.md), its **Permissions** section changes the same settings: profile, tool switches, blocked folders, pause, and subjects. It checks each change the same way the commands do and never saves a broken file. The app and the commands can be used side by side; each waits for the other to finish saving.
+From release 0.2.0, if you installed the [menu bar app](app.md), its **Permissions** section changes the same settings: profile, tool switches, blocked folders, pause, and subjects. It checks each change the same way the commands do and never saves a broken file. The app and the commands can be used side by side; each waits for the other to finish saving.
 
 You can also edit the file in a plain text editor. If you use TextEdit, turn off **Smart Quotes** in **Edit > Substitutions** first, because curly quotes break the file. If the **Format** menu shows **Make Plain Text**, choose it.
 
