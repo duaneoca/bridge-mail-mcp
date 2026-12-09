@@ -13,6 +13,13 @@ Coverage gates, enforced in CI (coverage is opt-in locally, so partial runs aren
 - 100% branch coverage on `settings.py` and `policy.py` (since step 3), `activity.py` (since step 4), `tls.py`, `keychain.py`, and `setup_flow.py` (since step 5), and `server.py`, the guard and MCP layer (since step 8). These are measured by the unit tests alone.
 - 90% coverage overall, measured on the unit and integration runs combined (the `coverage` job), because the IMAP code is mostly exercised against GreenMail
 
+### Swift tests (`app/Tests/BridgeMailCoreTests/`)
+
+Swift Testing, run by `xcodebuild test` in the `swift` workflow. They test `BridgeMailCore` without starting the app.
+
+- Settings parser: syntax errors at the line and column Python reports, `NaN` and `Infinity`, integers over 4,300 digits, nesting far past the limit without overflowing the stack, surrogate pairs, and duplicate names compared by code point (`StrictJSONTests.swift`)
+- Settings file and store: missing and unreadable files, never creating a file, leaving an invalid file alone, mode 0600, no temp file left behind, refusing a change that breaks a rule or throws, waiting for and then giving up on another writer's lock, and refusing a linked or shared folder and a linked lock file (`SettingsStoreTests.swift`)
+
 ### Integration tests (`server/tests/integration/`, marker `integration`)
 
 GreenMail in Docker with Trash, Spam, Drafts, and synthetic fixture messages. Covers every tool and every rejection path:
@@ -41,7 +48,8 @@ These protect the hard rules in CLAUDE.md. A failure here blocks a merge with no
 | The IMAP wrapper exposes no method that deletes, expunges, or sets `\Deleted`; a source scan finds `EXPUNGE` and `\Deleted` only in rejection lists | 1 |
 | Property-based (Hypothesis): random bytes, random JSON, plausible but wrong documents, and truncated files make every tool refuse, never enable an unshipped tool, and a valid `kill_switch: true` refuses everything. Valid documents with zero or one mutation are judged by a hand-written validity check (not the code under test): only those it calls valid may allow any tool, and the test asserts both kinds occur (`tests/security/test_settings_fail_closed.py`) | 5 |
 | Hostile nesting inside otherwise valid JSON locks the server, and `pause` and `settings show` still work | 5 |
-| Shared settings vectors: every file in `shared/settings-vectors/` gets the verdict `expected.json` records, with the same kind of problem and the same location (line and column, duplicate lines, or setting paths and rules), and every file has an entry. The Swift app runs the same files, so the two settings readers can't drift apart (`tests/unit/test_settings_vectors.py`, decision 0012) | 5 |
+| Shared settings vectors: every file in `shared/settings-vectors/` gets the verdict `expected.json` records, with the same kind of problem and the same location (line and column, duplicate lines, or setting paths and rules), and every file has an entry. The Swift app runs the same files, so the two settings readers can't drift apart (`tests/unit/test_settings_vectors.py`, `app/Tests/BridgeMailCoreTests/SettingsVectorTests.swift`, decision 0012) | 5 |
+| The server accepts what the app writes: in the `swift` workflow, the Swift tests save settings with unusual text (accents written two ways, emoji, quotes, tabs, bidi controls), and the server must read each file as valid and as exactly the bytes it would write itself. The app's message for every invalid vector must be the server's, word for word. The step fails if the app wrote nothing (`server/tests/unit/test_swift_written_settings.py`, skipped without `BRIDGE_MAIL_MCP_SWIFT_OUTPUT`) | 4, 5 |
 | A missing or invalid settings file makes every tool refuse, and never serves the last good settings. `LoadedSettings` can't be built with a problem and no lock | 5, 6 |
 | No settings command except `pause` creates a file, so none can unlock a missing-file server | 5 |
 | The guard logs the settings problem to `server.log` only, once per problem, never in a tool result, because it can echo file content. An unexpected error in the policy check, the opener, the tool, the summary, the JSON encoding, or the settings read for the tool list returns a fixed sentence, logs only the error's type and frames, and still completes a begun row; a lone surrogate in a result doesn't stop the server; client-chosen tool names never reach `server.log`; `mark_as_read` values other than true and false are refused (`tests/unit/test_server.py`) | 5, 9 |

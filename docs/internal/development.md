@@ -118,6 +118,18 @@ To fail on warnings the way CI does, add the two settings at the end:
 (cd app && xcodebuild -scheme BridgeMailMCP -destination 'platform=macOS' test SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES)
 ```
 
+To also check that the server accepts the settings the app writes, as CI does, have the tests write their files to a folder, then run the server's check on it:
+
+```bash
+(cd app && TEST_RUNNER_BRIDGE_MAIL_MCP_SWIFT_OUTPUT=/tmp/bridge-mail-mcp-swift xcodebuild -scheme BridgeMailMCP -destination 'platform=macOS' test)
+```
+
+```bash
+(cd server && BRIDGE_MAIL_MCP_SWIFT_OUTPUT=/tmp/bridge-mail-mcp-swift uv run pytest tests/unit/test_swift_written_settings.py)
+```
+
+The settings code in `app/Sources/BridgeMailCore/Settings/` copies the server's rules, messages, and file format exactly. Change a rule on both sides in one PR, with a vector in `shared/settings-vectors/` that pins it.
+
 Check formatting the way CI does. `swift-format` comes with Xcode:
 
 ```bash
