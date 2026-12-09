@@ -181,7 +181,7 @@ It should list your Proton folders and labels. Then try:
 The [menu bar app](app.md) shows status and activity, and lets you change permissions without Terminal. It needs macOS 15 or later, and arrives in release 0.2.0; until then, the releases page has no app to download. If you'd rather not use it, skip this section; the server works the same without the app.
 
 1. Open the [latest release](https://github.com/duaneoca/bridge-mail-mcp/releases/latest) and download `BridgeMailMCP-` followed by the version number and `.zip`, under **Assets**.
-2. Open your Downloads folder and double-click the zip. Finder unzips it to `BridgeMailMCP.app`.
+2. Open your Downloads folder and double-click the zip. Finder unzips it to `BridgeMailMCP.app`. If Downloads already has `BridgeMailMCP.app` and no zip, your browser unzipped it for you; go on to step 3.
 3. Drag `BridgeMailMCP.app` into your Applications folder. If Finder asks, choose **Replace**.
 4. Open Applications and double-click `BridgeMailMCP.app`. The first time, macOS says it was downloaded from the internet and asks whether to open it. Choose **Open**.
 
@@ -189,7 +189,7 @@ An envelope appears in the menu bar. Click it to check that everything is green 
 
 The app is signed by the project's developer and checked by Apple (notarized), so macOS opens it without security warnings. If you see a different warning, such as "damaged" or "can't be opened", don't work around it: see [troubleshooting](troubleshooting.md#bridgemailmcp-is-damaged-and-cant-be-opened).
 
-To check the download yourself, compare its fingerprint with the SHA-256 in the release notes:
+To check the download yourself, compare its fingerprint with the SHA-256 in the release notes. If your browser already unzipped it, the zip is in the Trash; download it again to check it.
 
 ```bash
 shasum -a 256 ~/Downloads/BridgeMailMCP-*.zip

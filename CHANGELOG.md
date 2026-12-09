@@ -6,7 +6,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
-- Documentation for the menu bar app coming in 0.2.0: [docs/app.md](docs/app.md), a section in the install guide for building it, its messages in troubleshooting, and what it can and can't do in the threat model. The app needs macOS 15 or later.
+- Documentation for the menu bar app coming in 0.2.0: [docs/app.md](docs/app.md), a section in the install guide for installing it, its messages in troubleshooting, and what it can and can't do in the threat model. The app needs macOS 15 or later.
 - The menu bar app will be a download, signed with the project's Developer ID and notarized by Apple, so it opens without security warnings and needs no Xcode. The install guide's app section now describes the download; building from source moves to the development guide. `scripts/release-app.sh` builds, signs, notarizes, and zips it for each release.
 - The menu bar app's project in `app/`: a placeholder app with a menu bar icon that opens an empty window, built with XcodeGen and checked in CI. It builds from source with the development guide's commands and signs ad hoc unless you add your own team.
 

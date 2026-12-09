@@ -14,16 +14,19 @@
 #
 # Optional:
 #   BRIDGE_MAIL_MCP_NOTARY_PROFILE   keychain profile name (default: bridge-mail-mcp-notary)
-#   BRIDGE_MAIL_MCP_ALLOW_DIRTY=1    build from a checkout with uncommitted changes (never for a release)
+#   BRIDGE_MAIL_MCP_TRIAL=1          a trial run: allows an untagged or uncommitted checkout,
+#                                    and names the output -trial so it can't pass for a release
 #
 # Output, in app/build/release/:
 #   BridgeMailMCP-<version>.zip         the stapled app, zipped with ditto
 #   BridgeMailMCP-<version>.zip.sha256  its SHA-256, for the release notes
+# (BridgeMailMCP-<version>-trial.zip for a trial run)
 
 set -euo pipefail
 
 team_id="${BRIDGE_MAIL_MCP_TEAM_ID:-}"
 profile="${BRIDGE_MAIL_MCP_NOTARY_PROFILE:-bridge-mail-mcp-notary}"
+trial="${BRIDGE_MAIL_MCP_TRIAL:-}"
 
 fail() {
     echo "release-app: $*" >&2
@@ -44,22 +47,29 @@ esac
 command -v xcodegen >/dev/null || fail "xcodegen isn't installed. Run: brew install xcodegen"
 xcrun --find notarytool >/dev/null 2>&1 || fail "notarytool isn't available. Select Xcode with: sudo xcode-select -s /Applications/Xcode.app"
 
-if [ "${BRIDGE_MAIL_MCP_ALLOW_DIRTY:-}" != "1" ] && [ -n "$(git -C "$repo_root" status --porcelain)" ]; then
-    fail "the checkout has uncommitted changes. Release builds come from a clean checkout of the tag."
+if [ "$trial" != "1" ] && [ -n "$(git -C "$repo_root" status --porcelain)" ]; then
+    fail "the checkout has uncommitted changes. Release builds come from a clean checkout of the tag. For a trial run, set BRIDGE_MAIL_MCP_TRIAL=1."
 fi
 
 identity="Developer ID Application"
-if ! security find-identity -v -p codesigning | grep -F "$identity" | grep -qF "($team_id)"; then
+identities="$(security find-identity -v -p codesigning)"
+if ! grep -F "$identity" <<<"$identities" | grep -F "($team_id)" >/dev/null; then
     fail "no valid \"$identity\" certificate for team $team_id in the keychain. See docs/internal/releasing.md."
 fi
 
 version="$(sed -n 's/^ *MARKETING_VERSION: *"\([0-9.]*\)".*/\1/p' "$app_dir/project.yml")"
 [ -n "$version" ] || fail "couldn't read MARKETING_VERSION from app/project.yml."
 
-tag="$(git -C "$repo_root" describe --tags --exact-match 2>/dev/null || true)"
-if [ "$tag" != "v$version" ]; then
-    echo "release-app: warning: HEAD is not tagged v$version (tag: ${tag:-none}). Fine for a trial run, not for a release." >&2
+# A release zip must come from exactly the tagged source. Several tags can
+# point at one commit, so look for this version's tag among them.
+if ! git -C "$repo_root" tag --points-at HEAD | grep -qx "v$version"; then
+    if [ "$trial" != "1" ]; then
+        fail "HEAD isn't tagged v$version. Check out the release tag, or set BRIDGE_MAIL_MCP_TRIAL=1 for a trial run."
+    fi
+    echo "release-app: trial run: HEAD isn't tagged v$version, so the output is named -trial." >&2
 fi
+suffix=""
+[ "$trial" = "1" ] && suffix="-trial"
 
 echo "Building BridgeMailMCP $version for team $team_id"
 rm -rf "$out_dir" "$derived"
@@ -87,30 +97,39 @@ app="$derived/Build/Products/Release/BridgeMailMCP.app"
 
 # Check the signature before sending anything to Apple.
 codesign --verify --strict --deep "$app" || fail "the signature doesn't verify."
+# Here-strings, not echo | grep -q: under pipefail, grep -q stopping early can
+# give echo a SIGPIPE and fail a check that matched.
 details="$(codesign -dvvv "$app" 2>&1)"
-echo "$details" | grep -qF "Authority=$identity" || fail "the app isn't signed with $identity."
-echo "$details" | grep -qF "TeamIdentifier=$team_id" || fail "the app isn't signed for team $team_id."
-echo "$details" | grep -q "flags=.*runtime" || fail "the app doesn't have the hardened runtime."
-echo "$details" | grep -q "^Timestamp=" || fail "the signature has no secure timestamp."
+grep -qF "Authority=$identity" <<<"$details" || fail "the app isn't signed with $identity."
+grep -qF "TeamIdentifier=$team_id" <<<"$details" || fail "the app isn't signed for team $team_id."
+grep -q "flags=.*runtime" <<<"$details" || fail "the app doesn't have the hardened runtime."
+grep -q "^Timestamp=" <<<"$details" || fail "the signature has no secure timestamp."
 entitlements="$(codesign -d --entitlements - --xml "$app" 2>/dev/null || true)"
-if echo "$entitlements" | grep -q "<key>"; then
+if grep -q "<key>" <<<"$entitlements"; then
     fail "the Release build has entitlements, which it never should. See docs/internal/development.md#signing."
 fi
 
-zip="$out_dir/BridgeMailMCP-$version.zip"
+zip="$out_dir/BridgeMailMCP-$version$suffix.zip"
 submit_zip="$out_dir/notarize-upload.zip"
 ditto -c -k --keepParent "$app" "$submit_zip"
 
 echo "Sending to Apple for notarization (this usually takes a few minutes)"
-if ! xcrun notarytool submit "$submit_zip" --keychain-profile "$profile" --wait --timeout 30m; then
-    fail "notarization didn't succeed. See the log with: xcrun notarytool log <submission id> --keychain-profile $profile"
+# notarytool can exit 0 for a rejected ("Invalid") submission, so read the status.
+result="$(xcrun notarytool submit "$submit_zip" --keychain-profile "$profile" --wait --timeout 30m --output-format json)" \
+    || fail "the notarization upload failed. Check the profile with: xcrun notarytool history --keychain-profile $profile"
+status="$(plutil -extract status raw -o - - <<<"$result" 2>/dev/null || true)"
+submission="$(plutil -extract id raw -o - - <<<"$result" 2>/dev/null || true)"
+if [ "$status" != "Accepted" ]; then
+    fail "Apple didn't accept the app (status: ${status:-unknown}). See why with: xcrun notarytool log ${submission:-<submission id>} --keychain-profile $profile"
 fi
+echo "Notarized (submission $submission)"
 rm -f "$submit_zip"
 
 xcrun stapler staple "$app"
 xcrun stapler validate "$app"
-spctl --assess --type execute --verbose=2 "$app" 2>&1 | tee /dev/stderr | grep -q "source=Notarized Developer ID" \
-    || fail "Gatekeeper doesn't accept the stapled app."
+assessment="$(spctl --assess --type execute --verbose=2 "$app" 2>&1 || true)"
+echo "$assessment"
+grep -q "source=Notarized Developer ID" <<<"$assessment" || fail "Gatekeeper doesn't accept the stapled app."
 
 ditto -c -k --keepParent "$app" "$zip"
 (cd "$out_dir" && shasum -a 256 "$(basename "$zip")" > "$(basename "$zip").sha256")

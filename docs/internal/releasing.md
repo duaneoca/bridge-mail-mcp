@@ -71,11 +71,11 @@ From 0.2.0 the menu bar app is signed with the owner's Developer ID and notarize
 
 ### What the script does
 
-`scripts/release-app.sh` refuses to start without a team ID, XcodeGen, `notarytool`, a clean checkout, and a Developer ID certificate for that team. It warns if `HEAD` isn't tagged with the version in `app/project.yml`. It then builds the Release configuration with Developer ID signing and a secure timestamp, and checks the signature (authority, team, hardened runtime, timestamp, no entitlements) before uploading anything. It submits to Apple and waits, staples the ticket to the app, checks that Gatekeeper accepts it as notarized, and writes `app/build/release/BridgeMailMCP-X.Y.Z.zip` and its `.sha256`.
+`scripts/release-app.sh` refuses to start without a team ID, XcodeGen, `notarytool`, a clean checkout, a Developer ID certificate for that team, and `HEAD` tagged with the version in `app/project.yml` (for example `v0.2.0`), so a release zip always matches the tagged source. It then builds the Release configuration with Developer ID signing and a secure timestamp, and checks the signature (authority, team, hardened runtime, timestamp, no entitlements) before uploading anything. It submits to Apple and waits, fails unless Apple's status is Accepted (with the command to read Apple's log), staples the ticket to the app, checks that Gatekeeper accepts it as notarized, and writes `app/build/release/BridgeMailMCP-X.Y.Z.zip` and its `.sha256`.
 
-To use a different notary profile name, set `BRIDGE_MAIL_MCP_NOTARY_PROFILE`. For a trial run from a branch with uncommitted changes, set `BRIDGE_MAIL_MCP_ALLOW_DIRTY=1`; never release such a build.
+To use a different notary profile name, set `BRIDGE_MAIL_MCP_NOTARY_PROFILE`. For a trial run from an untagged commit or a checkout with uncommitted changes, set `BRIDGE_MAIL_MCP_TRIAL=1`. It still signs and notarizes, but names the output `BridgeMailMCP-X.Y.Z-trial.zip`; never upload it to a release.
 
-If notarization fails, the script prints the command to see Apple's log. The usual causes are a missing secure timestamp, a missing hardened runtime, or an unsigned file inside the app; the script checks the first two before uploading.
+If notarization fails, the script prints the command, with the submission id, to see Apple's log. The usual causes are a missing secure timestamp, a missing hardened runtime, or an unsigned file inside the app; the script checks the first two before uploading.
 
 ## If something goes wrong
 
