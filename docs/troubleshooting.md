@@ -677,10 +677,16 @@ The app couldn't open `activity.db`, so the Activity list is empty and the statu
   ```
 
 - **It's damaged.** The server sets a damaged log aside and starts a new one the next time it starts. Quit and reopen your AI app.
+- **"its tables aren't the server's"**, **"reading it took too long"**, or **"it holds a value that is too long"**: something other than bridge-mail-mcp changed `activity.db`. The server checks its tables too, and refuses calls if they're wrong. Remove the file as shown above; the server starts a new one on its next call.
+- **"database is locked"** or **"changed while it was being read"**: another program has kept `activity.db` busy for several seconds. Quit anything you opened it with, such as a database browser. If it's the server itself, quit and reopen your AI app.
 
 ### The activity log was made by a newer version of bridge-mail-mcp
 
 The server was updated and the app wasn't. Download the app from the same release as your server: see [install the menu bar app](install.md#optional-install-the-menu-bar-app).
+
+### The activity list may be missing the newest calls
+
+A server is running, but the app could read only the part of the activity log that the server has already saved into `activity.db` itself, usually because `activity.db-shm` was removed while the server ran. The status is still right; only the newest calls may be missing from the list. Quit and reopen your AI app.
 
 ### No activity yet
 

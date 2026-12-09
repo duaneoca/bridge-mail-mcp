@@ -81,8 +81,8 @@ Planned in this milestone; this section is completed as it is built. See SPEC se
   | BridgeMailCore (static framework, no UI)  |
   |  StrictJSON, SettingsRules,               |---- read, lock, atomic write ---> settings.json
   |  SettingsFile, SettingsStore              |
-  |  ActivityReader (SQLite, read-only)       |<--- read every 1 s ------------- activity.db
-  |  StatusModel (pure)                       |
+  |  ActivityReader (SQLite, read-only),     |<--- read every 1 s ------------- activity.db
+  |  ActivityFeed, StatusModel (pure)         |
   +-------------------------------------------+
 ```
 
@@ -92,8 +92,9 @@ Planned in this milestone; this section is completed as it is built. See SPEC se
 | `SettingsRules` | The checks in `shared/settings.schema.json`, by hand, following the server's JSON Schema library for this schema: which rule applies to which kind of value, `1` equal to `1.0` but not to `true`, `$` matching before a final line break, and the order of problems |
 | `SettingsFile` | Bytes to settings in the server's order (size, UTF-8, parser, depth, lone surrogates, schema), with the server's messages word for word, and settings to the exact bytes the server's `json.dumps(indent=2)` writes. Kept in step by `shared/settings-vectors/` and the cross-check in CI |
 | `SettingsStore` | Loads (fail closed: missing or invalid), and saves under `.settings.lock` with a temp file, fsync, mode 0600, and rename, after checking the exact bytes with the reading rules. Refuses to edit a missing or invalid file, never creates one, refuses a data folder that is a link or belongs to someone else, and makes one others can change private (0700) as the server does, so Pause still works. Refuses a lock file that is a link or has another name. Release builds ignore `BRIDGE_MAIL_MCP_HOME`. Waits at most 5 seconds for another writer |
-| `ActivityReader` | Opens `activity.db` read-only, checks it isn't a link or another user's file, reads formats 1 and 2 in short transactions, follows a replaced file by inode, escapes and caps all text |
-| `StatusModel` | Turns heartbeat rows, settings state, recent refusals, and the time into green, yellow, or red with reasons. No I/O, so every case is a unit test |
+| `ActivityReader` | Opens `activity.db` read-only and afresh for each read, in one short transaction, so it never holds up the server's checkpoints and always reads the current file. First checks with `lstat` that the data folder isn't a link and that the file, `-wal`, and `-shm` aren't links, second names, or another user's files. Resolves links above the data folder, because SQLite's no-follow option refuses a link anywhere in the path. With no `-shm` (no server running) or files a read-only connection can't use (a crashed server), reads the main file as unchanging, and throws the result away if the file or `-wal` changed meanwhile. Reads formats 1 and 2, and only when the file has the server's two tables and no views or triggers. Schema code isn't trusted, values over 64 KB fail the read, and a read is cut off after 2 seconds, so a hostile file can't hang or flood the app. Checks every value's stored type, ignores call ids no server reaches, drops rows it can't read, keeps refusal codes only in the server's shape, and escapes and caps all text again |
+| `ActivityFeed` | Builds up the newest 500 calls from successive reads: new calls by id, calls that were running read again, and a fresh start when the server replaced the log. A passing problem (the file was busy) keeps the last picture; any other clears it |
+| `StatusModel` | Turns the feed, the app's own read of `settings.json`, and the time into green, yellow, or red lines with reasons, worded as the troubleshooting headings. A heartbeat counts when its `last_seen` is within 10 seconds either way. Any running server's failure counts (Bridge unreachable, certificate mismatch, or settings it can't use), whatever times the rows claim, so one server's good result can't hide another's bad one. A certificate match isn't shown as current while Bridge is unreachable. No I/O, so every case is a unit test |
 
 `BridgeMailCore` is a static framework linked into the app binary. A dynamic one would be refused at launch: the hardened runtime loads only libraries signed by the app's own team, and the default ad-hoc signature has no team. The UI target stays thin; anything worth testing goes in the core, which `BridgeMailCoreTests` tests without starting the app.
 
