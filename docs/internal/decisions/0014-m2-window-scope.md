@@ -24,3 +24,4 @@ Editing the account, storing the Bridge password in the Keychain, re-pinning the
 - In 0.2.0 the app never touches the Keychain or any MCP client config. Its only writes are to `settings.json`.
 - SPEC section 8 marks the Account editing and Setup parts as M4.
 - Users still run `setup` in Terminal once in 0.2.0. The install guide says so.
+- Decision 0015 changes how users get the app: a signed, notarized download from 0.2.0 instead of building from source.

@@ -178,34 +178,26 @@ It should list your Proton folders and labels. Then try:
 
 ## Optional: install the menu bar app
 
-The [menu bar app](app.md) shows status and activity, and lets you change permissions without Terminal. It arrives in release 0.2.0; until then, your download has no `app` folder and these steps don't work yet. It needs macOS 15 or later. In this release you build it yourself, which needs Apple's Xcode (a free download of several GB) and Homebrew. If you'd rather not, skip this section; the server works the same without the app.
+The [menu bar app](app.md) shows status and activity, and lets you change permissions without Terminal. It needs macOS 15 or later, and arrives in release 0.2.0; until then, the releases page has no app to download. If you'd rather not use it, skip this section; the server works the same without the app.
 
-1. Install [Xcode](https://apps.apple.com/app/xcode/id497799835) from the App Store and open it once to finish installing.
-2. Point the command line tools at Xcode. Terminal asks for your Mac password:
-
-   ```bash
-   sudo xcode-select -s /Applications/Xcode.app
-   ```
-
-3. Install [Homebrew](https://brew.sh) if you don't have it, then install XcodeGen, which builds the Xcode project:
-
-   ```bash
-   brew install xcodegen
-   ```
-
-4. Build the app:
-
-   ```bash
-   cd ~/bridge-mail-mcp/app && xcodegen generate && xcodebuild -scheme BridgeMailMCP -configuration Release -derivedDataPath build build
-   ```
-
-5. Copy it to Applications, replacing any older copy, and open it:
-
-   ```bash
-   rm -rf /Applications/BridgeMailMCP.app && cp -R ~/bridge-mail-mcp/app/build/Build/Products/Release/BridgeMailMCP.app /Applications/ && open /Applications/BridgeMailMCP.app
-   ```
+1. Open the [latest release](https://github.com/duaneoca/bridge-mail-mcp/releases/latest) and download `BridgeMailMCP-` followed by the version number and `.zip`, under **Assets**.
+2. Open your Downloads folder and double-click the zip. Finder unzips it to `BridgeMailMCP.app`. If Downloads already has `BridgeMailMCP.app` and no zip, your browser unzipped it for you; go on to step 3.
+3. Drag `BridgeMailMCP.app` into your Applications folder. If Finder asks, choose **Replace**.
+4. Open Applications and double-click `BridgeMailMCP.app`. The first time, macOS says it was downloaded from the internet and asks whether to open it. Choose **Open**.
 
 An envelope appears in the menu bar. Click it to check that everything is green or yellow.
+
+The app is signed by the project's developer and checked by Apple (notarized), so macOS opens it without security warnings. If you see a different warning, such as "damaged" or "can't be opened", don't work around it: see [troubleshooting](troubleshooting.md#bridgemailmcp-is-damaged-and-cant-be-opened).
+
+To check who signed the app, run this after step 3:
+
+```bash
+spctl -a -vv /Applications/BridgeMailMCP.app
+```
+
+It should say `accepted`, `source=Notarized Developer ID`, and an `origin` line ending in the team ID given in the release notes. If any of these differ, delete the app and see [troubleshooting](troubleshooting.md#bridgemailmcp-is-damaged-and-cant-be-opened).
+
+To build the app from source instead, see the [development guide](internal/development.md#swift-app).
 
 ## Keep your setup safe
 
@@ -218,7 +210,7 @@ An envelope appears in the menu bar. Click it to check that everything is green 
 cd ~/bridge-mail-mcp && git pull && cd server && uv sync
 ```
 
-Then restart your AI app. If you installed the menu bar app, quit it and repeat steps 4 and 5 of [install the menu bar app](#optional-install-the-menu-bar-app).
+Then restart your AI app. If you installed the menu bar app, quit it and repeat [install the menu bar app](#optional-install-the-menu-bar-app) with the new release.
 
 ## Uninstall
 

@@ -676,7 +676,7 @@ The app couldn't open `activity.db`, so the Activity list is empty and the statu
 
 ### The activity log was made by a newer version of bridge-mail-mcp
 
-The server was updated and the app wasn't. Update the app with steps 4 and 5 of [install the menu bar app](install.md#optional-install-the-menu-bar-app).
+The server was updated and the app wasn't. Download the app from the same release as your server: see [install the menu bar app](install.md#optional-install-the-menu-bar-app).
 
 ### No activity yet
 
@@ -685,6 +685,16 @@ The assistant hasn't used any tools since the activity log was started, or no se
 ### Couldn't turn Open at Login on or off
 
 macOS didn't accept the change. Open **System Settings > General > Login Items & Extensions** and turn bridge-mail-mcp on or off there.
+
+### BridgeMailMCP is damaged and can't be opened
+
+macOS checked the app's signature and it didn't match, or Apple's check failed. Don't open it another way. Move it to the Trash, empty the Trash, and download it again from the [releases page](https://github.com/duaneoca/bridge-mail-mcp/releases/latest), using Safari or another browser rather than a download manager. Unzip it by double-clicking it in Finder.
+
+If the new download says the same thing, or the signature check in [install the menu bar app](install.md#optional-install-the-menu-bar-app) shows a different team ID, [report it](https://github.com/duaneoca/bridge-mail-mcp/issues), because a correct download should always open.
+
+### Apple could not verify BridgeMailMCP is free of malware
+
+The same as above: this copy wasn't checked by Apple, so it may not be the release. Delete it and download it again from the releases page. Never get past this message with **Open Anyway** in System Settings, by Control-clicking and choosing **Open**, or with `xattr` in Terminal: a real release never needs it.
 
 ### You can't use this version of the application with this version of macOS
 

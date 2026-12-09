@@ -317,8 +317,9 @@ A status line, Pause or Resume, Open bridge-mail-mcp, Open at Login (a checkmark
 
 - The app bundles a signed `uv` binary. On first run, Setup uses it to fetch a pinned Python and install the server from hash-locked dependencies into `runtime/`. The user installs nothing else.
 - The MCP client entry points at the runtime's server command.
-- Release artifact: signed, notarized DMG on GitHub Releases. Homebrew cask after the first stable release.
-- Minimum macOS version: open decision (section 11).
+- From 0.2.0, the app is attached to each GitHub release as a zip, signed with Developer ID and notarized, built by `scripts/release-app.sh` on the owner's Mac (`decisions/0015-signed-app-from-0-2-0.md`). No signing key or Apple credential is stored in CI.
+- From M5: a signed, notarized DMG built from `scripts/` and CI. Homebrew cask after the first stable release.
+- Minimum macOS version: 15 (`decisions/0011-minimum-macos-15.md`).
 
 ## 10. Testing
 
@@ -357,6 +358,7 @@ CI cannot run Bridge. The docs state what CI covers and what the manual checklis
 | App settings writes | Native Swift parser and validator, kept in step with Python by shared test vectors | `decisions/0012-swift-settings-writer.md` |
 | Certificate status for the app | Server records the last pin check in its heartbeat; `activity.db` format 2 | `decisions/0013-pin-status-in-heartbeat.md` |
 | M2 window scope | Status, Activity, Permissions; Account read-only; Account editing and Setup in M4 | `decisions/0014-m2-window-scope.md` |
+| App distribution from 0.2.0 | Developer ID signed and notarized zip on GitHub Releases, built on the owner's Mac; DMG and CI build in M5 | `decisions/0015-signed-app-from-0-2-0.md` |
 
 ### Open
 
@@ -416,7 +418,7 @@ Done when:
 - The status shows a certificate mismatch, from the server's heartbeat
 - Swift tests pass in CI; `architecture.md` complete
 - `docs/app.md` covers every part of the app and `troubleshooting.md` every message it shows
-- `v0.2.0` released following `docs/internal/releasing.md`
+- `v0.2.0` released following `docs/internal/releasing.md`, with the app attached as a signed, notarized zip that opens on a Mac that never built it
 
 ### M3: Remote access
 
