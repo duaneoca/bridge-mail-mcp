@@ -14,3 +14,7 @@ One short record per product or architecture decision. Each says what was decide
 | [0008](0008-lock-on-bad-settings.md) | Refuse every tool when settings are missing or bad | Accepted |
 | [0009](0009-log-before-acting.md) | Log each call before it runs, and refuse if that fails | Accepted |
 | [0010](0010-screenshots-from-m4.md) | Add install screenshots in M4, not M1 | Accepted |
+| [0011](0011-minimum-macos-15.md) | The menu bar app requires macOS 15 | Accepted |
+| [0012](0012-swift-settings-writer.md) | The menu bar app validates and writes settings in Swift | Accepted |
+| [0013](0013-pin-status-in-heartbeat.md) | The server reports certificate pin status in its heartbeat | Accepted, built in M2 |
+| [0014](0014-m2-window-scope.md) | The 0.2.0 app has Status, Activity, and Permissions; Account editing and Setup wait for M4 | Accepted |

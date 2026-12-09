@@ -1,6 +1,6 @@
 # bridge-mail-mcp specification
 
-Status: approved for milestone 1. Lives at `docs/internal/SPEC.md` in the repo.
+Status: milestone 1 built and released as 0.1.0; approved for milestone 2. Lives at `docs/internal/SPEC.md` in the repo.
 
 ## 1. Purpose
 
@@ -81,7 +81,7 @@ Rules:
 - Every writer writes `settings.json` atomically (write to a temp file in the same folder, then rename).
 - Every writer holds an exclusive `flock` on `.settings.lock` in the data folder around its read, change, and save, so two writers can't overwrite each other's edits. The server only reads and takes no lock.
 - At the start of every tool call the server reads the file (64 KB at most) and re-parses it when the bytes differ from the last read. It doesn't rely on modification times, which can miss an edit.
-- Both sides validate against `shared/settings.schema.json`. The server treats a validation failure as locked (every tool refuses) and logs why. Writers refuse to save an invalid file. Problem messages are plain language and name where each problem is: a line and column for JSON syntax, the line of the second copy for a duplicate key, and the setting path (such as `account.imap_port`) for schema problems. Up to five are listed, and up to five unknown names per section. They can echo values from the file, so they are shown only in the terminal and `server.log`, never in a tool result. Before a message leaves the settings module, unprintable, control, and bidi characters are escaped and it is capped at 1,500 characters. The value of `keychain_service` is never echoed, in case a password was pasted there. The Python package carries a copy of the schema, and a test fails if the two differ.
+- Both sides validate against `shared/settings.schema.json`. The Python server and CLI use a JSON Schema validator; the menu bar app has its own strict Swift parser and validator. The files in `shared/settings-vectors/` are the contract between them: each is marked valid or invalid, with the kind and place of the problem, and the Python and Swift test suites must both agree with every mark. See `decisions/0012-swift-settings-writer.md`. The server treats a validation failure as locked (every tool refuses) and logs why. Writers refuse to save an invalid file. Problem messages are plain language and name where each problem is: a line and column for JSON syntax, the line of the second copy for a duplicate key, and the setting path (such as `account.imap_port`) for schema problems. Up to five are listed, and up to five unknown names per section. They can echo values from the file, so they are shown only in the terminal and `server.log`, never in a tool result. Before a message leaves the settings module, unprintable, control, and bidi characters are escaped and it is capped at 1,500 characters. The value of `keychain_service` is never echoed, in case a password was pasted there. The Python package carries a copy of the schema, and a test fails if the two differ.
 - Parsing is strict: files over 64 KB, non-UTF-8 text, duplicate keys, `NaN` or `Infinity`, nesting deeper than 8 levels, unknown keys, and wrong types (`1` for `true`, `"1143"` or `1143.0` for a port) all make the file invalid. Integers must be written without a decimal point or exponent. `bridge_user` may not contain control characters, and `keychain_service` must match its pattern exactly, with no trailing newline.
 - A missing, unreadable, or invalid file locks the server: every tool refuses, including `get_permissions`, and nothing from the file is trusted. A missing file refuses with "bridge-mail-mcp isn't set up yet, so every tool refuses. The user can run: bridge-mail-mcp setup". A bad file refuses with "bridge-mail-mcp's settings file has a problem, so every tool refuses until it's fixed. The user can see why with: bridge-mail-mcp settings show". The lock is checked before the kill switch. The guard logs the reason to `server.log` and records each refusal in `activity.db`. Loading never raises; any unexpected error while checking the file also locks. See `decisions/0008-lock-on-bad-settings.md`.
 - The only thing read from an invalid file is the `account` block, if that block on its own is valid, so `pause` can write a clean file without losing the connection details. It grants nothing, because a locked server runs no tool.
@@ -240,10 +240,12 @@ Full write-up goes in `docs/threat-model.md`. The short version:
 
 ## 7. Activity log
 
-`activity.db` tables (schema in `shared/activity.sql`, with a packaged copy and a test that they match; `PRAGMA user_version` is the format version, now 1):
+`activity.db` tables (schema in `shared/activity.sql`, with a packaged copy and a test that they match; `PRAGMA user_version` is the format version, 2 from 0.2.0):
 
 - `calls`: id, started_at, transport, caller, tool, allowed, reason, is_write, folder, message_count, subject (only when enabled), outcome (`ok`, `refused`, `error`, or empty while running), summary, duration_ms
-- `heartbeat`: one row per running server process, keyed by pid: started_at, last_seen, version, transport, settings_state (`ok`, `paused`, `missing`, `invalid`), profile, bridge_reachable, bridge_checked_at
+- `heartbeat`: one row per running server process, keyed by pid: started_at, last_seen, version, transport, settings_state (`ok`, `paused`, `missing`, `invalid`), profile, bridge_reachable, bridge_checked_at, pin_ok, pin_checked_at
+
+`pin_ok` is 1 when the last real connection's certificate matched the pin, 0 when it didn't or the pin was missing or unusable, and empty before any connection has reached the certificate. A connection that fails before the certificate (Bridge not running) leaves it unchanged. The server makes no connections just to fill it in. Format 2 adds `pin_ok` and `pin_checked_at`. A server that opens a format 1 file adds them in one `BEGIN IMMEDIATE` transaction with `user_version` set last, so a crash leaves format 1; any other format is still refused. See `decisions/0013-pin-status-in-heartbeat.md`.
 
 Times are UTC text such as `2026-12-07T14:03:22.125Z`, so they sort as text.
 
@@ -277,26 +279,39 @@ Nothing is ever written to stdout except the MCP protocol. Warnings also go to s
 
 ## 8. Menu bar app
 
+Requires macOS 15 (`decisions/0011-minimum-macos-15.md`). Built in M2 except where marked M4 (`decisions/0014-m2-window-scope.md`).
+
 ### Status icon
 
-- Green: heartbeat fresh, Bridge reachable, cert valid
-- Yellow: read-only or paused (`settings_state` is `paused`), or a call was rejected in the last few minutes
-- Red: no fresh heartbeat row (MCP client closed or server crashed), Bridge unreachable, cert mismatch, or a locked server (`settings_state` is `missing` or `invalid`, so every tool refuses)
+The app reads `activity.db` and `settings.json` every second, so the icon is never more than a few seconds behind. A heartbeat row is fresh when its `last_seen` is within 10 seconds.
+
+- Green: a fresh heartbeat, Bridge reachable, the certificate matched or not checked yet, settings valid and not paused, a profile other than `read_only`, and no refusal in the last 5 minutes
+- Yellow: read-only profile, paused (`settings_state` is `paused`), or a call was refused in the last 5 minutes
+- Red: no fresh heartbeat row (MCP client closed or server crashed), Bridge unreachable, certificate mismatch (`pin_ok` is 0), or a locked server (`settings_state` is `missing` or `invalid`, so every tool refuses)
+
+Red wins over yellow. The icon has an accessibility label that says the color's meaning in words.
+
+### Menu
+
+A status line, Pause or Resume, Open bridge-mail-mcp, Open at Login (a checkmark, off by default), and Quit.
 
 ### Window
 
 - **Status:** Bridge, server, MCP client, cert. Each with a plain-language fix when it's red
-- **Activity:** live feed from `activity.db`, rejected calls highlighted
-- **Permissions:** profile picker, per-tool toggles under Custom, blocked folders, kill switch
-- **Account:** Bridge username, app password (written to Keychain), ports, connection security, re-pin certificate
-- **Setup:** install or update the server runtime, add or repair the MCP client config entry, restart the client
+- **Activity:** live feed from `activity.db`, rejected calls highlighted, with a filter to show only refusals. The newest 500 calls are kept in memory
+- **Permissions:** profile picker, per-tool toggles under Custom, blocked folders (Trash and Spam listed as always blocked), kill switch, subjects in the activity log
+- **Account:** Bridge username, host, port, and connection security, read-only, with the `bridge-mail-mcp setup` command for changes. Editing them, writing the app password to the Keychain, and re-pinning the certificate are M4
+- **Setup (M4):** install or update the server runtime, add or repair the MCP client config entry, restart the client
 
 ### App rules
 
-- The app cannot restart the server directly. When the heartbeat goes stale, it offers to restart the MCP client.
-- Editing an MCP client's config file: back it up first with a timestamp, merge only the `bridge-mail-mcp` entry, keep everything else byte-for-byte where possible, validate before writing. Claude Desktop's `claude_desktop_config.json` is the first supported client; others are added per client.
+- The app never talks to IMAP or SMTP (hard rule 10). In M2 it never touches the Keychain or any MCP client config; its only writes are to `settings.json`.
+- Settings writes follow section 3: the writers' lock, atomic replace, mode 0600, validation before saving, the same `_about` note, `tools.download_attachment` dropped. The app refuses to edit a missing or invalid file and shows the command that fixes it (`bridge-mail-mcp setup` or `bridge-mail-mcp settings show`). It never creates the file.
+- `activity.db` is untrusted input (section 7). The app opens it read-only, refuses a symlink or a file another user owns, reads formats 1 and 2, keeps read transactions short, and escapes and caps text again before showing it.
+- The app cannot restart the server directly. When the heartbeat goes stale, it offers to restart the MCP client (M4).
+- Editing an MCP client's config file (M4): back it up first with a timestamp, merge only the `bridge-mail-mcp` entry, keep everything else byte-for-byte where possible, validate before writing. Claude Desktop's `claude_desktop_config.json` is the first supported client; others are added per client.
 - Not sandboxed (it needs Application Support, client configs, and process checks). No App Group, so anyone can build from source with their own signing team.
-- Launch at login is opt-in.
+- Launch at login is opt-in, through `SMAppService`.
 
 ## 9. Packaging and distribution
 
@@ -313,7 +328,8 @@ Nothing is ever written to stdout except the MCP protocol. Warnings also go to s
 - **Integration (Python, CI):** GreenMail in Docker with Trash, Spam, and Drafts folders. Covers every tool, every rejection path, and draft creation
 - **Security invariants (Python, CI):** every tool passes through the guard; no delete or expunge route exists; random and corrupt settings make every tool refuse; a canary password and body never reach logs, the activity log, or error text; prompt-injection fixtures always come back inside the untrusted block; hostile MIME never crashes or hangs the server
 - **Static checks (CI):** ruff with security rules, mypy strict, dependency audit, runtime license check (no GPL family), secret scanning, CodeQL
-- **Unit (Swift):** settings read/write and schema validation, config merge (including a config with other servers and odd formatting), status derivation from heartbeat
+- **Unit (Swift):** settings read/write and validation against the shared vectors, the writers' lock and atomic save, activity log reading (both formats, hostile text), status derivation from heartbeat; config merge (including a config with other servers and odd formatting) from M4
+- **Cross-check (CI):** the Python server validates settings files the Swift code wrote
 - **Docs (CI):** markdown lint, link check, tool list in `docs/tools.md` matches registered tools, changelog updated
 - **Manual pre-release checklist:** real Bridge, read-only then organize, cert re-pin, kill switch, client restart, a clean macOS user account following the README with no outside help
 
@@ -337,13 +353,16 @@ CI cannot run Bridge. The docs state what CI covers and what the manual checklis
 | Bad or missing settings | Every tool refuses, rather than falling back to read-only | `decisions/0008-lock-on-bad-settings.md` |
 | Activity log writes | Written before the tool runs; refuse the call if it can't be written. One heartbeat row per server process | `decisions/0009-log-before-acting.md` |
 | Install screenshots | Text-only steps in 0.1.0; screenshots added in M4 with the app-based guide | `decisions/0010-screenshots-from-m4.md` |
+| Minimum macOS | 15, for the menu bar app | `decisions/0011-minimum-macos-15.md` |
+| App settings writes | Native Swift parser and validator, kept in step with Python by shared test vectors | `decisions/0012-swift-settings-writer.md` |
+| Certificate status for the app | Server records the last pin check in its heartbeat; `activity.db` format 2 | `decisions/0013-pin-status-in-heartbeat.md` |
+| M2 window scope | Status, Activity, Permissions; Account read-only; Account editing and Setup in M4 | `decisions/0014-m2-window-scope.md` |
 
 ### Open
 
 | Decision | Options | Notes |
 |---|---|---|
 | Send to self | Build or skip | Allowlist of the user's own addresses, enforced in Python, off by default. Lets the assistant email the user a summary |
-| Minimum macOS | 14 or 15 | Affects SwiftUI APIs available. Decide in M2 |
 | Remote OAuth client registration | Pre-registered client or dynamic client registration | Decide in M3. Pre-registered is a smaller surface; some clients require dynamic registration |
 | Optional high-risk tools | Never, or later behind a hardware-gated tier | Not for v1. Some users may want delete or send. If built: enabling them requires settings signed by the app with a Secure Enclave key that needs Touch ID, and the server refuses every tool on a missing or bad signature, so a hand-edited file or a computer-use click cannot turn them on. Delete would mean move to Trash, never EXPUNGE; send would have an allowlist, a daily cap, and a delayed send the user can cancel. Possibly a separate install option so default installs never contain the code. Does not address the Bridge password exposure in section 6 |
 
@@ -354,6 +373,7 @@ User-facing, in `docs/` unless noted:
 - `README.md` (repo root): what it does, what it can't do, a 60-second overview, link to install. The threat model summary appears here, not buried
 - `install.md`: from "I have a Mac and a Proton plan" to "my assistant listed my folders," with screenshots of every Bridge and app screen involved (from M4; 0.1.0 is text-only, see `decisions/0010-screenshots-from-m4.md`)
 - `configuration.md`: every setting, its default, and what it changes
+- `app.md` (from M2): the menu bar app, every section of its window, what each icon color means, and every message it shows
 - `tools.md`: every tool, its inputs, its outputs, which profile allows it
 - `threat-model.md`: section 6 expanded
 - `troubleshooting.md`: every error message the server or app can produce, with its fix
@@ -393,7 +413,10 @@ Done when:
 - Status icon and window reflect real state within 5 seconds
 - Profile, toggles, blocked folders, and kill switch write valid settings and take effect on the next tool call
 - Activity feed shows calls and rejections
+- The status shows a certificate mismatch, from the server's heartbeat
 - Swift tests pass in CI; `architecture.md` complete
+- `docs/app.md` covers every part of the app and `troubleshooting.md` every message it shows
+- `v0.2.0` released following `docs/internal/releasing.md`
 
 ### M3: Remote access
 
@@ -413,7 +436,7 @@ Done when:
 
 - A clean Mac with no Python and no Homebrew goes from DMG to working tools using only the app's Setup screen
 - MCP client config merge is backed up, preserves other servers, and is tested
-- Cert re-pin works from the app
+- Account editing, the Bridge password, and cert re-pin work from the app
 - `install.md` rewritten around the app; screenshots current
 
 ### M5: Release

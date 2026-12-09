@@ -2,7 +2,7 @@
 
 Let an AI assistant read, search, and organize your Proton Mail, and write drafts for you to send. It can't send mail or delete anything.
 
-> **Status: in development.** Milestone 1 (the server) is being built. Nothing is released yet. The install guide describes the manual setup that milestone 1 will ship.
+> **Status: in development.** Release 0.1.0 has the server and a manual install. The menu bar app is being built for 0.2.0; until that release, its pages describe what it will do.
 
 ## What it does
 
@@ -14,7 +14,7 @@ bridge-mail-mcp is an [MCP](https://modelcontextprotocol.io) server. MCP is an o
 
 It works with any AI client that supports MCP. Claude Desktop is the example used in the guides.
 
-A macOS menu bar app for settings and a live activity feed is planned for a later milestone. Until then, you change settings with a short command.
+An optional macOS [menu bar app](docs/app.md) shows status and a live activity feed, and changes permissions without Terminal. You can also change settings with a short command.
 
 ## What it can't do
 
@@ -49,6 +49,7 @@ Follow the [install guide](docs/install.md).
 
 - [Install](docs/install.md)
 - [Configuration](docs/configuration.md)
+- [Menu bar app](docs/app.md)
 - [Tools](docs/tools.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Threat model](docs/threat-model.md)

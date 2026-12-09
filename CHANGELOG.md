@@ -4,6 +4,10 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- Documentation for the menu bar app coming in 0.2.0: [docs/app.md](docs/app.md), a section in the install guide for building it, its messages in troubleshooting, and what it can and can't do in the threat model. The app needs macOS 15 or later.
+
 ## [0.1.0] - 2026-12-08
 
 ### Added

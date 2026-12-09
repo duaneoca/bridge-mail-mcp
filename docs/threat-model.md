@@ -27,7 +27,7 @@ Every change is visible in Proton Mail and can be undone. Reading can't be undon
 - **Delete mail.** There is no delete tool. The server never marks a message deleted and never erases deleted messages.
 - **Move mail to Trash or Spam.** The server refuses these moves. It recognizes those folders both by the role Bridge gives them and by name, and you can't unblock them.
 - **Change its own permissions.** Your settings live in a file. No tool can edit it.
-- **Keep working when you pause it.** With `bridge-mail-mcp pause`, every tool refuses on the next call.
+- **Keep working when you pause it.** With `bridge-mail-mcp pause` or **Pause** in the menu bar app, every tool refuses on the next call.
 
 These limits hold even if the assistant is tricked, because the server enforces them, not the assistant.
 
@@ -35,7 +35,7 @@ These limits hold even if the assistant is tricked, because the server enforces 
 
 The limits above apply only to what the assistant does through bridge-mail-mcp. They don't hold against an AI that has other ways into your Mac account.
 
-- **A terminal, file access, or control of your screen.** An AI with any of these on the same Mac account can edit the settings file, run `bridge-mail-mcp` commands, or read the Bridge password and talk to Bridge directly. Bridge itself allows sending and deleting, so that AI could do both. Don't give an AI these on the same Mac account, unless you accept that risk. In particular, never connect `~/Library/Application Support/BridgeMailMCP` to an AI as a working folder.
+- **A terminal, file access, or control of your screen.** An AI with any of these on the same Mac account can edit the settings file, run `bridge-mail-mcp` commands, click the menu bar app's controls, or read the Bridge password and talk to Bridge directly. Bridge itself allows sending and deleting, so that AI could do both. Don't give an AI these on the same Mac account, unless you accept that risk. In particular, never connect `~/Library/Application Support/BridgeMailMCP` to an AI as a working folder.
 - **Your assistant's other tools.** If your assistant can also browse the web, post messages, or use another mail account, an email can trick it into passing your mail on. bridge-mail-mcp can't see or stop what other tools do.
 - **Other programs running as you.** Any program running under your Mac account can change the settings file, and the server can't tell who wrote it.
 - **Bridge's copy of your mail.** Bridge keeps a decrypted copy of your mail on disk. An AI with file access can read it without going through this server. Pointing an AI at your mail is a trade you should make knowingly.
@@ -68,13 +68,22 @@ Bridge runs on your Mac and listens only on this computer. bridge-mail-mcp conne
 - Setup shows the certificate's fingerprint and asks you to compare it with the copy Bridge exports. This protects against another program on your Mac pretending to be Bridge to collect your Bridge password.
 - If the certificate changes, every tool call fails with a message saying so, and the password isn't sent. Bridge changes its certificate on some updates. [Troubleshooting](troubleshooting.md#bridges-certificate-changed) explains how to check and trust the new one.
 
+## The menu bar app
+
+The [menu bar app](app.md) arrives in release 0.2.0. It is optional and isn't part of how the assistant reaches your mail. The server enforces every rule whether or not the app is running.
+
+- It never connects to Bridge and never reads or stores your Bridge password.
+- Its only change to your Mac is saving `settings.json` when you change a permission, with the same checks the `settings` commands use. It won't change a missing or broken settings file.
+- It reads `activity.db` without changing it. Any program running as you could write to that file, so the app treats its contents as untrusted and shows them as plain text.
+- Anything that can click its controls, including an AI with control of your screen, can change your permissions. See [where the limits stop](#where-the-limits-stop).
+
 ## What is stored on your Mac
 
 Everything is in `~/Library/Application Support/BridgeMailMCP`, readable only by your Mac account.
 
 - `settings.json`: your profile and options. No password.
 - `bridge-cert.pem`: the Bridge certificate you trusted.
-- `activity.db`: one row per tool call, with how the call arrived (on this Mac, for now), the tool, whether it was allowed and the refusal code if not, the folder, how many messages, a count-only summary, and how long it took. No message text, no addresses, and no subjects unless you turn them on. Rows older than 30 days are removed, and at most 100,000 calls are kept.
+- `activity.db`: a heartbeat from each running server (its settings state, whether Bridge answers, and whether Bridge's certificate matched the last time it connected), and one row per tool call, with how the call arrived (on this Mac, for now), the tool, whether it was allowed and the refusal code if not, the folder, how many messages, a count-only summary, and how long it took. No message text, no addresses, and no subjects unless you turn them on. Rows older than 30 days are removed, and at most 100,000 calls are kept.
 - Lock files, and backups of a settings file or activity log that was damaged.
 - `logs/server.log`: diagnostic messages. No passwords or message text. Error details can include folder names or other text from Bridge, so check it before you share it.
 

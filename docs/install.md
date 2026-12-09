@@ -176,6 +176,37 @@ It should list your Proton folders and labels. Then try:
 - To pause all access at once, see [the kill switch](configuration.md#pause-everything).
 - To see every tool and what it does, see [tools](tools.md).
 
+## Optional: install the menu bar app
+
+The [menu bar app](app.md) shows status and activity, and lets you change permissions without Terminal. It arrives in release 0.2.0; until then, your download has no `app` folder and these steps don't work yet. It needs macOS 15 or later. In this release you build it yourself, which needs Apple's Xcode (a free download of several GB) and Homebrew. If you'd rather not, skip this section; the server works the same without the app.
+
+1. Install [Xcode](https://apps.apple.com/app/xcode/id497799835) from the App Store and open it once to finish installing.
+2. Point the command line tools at Xcode. Terminal asks for your Mac password:
+
+   ```bash
+   sudo xcode-select -s /Applications/Xcode.app
+   ```
+
+3. Install [Homebrew](https://brew.sh) if you don't have it, then install XcodeGen, which builds the Xcode project:
+
+   ```bash
+   brew install xcodegen
+   ```
+
+4. Build the app:
+
+   ```bash
+   cd ~/bridge-mail-mcp/app && xcodegen generate && xcodebuild -scheme BridgeMailMCP -configuration Release -derivedDataPath build build
+   ```
+
+5. Copy it to Applications, replacing any older copy, and open it:
+
+   ```bash
+   rm -rf /Applications/BridgeMailMCP.app && cp -R ~/bridge-mail-mcp/app/build/Build/Products/Release/BridgeMailMCP.app /Applications/ && open /Applications/BridgeMailMCP.app
+   ```
+
+An envelope appears in the menu bar. Click it to check that everything is green or yellow.
+
 ## Keep your setup safe
 
 - Don't give an AI app file access to `~/Library/Application Support/BridgeMailMCP`, or a terminal, on the same Mac account. An AI with that access could change its own permissions.
@@ -187,12 +218,13 @@ It should list your Proton folders and labels. Then try:
 cd ~/bridge-mail-mcp && git pull && cd server && uv sync
 ```
 
-Then restart your AI app.
+Then restart your AI app. If you installed the menu bar app, quit it and repeat steps 4 and 5 of [install the menu bar app](#optional-install-the-menu-bar-app).
 
 ## Uninstall
 
 1. Remove the `bridge-mail-mcp` entry from your AI app's settings and restart the app.
-2. Delete the files and the stored password:
+2. If you installed the menu bar app, quit it and move `BridgeMailMCP.app` from Applications to the Trash.
+3. Delete the files and the stored password:
 
    ```bash
    rm -rf ~/bridge-mail-mcp ~/Library/Application\ Support/BridgeMailMCP
@@ -202,4 +234,4 @@ Then restart your AI app.
    security delete-generic-password -s bridge_mail_mcp
    ```
 
-3. Optional: remove uv by following [uv's uninstall instructions](https://docs.astral.sh/uv/getting-started/installation/#uninstallation).
+4. Optional: remove uv by following [uv's uninstall instructions](https://docs.astral.sh/uv/getting-started/installation/#uninstallation).
