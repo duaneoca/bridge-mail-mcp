@@ -200,7 +200,7 @@ Register it with macOS once. This records where bridge-mail-mcp is installed:
 uv run bridge-mail-mcp remote register
 ```
 
-Then turn remote access on. In the [menu bar app](app.md), open the window and switch on **Remote access**. Or run:
+Then turn remote access on. In the [menu bar app](app.md), open the window and switch on **Remote access**. Or run the command below, which does the same thing: it sets `remote.enabled` to `true` and starts the server. Either one refuses until the address, issuer, and at least one subject from step 3 are set.
 
 ```bash
 uv run bridge-mail-mcp remote start
@@ -212,7 +212,7 @@ Check it:
 uv run bridge-mail-mcp remote status
 ```
 
-It should say the server is listening on `127.0.0.1:8765`. From any computer, opening your public address with no token should give an error 401. That's correct: it means the tunnel works and the server is refusing requests without a token.
+It should say the server is listening on `127.0.0.1:8765`. From any computer, opening your public address with no token should give an error 401. That's correct: it means the tunnel works and the server is refusing requests without a token. If you added the Cloudflare address rule in step 1, you'll get Cloudflare's block page (error 403) instead, which is also correct; check from your agent in step 5.
 
 ## Step 5: connect your AI agent
 
@@ -242,6 +242,8 @@ No remote caller can send or delete mail, move mail to Trash or Spam, or change 
 To stop all remote access at once, switch off **Remote access** in the app, or run `uv run bridge-mail-mcp settings remote off`. Calls are refused from that moment, even if the server is still running. `uv run bridge-mail-mcp pause` stops local and remote access together.
 
 ## Agents that register themselves
+
+This section hasn't been checked against a live Auth0 tenant yet. That happens before release 0.3.0.
 
 Some agents don't accept a client ID. They register themselves with Auth0 the first time you connect, which is called dynamic client registration. Auth0 has it off by default. To turn it on, go to **Settings > Advanced**, turn on **Dynamic Client Registration (DCR)**, and click **Save**.
 

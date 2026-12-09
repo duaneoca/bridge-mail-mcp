@@ -132,7 +132,8 @@ The `bridge-mail-mcp` command is the M1 user interface and stays available after
 | `settings remote url <url>` / `issuer <url>` / `port <n>` / `max-profile <read_only\|organize>` | Sets the matching `remote` setting (M3) |
 | `settings remote allow-subject <sub>` / `disallow-subject <sub>` | Edits `remote.allowed_subjects` (M3) |
 | `remote register` / `remote unregister` | Writes or removes the launchd agent's plist (M3) |
-| `remote start` / `remote stop` / `remote status` | Loads, unloads, or reports the launchd agent (M3) |
+| `remote start` / `remote stop` | Sets `remote.enabled` and loads or unloads the launchd agent, like the app's switch (M3) |
+| `remote status` | Reports the settings, the plist, and whether the server is listening (M3) |
 
 Setup details:
 
@@ -191,7 +192,7 @@ Setup details:
 }
 ```
 
-`public_url` and `issuer` must be `https` URLs without user info, query, or fragment, at most 2,048 characters. `port` is 1024 to 65535. `max_profile` is `read_only` or `organize`. `allowed_subjects` holds up to 20 strings of 1 to 255 printable characters. Like any other mistake, an invalid `remote` block locks every tool, local ones included.
+`public_url` and `issuer` may be left out while the user is still setting up, so each `settings remote` command can save on its own. When present they must be `https` URLs without user info, query, or fragment, at most 2,048 characters. `settings remote on`, `remote start`, the app's switch, and `serve --http` refuse until both are set and `allowed_subjects` isn't empty. `port` is 1024 to 65535. `max_profile` is `read_only` or `organize`. `allowed_subjects` holds up to 20 strings of 1 to 255 printable characters. Like any other mistake, an invalid `remote` block locks every tool, local ones included.
 
 ## 4. Tools
 

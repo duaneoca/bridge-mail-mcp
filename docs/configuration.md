@@ -128,8 +128,8 @@ From release 0.3.0. Remote access lets an AI agent running in the cloud reach yo
 | Setting | Default | What it does |
 |---|---|---|
 | `remote.enabled` | `false` | `true` lets the remote server answer tool calls. With `false`, every remote call refuses with "Remote access is turned off", even if the remote server is running. Local use doesn't change. |
-| `remote.public_url` | none | The web address your tunnel gives the server, including the path, such as `https://mail.example.com/mcp`. Must start with `https://`, with no user name, `?`, or `#`. Tokens must be issued for exactly this address. |
-| `remote.issuer` | none | Your identity provider's issuer address, such as `https://example.us.auth0.com/`. Must start with `https://`. It must match what the provider reports, including any trailing `/`. |
+| `remote.public_url` | none | Can be left out while you set up, but remote access won't start without it. The web address your tunnel gives the server, including the path, such as `https://mail.example.com/mcp`. Must start with `https://`, with no user name, `?`, or `#`. Tokens must be issued for exactly this address. |
+| `remote.issuer` | none | Can be left out while you set up, but remote access won't start without it. Your identity provider's issuer address, such as `https://example.us.auth0.com/`. Must start with `https://`. It must match what the provider reports, including any trailing `/`. |
 | `remote.allowed_subjects` | `[]` | The accounts allowed in, by the provider's subject ID (for Auth0, a value such as `auth0\|6571...`). Up to 20. An empty list lets nobody in. |
 | `remote.max_profile` | `"read_only"` | The most a remote caller may do: `read_only` or `organize`. Remote calls get whichever is less: this, your `profile`, and the token's scopes. |
 | `remote.port` | `8765` | The port the remote server listens on, on this Mac only (`127.0.0.1`). 1024 to 65535. Your tunnel points at it. |
