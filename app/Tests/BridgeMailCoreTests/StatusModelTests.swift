@@ -159,6 +159,21 @@ struct StatusModelTests {
         }
     }
 
+    @Test func linesShowWhenTheServerCheckedButNeverAFutureTime() {
+        let status = Self.status([
+            Self.beat(bridge: true, bridgeAgo: 7, pin: true, pinAgo: 30),
+            Self.beat(bridge: true, bridgeAgo: 3, pin: true, pinAgo: -1_000_000),
+        ])
+        #expect(Self.line(status, .bridge)?.checkedAt == Self.now.addingTimeInterval(-3))
+        #expect(Self.line(status, .certificate)?.checkedAt == Self.now.addingTimeInterval(-30))
+        let bad = Self.status([
+            Self.beat(bridge: true, bridgeAgo: 1, pin: false, pinAgo: 20),
+            Self.beat(bridge: false, bridgeAgo: 4, pin: true, pinAgo: 2),
+        ])
+        #expect(Self.line(bad, .bridge)?.checkedAt == Self.now.addingTimeInterval(-4))
+        #expect(Self.line(bad, .certificate)?.checkedAt == Self.now.addingTimeInterval(-20))
+    }
+
     @Test func aFeedThatMayBeBehindIsANotice() {
         var feed = ActivityFeed()
         var snapshot = ActivitySnapshot(

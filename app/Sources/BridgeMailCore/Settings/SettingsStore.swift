@@ -209,7 +209,15 @@ public struct SettingsStore: Sendable {
 
     private func openLockFile(in folderFD: Int32) throws -> Int32 {
         let flags = O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK
-        let fd = openat(folderFD, ".settings.lock", flags, 0o600)
+        var fd = openat(folderFD, ".settings.lock", flags, 0o600)
+        // When two writers create the lock file at the same moment, macOS can
+        // fail one of them with ENOENT. The file exists by then, so try again.
+        var tries = 0
+        while fd < 0 && errno == ENOENT && tries < 20 {
+            tries += 1
+            usleep(1_000)
+            fd = openat(folderFD, ".settings.lock", flags, 0o600)
+        }
         if fd < 0 {
             if errno == ELOOP { throw SettingsWriteError.unsafeFolder("its lock file is a link") }
             throw SettingsWriteError.couldNotSave(Self.reason(errno))

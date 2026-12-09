@@ -9,8 +9,9 @@ import Foundation
 /// After two combining marks on one character, further marks are escaped
 /// too, so stacked marks can't draw over the rows around them.
 /// Backslashes are left alone, so the server's own escapes read as written.
-enum DisplayText {
-    static func clean(_ text: String, limit: Int) -> String {
+public enum DisplayText {
+    /// `text` made safe to show, at most `limit` characters.
+    public static func clean(_ text: String, limit: Int) -> String {
         var out = ""
         var length = 0
         var fitsWithMarker = out.endIndex

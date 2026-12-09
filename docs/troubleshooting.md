@@ -365,6 +365,18 @@ This is a fixed rule and can't be turned off. Move the message yourself in Proto
 
 The folder is in your `move.blocked_folders` setting. Remove it with `settings unblock-folder` if you want to allow it.
 
+### Folder names can't have an empty part, such as // or a / at the start
+
+Bridge's folder names never start with `/` or have two separators in a row, so a blocked folder written that way would never match. Type the name as Proton Mail shows it, such as `Folders/Receipts`.
+
+### That folder name has a character bridge-mail-mcp doesn't know
+
+The name has a character newer than the Unicode version the server uses, so the app can't be sure the server would compare it the same way. Real Proton Mail folder names almost never have one. If yours does, block it with the `settings` command, which uses the server's own rules:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp settings block-folder "Folders/Name"
+```
+
 ### Folder names can't contain control characters
 
 The assistant sent a folder name with an invisible control character, such as a line break. Nothing was moved. This can mean an email tried to trick the assistant. Ask it to pick the folder from `list_folders` again.
@@ -632,6 +644,14 @@ The settings file has a mistake. The app leaves a broken file alone so it can't 
 
 A `settings` command or another copy of the app was saving the settings at the same moment, and it didn't finish within 5 seconds. Nothing was changed. Try again. If it keeps happening, quit any other copy of the app and any `bridge-mail-mcp` command still running in Terminal.
 
+### Couldn't pause from the app
+
+If **Pause** fails, for example because the settings file has a problem or another program held it too long, the message ends with a command. Run it in Terminal to make every tool refuse at once. It works even when the settings file is broken, because it replaces the file with a clean, paused one:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp pause
+```
+
 ### Couldn't save the settings
 
 The app couldn't write the settings file, so nothing changed. The message gives the reason, such as a full disk. Free some disk space, or check that you own the settings folder:
@@ -664,7 +684,27 @@ The change would have broken a settings rule, so nothing was saved and your sett
 
 ### That folder is already blocked, Enter a folder name, Folder names can be at most 512 characters, or You can block at most 200 folders
 
-The blocked folder you entered wasn't added. Check the name against the folder list in Proton Mail, or remove a blocked folder you no longer need.
+The blocked folder you entered wasn't added. Check the name against the folder list in Proton Mail, or remove a blocked folder you no longer need. The app compares names the way the server does, so `Folders/Receipts` and `folders/RECEIPTS/` are the same folder.
+
+### Trash and Spam are always blocked
+
+You tried to block Trash, Spam, or a folder inside one, such as `Folders/Trash`. The server never moves mail into those, whatever the settings say, so there's nothing to add. This covers the other names Trash and Spam go by, such as Junk and Deleted Items.
+
+### Folder names can't have an empty part, such as // or a / at the start
+
+Bridge's folder names never start with `/` or have two separators in a row, so a blocked folder written that way would never match. Type the name as Proton Mail shows it, such as `Folders/Receipts`.
+
+### That folder name has a character bridge-mail-mcp doesn't know
+
+The name has a character newer than the Unicode version the server uses, so the app can't be sure the server would compare it the same way. Real Proton Mail folder names almost never have one. If yours does, block it with the `settings` command, which uses the server's own rules:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp settings block-folder "Folders/Name"
+```
+
+### Folder names can't contain control characters
+
+The name had an invisible control character in it, usually from pasting. No folder name has one, so type the name again.
 
 ### The activity log can't be read
 

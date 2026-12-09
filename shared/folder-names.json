@@ -1,0 +1,280 @@
+{
+ "about": "Folder names as the server reads them: policy.normalize_folder_name and is_always_blocked_name. server/tests/unit/test_folder_names.py checks them against the server, and the app's tests check the app.",
+ "names": [
+  {
+   "name": "Folders/Receipts",
+   "normalized": "folders/receipts",
+   "always_blocked": false
+  },
+  {
+   "name": "folders/receipts",
+   "normalized": "folders/receipts",
+   "always_blocked": false
+  },
+  {
+   "name": "FOLDERS/RECEIPTS/",
+   "normalized": "folders/receipts",
+   "always_blocked": false
+  },
+  {
+   "name": " Folders/Receipts. ",
+   "normalized": "folders/receipts",
+   "always_blocked": false
+  },
+  {
+   "name": "Folders.Receipts",
+   "normalized": "folders.receipts",
+   "always_blocked": false
+  },
+  {
+   "name": "Stra\u00dfe",
+   "normalized": "strasse",
+   "always_blocked": false
+  },
+  {
+   "name": "STRASSE",
+   "normalized": "strasse",
+   "always_blocked": false
+  },
+  {
+   "name": "\u1e9e",
+   "normalized": "ss",
+   "always_blocked": false
+  },
+  {
+   "name": "\ufb01nance",
+   "normalized": "finance",
+   "always_blocked": false
+  },
+  {
+   "name": "\uff26\uff4f\uff4c\uff44\uff45\uff52\uff53",
+   "normalized": "folders",
+   "always_blocked": false
+  },
+  {
+   "name": "\u03a3\u03b9\u03c3\u03c5\u03c6\u03bf\u03c2",
+   "normalized": "\u03c3\u03b9\u03c3\u03c5\u03c6\u03bf\u03c3",
+   "always_blocked": false
+  },
+  {
+   "name": "\u212a",
+   "normalized": "k",
+   "always_blocked": false
+  },
+  {
+   "name": "\u0130stanbul",
+   "normalized": "i\u0307stanbul",
+   "always_blocked": false
+  },
+  {
+   "name": "\u0149",
+   "normalized": "\u02bcn",
+   "always_blocked": false
+  },
+  {
+   "name": "caf\u00e9",
+   "normalized": "caf\u00e9",
+   "always_blocked": false
+  },
+  {
+   "name": "cafe\u0301",
+   "normalized": "caf\u00e9",
+   "always_blocked": false
+  },
+  {
+   "name": "\u2163",
+   "normalized": "iv",
+   "always_blocked": false
+  },
+  {
+   "name": "\u00b5",
+   "normalized": "\u03bc",
+   "always_blocked": false
+  },
+  {
+   "name": "\u13a0\u13a1",
+   "normalized": "\u13a0\u13a1",
+   "always_blocked": false
+  },
+  {
+   "name": "\uab70",
+   "normalized": "\u13a0",
+   "always_blocked": false
+  },
+  {
+   "name": "\u1f88",
+   "normalized": "\u1f00\u03b9",
+   "always_blocked": false
+  },
+  {
+   "name": "Labels/\u00c5r",
+   "normalized": "labels/\u00e5r",
+   "always_blocked": false
+  },
+  {
+   "name": "\u00a0Spaced\u3000",
+   "normalized": "spaced",
+   "always_blocked": false
+  },
+  {
+   "name": "\u0085Next\u2028",
+   "normalized": "next",
+   "always_blocked": false
+  },
+  {
+   "name": "\u2126",
+   "normalized": "\u03c9",
+   "always_blocked": false
+  },
+  {
+   "name": "\u1e9b\u0323",
+   "normalized": "\u1e69",
+   "always_blocked": false
+  },
+  {
+   "name": "\u0345",
+   "normalized": "\u03b9",
+   "always_blocked": false
+  },
+  {
+   "name": "\ud835\udc00bc",
+   "normalized": "abc",
+   "always_blocked": false
+  },
+  {
+   "name": "x\u200b",
+   "normalized": "x\u200b",
+   "always_blocked": false
+  },
+  {
+   "name": "\u1c80",
+   "normalized": "\u0432",
+   "always_blocked": false
+  },
+  {
+   "name": "\u0587",
+   "normalized": "\u0565\u0582",
+   "always_blocked": false
+  },
+  {
+   "name": "\ufb06",
+   "normalized": "st",
+   "always_blocked": false
+  },
+  {
+   "name": "Trash",
+   "normalized": "trash",
+   "always_blocked": true
+  },
+  {
+   "name": "trash",
+   "normalized": "trash",
+   "always_blocked": true
+  },
+  {
+   "name": "Folders/Trash",
+   "normalized": "folders/trash",
+   "always_blocked": true
+  },
+  {
+   "name": "Trash/Old",
+   "normalized": "trash/old",
+   "always_blocked": true
+  },
+  {
+   "name": "Spam",
+   "normalized": "spam",
+   "always_blocked": true
+  },
+  {
+   "name": "SPAM.",
+   "normalized": "spam",
+   "always_blocked": true
+  },
+  {
+   "name": "Junk E-mail",
+   "normalized": "junk e-mail",
+   "always_blocked": true
+  },
+  {
+   "name": "Deleted Items",
+   "normalized": "deleted items",
+   "always_blocked": true
+  },
+  {
+   "name": "Folders/Deleted Messages",
+   "normalized": "folders/deleted messages",
+   "always_blocked": true
+  },
+  {
+   "name": "\uff34\uff52\uff41\uff53\uff48",
+   "normalized": "trash",
+   "always_blocked": true
+  },
+  {
+   "name": "Bin",
+   "normalized": "bin",
+   "always_blocked": true
+  },
+  {
+   "name": "Binder",
+   "normalized": "binder",
+   "always_blocked": false
+  },
+  {
+   "name": "Trashy",
+   "normalized": "trashy",
+   "always_blocked": false
+  },
+  {
+   "name": "Folders/ junk /x",
+   "normalized": "folders/ junk /x",
+   "always_blocked": true
+  },
+  {
+   "name": "INBOX",
+   "normalized": "inbox",
+   "always_blocked": false
+  },
+  {
+   "name": "Archive",
+   "normalized": "archive",
+   "always_blocked": false
+  },
+  {
+   "name": "a/b/c",
+   "normalized": "a/b/c",
+   "always_blocked": false
+  },
+  {
+   "name": "/",
+   "normalized": "",
+   "always_blocked": false
+  },
+  {
+   "name": ".",
+   "normalized": "",
+   "always_blocked": false
+  },
+  {
+   "name": " ",
+   "normalized": "",
+   "always_blocked": false
+  },
+  {
+   "name": "Folders/Spam Filters",
+   "normalized": "folders/spam filters",
+   "always_blocked": false
+  },
+  {
+   "name": "\u13f8\u13fd",
+   "normalized": "\u13f0\u13f5",
+   "always_blocked": false
+  },
+  {
+   "name": "\uabbf",
+   "normalized": "\u13ef",
+   "always_blocked": false
+  }
+ ]
+}
