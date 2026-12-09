@@ -4,6 +4,10 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- The plan for remote access in 0.3.0: a draft guide, [docs/remote.md](docs/remote.md), and the `remote` settings in [docs/configuration.md](docs/configuration.md#remote). Remote access itself isn't built yet.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added

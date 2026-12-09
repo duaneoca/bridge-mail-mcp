@@ -72,7 +72,7 @@ In the [menu bar app](app.md), choose **Pause** or **Resume** from the menu.
 | Setting | Default | What it does |
 |---|---|---|
 | `_about` | a note pointing to this page | A note for people reading the file. bridge-mail-mcp ignores it, so you can change it, as long as it stays text of up to 1,000 characters. JSON doesn't allow comments, so this is where the file explains itself. The `settings` commands and `pause` rewrite it each time they save. |
-| `schema_version` | `1` | Version of the settings format. Don't change it. |
+| `schema_version` | `1` | Version of the settings format. Don't change it. From release 0.3.0 it becomes `2` when a `remote` section is added. |
 | `kill_switch` | `false` | `true` pauses every tool. |
 | `profile` | `"read_only"` | `read_only`, `organize`, or `custom`. See [profiles](#profiles). |
 
@@ -120,6 +120,21 @@ Trash and Spam are always blocked, whether or not they're listed. You can't unbl
 | Setting | Default | What it does |
 |---|---|---|
 | `attachments.download_dir` | `"~/Downloads/BridgeMailMCP"` | Not used yet. Reserved for the attachment download tool. |
+
+### `remote`
+
+From release 0.3.0. Remote access lets an AI agent running in the cloud reach your mail through a public web address. It is off unless this section exists and `remote.enabled` is `true`. Set it up by following [remote access](remote.md), which explains each value. A mistake in this section makes every tool refuse, local ones too, the same as any other mistake in the file.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `remote.enabled` | `false` | `true` lets the remote server answer tool calls. With `false`, every remote call refuses with "Remote access is turned off", even if the remote server is running. Local use doesn't change. |
+| `remote.public_url` | none | Can be left out while you set up, but remote access won't start without it. The web address your tunnel gives the server, including the path, such as `https://mail.example.com/mcp`. Must start with `https://`, with no user name, `?`, or `#`. Tokens must be issued for exactly this address. |
+| `remote.issuer` | none | Can be left out while you set up, but remote access won't start without it. Your identity provider's issuer address, such as `https://example.us.auth0.com/`. Must start with `https://`. It must match what the provider reports, including any trailing `/`. |
+| `remote.allowed_subjects` | `[]` | The accounts allowed in, by the provider's subject ID (for Auth0, a value such as `auth0\|6571...`). Up to 20. An empty list lets nobody in. |
+| `remote.max_profile` | `"read_only"` | The most a remote caller may do: `read_only` or `organize`. Remote calls get whichever is less: this, your `profile`, and the token's scopes. |
+| `remote.port` | `8765` | The port the remote server listens on, on this Mac only (`127.0.0.1`). 1024 to 65535. Your tunnel points at it. |
+
+The remote server never listens on any address but `127.0.0.1`. Only your tunnel can reach it.
 
 ## Example
 

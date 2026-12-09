@@ -1,6 +1,6 @@
 # bridge-mail-mcp specification
 
-Status: milestone 1 built and released as 0.1.0; approved for milestone 2. Lives at `docs/internal/SPEC.md` in the repo.
+Status: milestones 1 and 2 built and released as 0.1.0 and 0.2.0; milestone 3 in progress. Lives at `docs/internal/SPEC.md` in the repo.
 
 ## 1. Purpose
 
@@ -55,9 +55,29 @@ Milestone 3, direct remote access, for cloud agents that call remote MCP servers
 - The user exposes it through a tunnel. The docs cover Cloudflare Tunnel (with an edge rule that admits only the client's published egress addresses where the client publishes them) and Tailscale Funnel (TLS ends on the Mac). Tailscale without Funnel does not work, because cloud clients are not on the user's tailnet.
 - The server is an OAuth resource server under the MCP authorization spec. It does not issue tokens. Any standards-compliant OpenID Connect provider issues them, configured by issuer URL. The docs include one worked example.
 - Every request without a valid token gets `401` with a `WWW-Authenticate` header pointing at the protected resource metadata, before any MCP processing.
-- Token checks: signature against the provider's JWKS, issuer, audience equal to the server's public URL, expiry, and subject in an allowlist in settings.
-- Remote callers have their own ceiling, `remote.max_profile`, default `read_only`, separate from the local profile. A stolen token can at most do what that ceiling allows. Token scopes can narrow it, never widen it.
-- The activity log records the transport and the caller for every call.
+- Token checks: signature against the provider's JWKS, issuer, audience equal to the server's public URL, expiry, and subject in an allowlist in settings. Details below.
+- Remote callers have their own ceiling, `remote.max_profile`, default `read_only`, separate from the local profile. A stolen token can at most do what that ceiling allows. Token scopes can narrow it, never widen it (`decisions/0018-remote-ceiling-and-scopes.md`).
+- The activity log records the transport and the caller for every call. Requests refused for authentication are counted in the HTTP server's heartbeat (section 7).
+- The server never registers clients. Registration is between the client and the identity provider (`decisions/0016-oauth-client-registration.md`). The docs walk through Auth0 (`decisions/0017-auth0-worked-example.md`).
+
+#### Token checks
+
+- The server fetches `<issuer>/.well-known/openid-configuration` over verified HTTPS. Its `issuer` must equal `remote.issuer` exactly, and its `jwks_uri` must be `https`. Requests have timeouts and a size cap and don't follow redirects to another host. This and the key fetch are the only connections the server makes off the Mac.
+- Keys are cached for an hour. A token naming an unknown key ID causes a refetch at most once a minute.
+- Accepted algorithms: RS256, PS256, ES256, EdDSA. Never `none` or any HS algorithm. The key is chosen by `kid`, and its type must match the algorithm.
+- Required claims: `iss`, `aud`, `exp`, `sub`. `aud` must contain `remote.public_url`. `nbf` is honored when present. Clock leeway is 60 seconds.
+- Tokens over 8 KB are refused before parsing. The subject must be in `remote.allowed_subjects`; an empty list refuses everyone.
+- Scopes come from the `scope` claim (space-separated) and from `scp` or `permissions` arrays. `mail:read` allows reading; `mail:organize` allows the organize tools and `mark_as_read`. A token without `mail:read` can call nothing.
+- Any failure gives `401` with `WWW-Authenticate`. The reason goes to `server.log` as a fixed code, never with the token or its claims.
+
+#### HTTP server
+
+- `bridge-mail-mcp serve --http` binds `127.0.0.1` on `remote.port`. The address can't be changed. It refuses to start unless the settings are valid and `remote` is filled in.
+- Routes: protected resource metadata at `/.well-known/oauth-protected-resource` plus the public URL's path, and the MCP endpoint at the public URL's path. Nothing else answers.
+- The `Host` header must be the public URL's host or `127.0.0.1:<port>`. No CORS. Forwarded headers are ignored.
+- Request bodies, headers, connections, and time are capped. The 4-call limit from section 4 still applies.
+- Sessions are bound to the token subject that opened them. A request with another subject's token is refused.
+- A launchd agent runs it. `bridge-mail-mcp remote register` writes the plist; the menu bar app or `remote start` and `remote stop` turn it on and off (`decisions/0019-app-starts-remote-service.md`).
 - The threat model covers the identity provider, the tunnel provider (Cloudflare can read traffic at its edge; Funnel does not decrypt), and token theft.
 
 In both cases, tool results reach the AI vendor's servers, the same as any email content an assistant reads in a conversation. The threat model says this plainly.
@@ -107,6 +127,13 @@ The `bridge-mail-mcp` command is the M1 user interface and stays available after
 | `settings block-folder <name>` / `settings unblock-folder <name>` | Edits `move.blocked_folders`. Trash and Spam can't be unblocked |
 | `settings subjects <on\|off>` | Sets `activity.include_subjects` |
 | `pause` / `resume` | Sets the kill switch |
+| `serve --http` | Runs the MCP server over Streamable HTTP on `127.0.0.1` (M3). What the launchd agent runs |
+| `settings remote <on\|off>` | Sets `remote.enabled` (M3) |
+| `settings remote url <url>` / `issuer <url>` / `port <n>` / `max-profile <read_only\|organize>` | Sets the matching `remote` setting (M3) |
+| `settings remote allow-subject <sub>` / `disallow-subject <sub>` | Edits `remote.allowed_subjects` (M3) |
+| `remote register` / `remote unregister` | Writes or removes the launchd agent's plist (M3) |
+| `remote start` / `remote stop` | Sets `remote.enabled` and loads or unloads the launchd agent, like the app's switch (M3) |
+| `remote status` | Reports the settings, the plist, and whether the server is listening (M3) |
 
 Setup details:
 
@@ -152,7 +179,20 @@ Setup details:
 }
 ```
 
-`profile` is one of `read_only`, `organize`, or `custom`. With `custom`, per-tool booleans under `tools` decide, and a missing entry means off. Profile definitions are in section 5. `imap_security` is `starttls` (Bridge's default) or `ssl`. `imap_host` must be a loopback address (`127.0.0.1` or `::1`). Host names, including `localhost`, fail validation because a resolver or hosts file could point them elsewhere, so the password is never sent off the Mac. Trash and Spam are always blocked and do not need to appear in `blocked_folders`. M3 adds a `remote` block; `schema_version` changes when it does.
+`profile` is one of `read_only`, `organize`, or `custom`. With `custom`, per-tool booleans under `tools` decide, and a missing entry means off. Profile definitions are in section 5. `imap_security` is `starttls` (Bridge's default) or `ssl`. `imap_host` must be a loopback address (`127.0.0.1` or `::1`). Host names, including `localhost`, fail validation because a resolver or hosts file could point them elsewhere, so the password is never sent off the Mac. Trash and Spam are always blocked and do not need to appear in `blocked_folders`. M3 adds the `remote` block below and `schema_version` 2. A file without `remote` may stay at version 1; writers move it to 2 when they add `remote`. A missing block means remote access is off.
+
+```json
+"remote": {
+  "enabled": false,
+  "public_url": "https://mail.example.com/mcp",
+  "issuer": "https://example.us.auth0.com/",
+  "allowed_subjects": [],
+  "max_profile": "read_only",
+  "port": 8765
+}
+```
+
+`public_url` and `issuer` may be left out while the user is still setting up, so each `settings remote` command can save on its own. When present they must be `https` URLs without user info, query, or fragment, at most 2,048 characters. `settings remote on`, `remote start`, the app's switch, and `serve --http` refuse until both are set and `allowed_subjects` isn't empty. `port` is 1024 to 65535. `max_profile` is `read_only` or `organize`. `allowed_subjects` holds up to 20 strings of 1 to 255 printable characters. Like any other mistake, an invalid `remote` block locks every tool, local ones included.
 
 ## 4. Tools
 
@@ -240,10 +280,12 @@ Full write-up goes in `docs/threat-model.md`. The short version:
 
 ## 7. Activity log
 
-`activity.db` tables (schema in `shared/activity.sql`, with a packaged copy and a test that they match; `PRAGMA user_version` is the format version, 2 from 0.2.0):
+`activity.db` tables (schema in `shared/activity.sql`, with a packaged copy and a test that they match; `PRAGMA user_version` is the format version: 2 from 0.2.0, 3 from 0.3.0):
 
 - `calls`: id, started_at, transport, caller, tool, allowed, reason, is_write, folder, message_count, subject (only when enabled), outcome (`ok`, `refused`, `error`, or empty while running), summary, duration_ms
-- `heartbeat`: one row per running server process, keyed by pid: started_at, last_seen, version, transport, settings_state (`ok`, `paused`, `missing`, `invalid`), profile, bridge_reachable, bridge_checked_at, pin_ok, pin_checked_at
+- `heartbeat`: one row per running server process, keyed by pid: started_at, last_seen, version, transport, settings_state (`ok`, `paused`, `missing`, `invalid`), profile, bridge_reachable, bridge_checked_at, pin_ok, pin_checked_at, remote_rejected_count, remote_rejected_at
+
+Format 3 (from 0.3.0) adds `remote_rejected_count` and `remote_rejected_at`: the number of HTTP requests refused for authentication since that server started, and the newest one's time. They're empty for a stdio server. No token, claim, subject, or address is stored. Upgrading from format 1 or 2 follows the format 2 rule below. See `decisions/0020-rejected-requests-in-heartbeat.md`.
 
 `pin_ok` is 1 when the last real connection's certificate matched the pin, 0 when it didn't or the pin was missing or unusable, and empty before any connection has reached the certificate. A connection that fails before the certificate (Bridge not running) leaves it unchanged. The server makes no connections just to fill it in. Each beat it reads the pin file (a local read): a missing or unusable pin gives 0 at once, with `pin_checked_at` the time of that beat, and a connection's result counts only while its pin is still the saved one and the account's host, port, and security are unchanged, so after `setup --repin` or a new port the field is empty until the next connection. A result can be old: later connections that fail before the certificate leave it as it was, so the app shows its time and doesn't treat it as current while Bridge is unreachable. It's empty too when no account is set up or the settings file is missing or invalid. Format 2 adds `pin_ok` and `pin_checked_at`. A server that opens a format 1 file adds them in one `BEGIN IMMEDIATE` transaction with `user_version` set last, so a crash leaves format 1; any other format is still refused. See `decisions/0013-pin-status-in-heartbeat.md`.
 
@@ -300,12 +342,13 @@ A status line, Pause or Resume, Open bridge-mail-mcp, Open at Login (a checkmark
 - **Status:** Bridge, server, MCP client, cert. Each with a plain-language fix when it's red
 - **Activity:** live feed from `activity.db`, rejected calls highlighted, with a filter to show only refusals. The newest 500 calls are kept in memory
 - **Permissions:** profile picker, per-tool toggles under Custom, blocked folders (Trash and Spam listed as always blocked; names compared as `policy.normalize_folder_name` compares them, kept in step by `shared/folder-names.json` and case-folding and unassigned-character tables generated from Python), kill switch (a failed Pause gives the `bridge-mail-mcp pause` command), subjects in the activity log
+- **Remote (M3):** whether remote access is on, whether the HTTP server is listening (a fresh heartbeat with transport `http`), the public URL, the last remote call (time, tool, caller), and requests refused for authentication. A **Remote access** switch and the remote ceiling picker. Issuer, URL, and allowed subjects are shown read-only with the `settings remote` commands for changes
 - **Account:** Bridge username, host, port, and connection security, read-only, with the `bridge-mail-mcp setup` command for changes. Editing them, writing the app password to the Keychain, and re-pinning the certificate are M4
 - **Setup (M4):** install or update the server runtime, add or repair the MCP client config entry, restart the client
 
 ### App rules
 
-- The app never talks to IMAP or SMTP (hard rule 10). In M2 it never touches the Keychain or any MCP client config; its only writes are to `settings.json`.
+- The app never talks to IMAP or SMTP (hard rule 10). It never touches the Keychain or any MCP client config before M4. Its only writes are to `settings.json`, and from M3 it runs `/bin/launchctl bootstrap` or `bootout` with fixed arguments on the remote service's fixed plist path (`decisions/0019-app-starts-remote-service.md`).
 - Settings writes follow section 3: the writers' lock, atomic replace, mode 0600, validation before saving, the same `_about` note, `tools.download_attachment` dropped. The app refuses to edit a missing or invalid file and shows the command that fixes it (`bridge-mail-mcp setup` or `bridge-mail-mcp settings show`). It never creates the file.
 - `activity.db` is untrusted input (section 7). The app opens it read-only, refuses a symlink or a file another user owns, reads formats 1 and 2, keeps read transactions short, and escapes and caps text again before showing it. With no server running, it reads the main file as unchanging, because a read-only connection can't create `-shm`. A certificate match is shown as not current while Bridge is unreachable. It reads only a file with the server's two tables and no views or triggers, with values capped at 64 KB and each read cut off after 2 seconds. Any running server's red result counts, including a server that says the settings are missing or invalid when the app's own read finds them valid.
 - The app cannot restart the server directly. When the heartbeat goes stale, it offers to restart the MCP client (M4).
@@ -359,13 +402,17 @@ CI cannot run Bridge. The docs state what CI covers and what the manual checklis
 | Certificate status for the app | Server records the last pin check in its heartbeat; `activity.db` format 2 | `decisions/0013-pin-status-in-heartbeat.md` |
 | M2 window scope | Status, Activity, Permissions; Account read-only; Account editing and Setup in M4 | `decisions/0014-m2-window-scope.md` |
 | App distribution from 0.2.0 | Developer ID signed and notarized zip on GitHub Releases, built on the owner's Mac; DMG and CI build in M5 | `decisions/0015-signed-app-from-0-2-0.md` |
+| Remote OAuth client registration | The identity provider handles it; the server never registers clients; docs default to pre-registered | `decisions/0016-oauth-client-registration.md` |
+| Worked example identity provider | Auth0, documented in full | `decisions/0017-auth0-worked-example.md` |
+| Remote ceiling and scopes | Local settings, `remote.max_profile`, and `mail:read` / `mail:organize` scopes must all allow a remote call | `decisions/0018-remote-ceiling-and-scopes.md` |
+| Running the remote service | CLI writes the launchd plist; app and CLI turn it on and off | `decisions/0019-app-starts-remote-service.md` |
+| Rejected remote requests | Counted in the heartbeat, `activity.db` format 3, no token contents | `decisions/0020-rejected-requests-in-heartbeat.md` |
 
 ### Open
 
 | Decision | Options | Notes |
 |---|---|---|
 | Send to self | Build or skip | Allowlist of the user's own addresses, enforced in Python, off by default. Lets the assistant email the user a summary |
-| Remote OAuth client registration | Pre-registered client or dynamic client registration | Decide in M3. Pre-registered is a smaller surface; some clients require dynamic registration |
 | Optional high-risk tools | Never, or later behind a hardware-gated tier | Not for v1. Some users may want delete or send. If built: enabling them requires settings signed by the app with a Secure Enclave key that needs Touch ID, and the server refuses every tool on a missing or bad signature, so a hand-edited file or a computer-use click cannot turn them on. Delete would mean move to Trash, never EXPUNGE; send would have an allowlist, a daily cap, and a delayed send the user can cancel. Possibly a separate install option so default installs never contain the code. Does not address the Bridge password exposure in section 6 |
 
 ## 12. Documentation set
@@ -375,6 +422,7 @@ User-facing, in `docs/` unless noted:
 - `README.md` (repo root): what it does, what it can't do, a 60-second overview, link to install. The threat model summary appears here, not buried
 - `install.md`: from "I have a Mac and a Proton plan" to "my assistant listed my folders," with screenshots of every Bridge and app screen involved (from M4; 0.1.0 is text-only, see `decisions/0010-screenshots-from-m4.md`)
 - `configuration.md`: every setting, its default, and what it changes
+- `remote.md` (from M3): remote access, the Auth0 walkthrough, Cloudflare Tunnel and Tailscale Funnel, and connecting a client
 - `app.md` (from M2): the menu bar app, every section of its window, what each icon color means, and every message it shows
 - `tools.md`: every tool, its inputs, its outputs, which profile allows it
 - `threat-model.md`: section 6 expanded
