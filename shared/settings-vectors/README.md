@@ -18,11 +18,12 @@ All data is synthetic. Never add a real address or anything from a real mailbox.
 | `syntax` | Not JSON | `line` and `column` where Python's parser stopped, both from 1. Columns count Unicode code points, not bytes. A byte order mark is a syntax error at line 1, column 1 |
 | `constant` | `NaN`, `Infinity`, or `-Infinity` | None |
 | `number_too_long` | A number with more than 4300 digits | None |
+| `lone_surrogate` | A `\u` escape for half of a UTF-16 pair (`\ud800` to `\udfff`) that isn't part of a correct high-then-low pair, in a value or a setting name. It isn't text, so it's treated like bytes that aren't UTF-8 | None |
 | `too_deep` | Objects and arrays nested more than 8 levels, counting the outermost braces as 1 | None |
 | `duplicate_key` | A setting name written twice in one section | `key`, and `lines`: the line of the second copy when the name appears exactly twice in the file, and otherwise one entry per copy (up to five), so a line with two copies is listed twice. None when the name was written with an escape |
 | `schema` | Valid JSON that breaks a rule in `shared/settings.schema.json` or SPEC section 3 | `problems`: every problem as a `path` and `rule` |
 
-When a file has problems of several kinds, the first in this order wins: `too_large`, `not_utf8`, then the first problem the parser meets reading from the start, then `too_deep`, then `schema`. The parser meets a `syntax`, `constant`, or `number_too_long` problem where it is written, but a `duplicate_key` only when the section holding it closes. So a duplicate in the top-level section loses to any later syntax error, while a duplicate in an inner section wins over problems after that section's closing brace. The `order-` vectors pin this. A file nested very deeply is `too_deep` wherever the parser stops.
+When a file has problems of several kinds, the first in this order wins: `too_large`, `not_utf8`, then the first problem the parser meets reading from the start, then `lone_surrogate`, then `too_deep`, then `schema`. The parser meets a `syntax`, `constant`, or `number_too_long` problem where it is written, but a `duplicate_key` only when the section holding it closes. So a duplicate in the top-level section loses to any later syntax error, while a duplicate in an inner section wins over problems after that section's closing brace. The `order-` vectors pin this. A file nested very deeply is `too_deep` wherever the parser stops.
 
 ### Schema paths and rules
 

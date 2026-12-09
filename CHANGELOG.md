@@ -9,6 +9,10 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Documentation for the menu bar app coming in 0.2.0: [docs/app.md](docs/app.md), a section in the install guide for building it, its messages in troubleshooting, and what it can and can't do in the threat model. The app needs macOS 15 or later.
 - The menu bar app's project in `app/`: a placeholder app with a menu bar icon that opens an empty window, built with XcodeGen and checked in CI. It builds with the install guide's commands and signs ad hoc unless you add your own team.
 
+### Changed
+
+- A settings file with a `\u` escape for half of a character pair on its own (such as `\ud800`) is now invalid, so every tool refuses until it's fixed, the same as a file that isn't UTF-8. These escapes aren't real text, and the menu bar app can't read them. Settings commands never write them.
+
 ## [0.1.0] - 2026-12-08
 
 ### Added

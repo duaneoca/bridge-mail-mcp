@@ -37,7 +37,7 @@ bridge-mail-mcp **fails closed**. If the settings file is missing, can't be read
 
 The settings commands and the menu bar app won't edit a broken file, so they can't make it worse. The exception is `pause`: it saves a copy of the broken file (named `settings.json.invalid-` plus the date and time) and then replaces it with a new, paused, read-only file. It keeps your `account` section if that section on its own is correct, so you don't have to run setup again. It resets everything else to the defaults (read-only profile, no tool switches, no blocked folders, subjects off) and tells you so. Copy any settings you want back from the saved copy, or set them again with the `settings` commands, then run `resume`. `pause` works with a broken file as long as the settings folder can be written to. If it can't save the copy, it changes nothing and tells you why.
 
-The file must be strict JSON: no duplicate settings, `true` and `false` rather than `1` and `0`, whole numbers without quotes or a decimal point (`1143`, not `"1143"` or `1143.0`), and no settings that aren't listed on this page.
+The file must be strict JSON: no duplicate settings, no `\u` escapes for half of a character pair (`\ud800` to `\udfff` on their own; a correct pair such as `\ud83d\udceb` is fine), `true` and `false` rather than `1` and `0`, whole numbers without quotes or a decimal point (`1143`, not `"1143"` or `1143.0`), and no settings that aren't listed on this page.
 
 ## Profiles
 
