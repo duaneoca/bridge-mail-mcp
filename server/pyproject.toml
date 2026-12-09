@@ -1,6 +1,6 @@
 [project]
 name = "bridge-mail-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "MCP server that gives an AI assistant read, search, draft, and organize access to Proton Mail through Proton Mail Bridge. No send, no delete."
 license = "MIT"
 requires-python = ">=3.13,<3.14"
