@@ -56,14 +56,19 @@ public struct SettingsStore: Sendable {
     }
 
     /// The store for the data folder the server uses:
-    /// `~/Library/Application Support/BridgeMailMCP`, or `BRIDGE_MAIL_MCP_HOME`
-    /// when set, as for the server's tests.
+    /// `~/Library/Application Support/BridgeMailMCP`.
+    ///
+    /// Debug builds also follow `BRIDGE_MAIL_MCP_HOME`, as the server's tests do.
+    /// Release builds don't, so a stray variable can't point the app's Pause at
+    /// a file the server never reads.
     public static func standard() -> SettingsStore {
-        if let override = ProcessInfo.processInfo.environment["BRIDGE_MAIL_MCP_HOME"],
-            !override.isEmpty
-        {
-            return SettingsStore(folder: (override as NSString).expandingTildeInPath)
-        }
+        #if DEBUG
+            if let override = ProcessInfo.processInfo.environment["BRIDGE_MAIL_MCP_HOME"],
+                !override.isEmpty
+            {
+                return SettingsStore(folder: (override as NSString).expandingTildeInPath)
+            }
+        #endif
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         return SettingsStore(folder: home + "/Library/Application Support/BridgeMailMCP")
     }
@@ -126,6 +131,12 @@ public struct SettingsStore: Sendable {
     /// Everything after the folder check goes through one descriptor for the
     /// folder, so swapping the folder for a link part way through can't
     /// redirect the write.
+    ///
+    /// Change only what the user changed, on the settings `change` is given.
+    /// Assigning a whole `Settings` kept from earlier would undo anything
+    /// another writer saved since, such as `bridge-mail-mcp pause`. Don't skip
+    /// a save because two `Settings` are `==`: Swift compares text by
+    /// canonical equivalence, and the file and the server compare code points.
     @discardableResult
     public func update(
         timeout: Double = 5, _ change: (inout Settings) throws -> Void
@@ -164,7 +175,10 @@ public struct SettingsStore: Sendable {
     }
 
     /// Open the folder, which must be a real folder, not a link, owned by this
-    /// user, that no one else can change. A missing folder means setup hasn't run.
+    /// user. If others can change it, it is made private (0700), as the server's
+    /// own folder check does, rather than refused: refusing would leave Pause
+    /// unusable while the server keeps running. A missing folder means setup
+    /// hasn't run.
     private func openFolder() throws -> Int32 {
         let fd = open(folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         if fd < 0 {
@@ -181,8 +195,8 @@ public struct SettingsStore: Sendable {
             problem = Self.reason(errno)
         } else if info.st_uid != getuid() {
             problem = "it belongs to another user"
-        } else if info.st_mode & (S_IWGRP | S_IWOTH) != 0 {
-            problem = "other users can change it"
+        } else if info.st_mode & 0o777 != 0o700 && fchmod(fd, 0o700) != 0 {
+            problem = "it couldn't be made private (\(Self.reason(errno)))"
         } else {
             problem = nil
         }
@@ -201,7 +215,9 @@ public struct SettingsStore: Sendable {
             throw SettingsWriteError.couldNotSave(Self.reason(errno))
         }
         var info = stat()
-        if fstat(fd, &info) != 0 || info.st_mode & S_IFMT != S_IFREG || info.st_uid != getuid() {
+        if fstat(fd, &info) != 0 || info.st_mode & S_IFMT != S_IFREG || info.st_uid != getuid()
+            || info.st_nlink > 1
+        {
             close(fd)
             throw SettingsWriteError.unsafeFolder("its lock file isn't a plain file of yours")
         }

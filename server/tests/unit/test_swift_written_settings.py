@@ -4,7 +4,8 @@ The Swift test CrossCheckOutput writes them when BRIDGE_MAIL_MCP_SWIFT_OUTPUT
 names a folder; the swift CI workflow then runs this test against that folder.
 Without the variable these tests are skipped.
 
-- written/*.json: settings the app saved. Each must load as valid, and be
+- written/*.json: settings the app saved. Each must load as valid, mean
+  exactly what the app meant (written/*.intent, compared by code point), and be
   exactly the bytes the server itself would write for the same settings, so
   the app's file and `_about` note match the server's (decision 0012).
 - messages.json: the app's message for every invalid settings vector. Each
@@ -42,6 +43,27 @@ def test_the_server_accepts_and_would_write_the_same_bytes(path: Path) -> None:
     assert loaded.problem is None
     expected = json.dumps(to_document(loaded.settings), indent=2) + "\n"
     assert path.read_bytes() == expected.encode("utf-8")
+    # And it read what the app meant, compared by code point.
+    intent = json.loads(path.with_suffix(".intent").read_text("utf-8"))
+    settings = loaded.settings
+    account = settings.account
+    assert intent == {
+        "kill_switch": settings.kill_switch,
+        "profile": settings.profile,
+        "enabled_tools": sorted(settings.enabled_tools),
+        "account": None
+        if account is None
+        else {
+            "bridge_user": account.bridge_user,
+            "imap_host": account.imap_host,
+            "imap_port": account.imap_port,
+            "imap_security": account.imap_security,
+            "keychain_service": account.keychain_service,
+        },
+        "blocked_folders": list(settings.blocked_folders),
+        "include_subjects": settings.include_subjects,
+        "download_dir": settings.download_dir,
+    }
 
 
 def test_the_app_gives_the_servers_message_for_every_invalid_vector() -> None:

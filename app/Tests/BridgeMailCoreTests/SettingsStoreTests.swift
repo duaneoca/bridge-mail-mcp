@@ -148,14 +148,24 @@ struct SettingsStoreTests {
         try temp.store.update(timeout: 0.3) { $0.killSwitch = true }
     }
 
-    @Test func aFolderOthersCanChangeIsRefused() throws {
+    @Test func aFolderOthersCanChangeIsMadePrivate() throws {
         let temp = try TempFolder()
         try temp.write(Self.minimal)
         chmod(temp.path, 0o777)
+        try temp.store.update { $0.killSwitch = true }
+        var info = stat()
+        stat(temp.path, &info)
+        #expect(info.st_mode & 0o777 == 0o700)
+    }
+
+    @Test func aHardLinkedLockFileIsRefused() throws {
+        let temp = try TempFolder()
+        try temp.write(Self.minimal)
+        try temp.write("", to: "elsewhere")
+        link(temp.path + "/elsewhere", temp.path + "/.settings.lock")
         #expect(
             error { try temp.store.update { _ in } }
-                == .unsafeFolder("other users can change it"))
-        chmod(temp.path, 0o700)
+                == .unsafeFolder("its lock file isn't a plain file of yours"))
     }
 
     @Test func aLinkedFolderIsRefused() throws {

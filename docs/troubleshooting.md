@@ -644,18 +644,12 @@ The first column should start with `drwx` and the owner should be you.
 
 ### The settings folder isn't safe to use
 
-The settings folder is a link to somewhere else, belongs to another user, or other users can change it, or the lock file inside it (`.settings.lock`) is a link or isn't yours. The app won't save settings there. Check the folder with the command above.
+The settings folder is a link to somewhere else or belongs to another user, or the lock file inside it (`.settings.lock`) is a link or isn't yours. The app won't save settings there. Check the folder with the command above. (If other users could change the folder, the app makes it private itself, as setup does, and carries on.)
 
 If the message names the lock file, remove it. The next save makes a new one:
 
 ```bash
 rm ~/Library/Application\ Support/BridgeMailMCP/.settings.lock
-```
-
-If it's yours but other users can change it, make it private:
-
-```bash
-chmod 700 ~/Library/Application\ Support/BridgeMailMCP
 ```
 
 If it's a link, or the owner isn't you, move it aside and run setup again. This starts over: setup asks for your Bridge details and certificate again, and your other settings go back to the defaults.

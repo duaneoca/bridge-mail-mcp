@@ -158,6 +158,24 @@ struct CrossCheckOutput {
         ]
     }
 
+    /// The settings as plain values, compared field by field in Python.
+    static func intent(_ settings: Settings) -> [String: Any] {
+        var account: Any = NSNull()
+        if let value = settings.account {
+            account = [
+                "bridge_user": value.bridgeUser, "imap_host": value.imapHost,
+                "imap_port": value.imapPort, "imap_security": value.imapSecurity.rawValue,
+                "keychain_service": value.keychainService,
+            ]
+        }
+        return [
+            "kill_switch": settings.killSwitch, "profile": settings.profile.rawValue,
+            "enabled_tools": settings.enabledTools.map(\.rawValue).sorted(),
+            "account": account, "blocked_folders": settings.blockedFolders,
+            "include_subjects": settings.includeSubjects, "download_dir": settings.downloadDir,
+        ]
+    }
+
     @Test func writeFilesForTheServerToCheck() throws {
         guard let output = ProcessInfo.processInfo.environment["BRIDGE_MAIL_MCP_SWIFT_OUTPUT"],
             !output.isEmpty
@@ -168,6 +186,10 @@ struct CrossCheckOutput {
         for (name, settings) in Self.samples {
             let bytes = SettingsFile.encode(settings)
             try Data(bytes).write(to: written.appendingPathComponent(name + ".json"))
+            // What the app meant, so the server can check it read the same thing.
+            let intent = try JSONSerialization.data(
+                withJSONObject: Self.intent(settings), options: [.sortedKeys])
+            try intent.write(to: written.appendingPathComponent(name + ".intent"))
         }
         var messages: [String: String] = [:]
         for name in Vectors.names("invalid") {
