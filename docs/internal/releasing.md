@@ -16,6 +16,7 @@ Each milestone ends with a release. M1 is `0.1.0`, M2 `0.2.0`, M3 `0.3.0`, M4 `0
 2. **Prepare the release PR** on a branch named `release/vX.Y.Z`:
    - In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and add a new empty `## [Unreleased]` above it.
    - Set `version = "X.Y.Z"` in `server/pyproject.toml` and run `uv lock`.
+   - From 0.2.0: set `MARKETING_VERSION` to `"X.Y.Z"` in `app/project.yml`, and add 1 to `CURRENT_PROJECT_VERSION`.
    - Open the PR. The owner reviews and merges.
 
 3. **Tag the merged commit** on `main`:
