@@ -212,8 +212,6 @@ def _account_text_problem(account: Mapping[str, Any]) -> str | None:
     """Checks the schema's regex dialect can't express exactly."""
     if _CONTROL_CHARACTER.search(account["bridge_user"]):
         return "account.bridge_user: contains a control character or line break"
-    if _SURROGATE.search(account["bridge_user"]):
-        return f"account.bridge_user: {LONE_SURROGATE_PROBLEM.removeprefix('the settings file ')}"
     if not _KEYCHAIN_SERVICE.fullmatch(account["keychain_service"]):
         return "account.keychain_service: use 1 to 64 letters, digits, dots, dashes, or underscores"
     return None
@@ -366,6 +364,11 @@ def validation_problem(document: Any) -> str | None:
 
 def _account_problem(raw: Any) -> bool:
     if nesting_depth(raw) > MAX_NESTING:
+        return True
+    # A locked file's account is kept only so pause can save it again. One
+    # holding a lone surrogate anywhere couldn't be saved, so it isn't kept,
+    # whatever the schema allows in each field.
+    if has_lone_surrogate(raw):
         return True
     if any(True for _ in _ACCOUNT_VALIDATOR.iter_errors(raw)):
         return True

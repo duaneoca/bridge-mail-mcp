@@ -692,6 +692,10 @@
       "note": "In bridge_user",
       "kind": "lone_surrogate"
     },
+    "order-too-deep-then-lone-surrogate.json": {
+      "note": "Nesting is checked before lone surrogates",
+      "kind": "too_deep"
+    },
     "top-array.json": {
       "note": "The file must be one object",
       "kind": "schema",
