@@ -130,6 +130,14 @@ To also check that the server accepts the settings the app writes, as CI does, h
 
 The settings code in `app/Sources/BridgeMailCore/Settings/` copies the server's rules, messages, and file format exactly. Change a rule on both sides in one PR, with a vector in `shared/settings-vectors/` that pins it.
 
+Blocked folder names are compared as the server's `policy.normalize_folder_name` does. The app's case folding and its list of characters the server's Unicode doesn't know are generated from the server's Python into `app/Sources/BridgeMailCore/Settings/PythonUnicode.swift`. When the server moves to a new Python version, regenerate it, and commit the result with the version change:
+
+```bash
+(cd server && uv run python tests/unit/test_folder_names.py)
+```
+
+`tests/unit/test_folder_names.py` fails if the file and the server's Python disagree.
+
 Check formatting the way CI does. `swift-format` comes with Xcode:
 
 ```bash
