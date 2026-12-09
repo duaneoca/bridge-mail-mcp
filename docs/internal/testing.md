@@ -127,5 +127,5 @@ Run before every release, with the owner present.
 12. Menu bar app, with the AI app open: the icon turns green within 5 seconds; quit the AI app and it turns red within 10 seconds, with "No AI app is running bridge-mail-mcp". VoiceOver reads the icon's meaning.
 13. Menu bar app: Pause from the menu, and the next call refuses with "paused"; Resume, and it works. Switch the profile in Permissions, and the next call obeys it without a restart.
 14. Menu bar app: block a folder, and a move into it shows as a highlighted refusal in Activity with its reason. Adding `trash` or the same folder in other capitals is refused with its message.
-15. Menu bar app: edit `settings.json` by hand into an invalid file. The icon turns red, Permissions shows the problem and the commands, and Pause shows the Terminal command.
+15. Menu bar app: edit `settings.json` by hand into an invalid file. The icon turns red, Permissions shows the problem and the commands, and Pause shows the Terminal command. While that alert is open, the menu's Pause can still be chosen.
 16. Menu bar app: Open at Login on, log out and in, the app starts; off again.
