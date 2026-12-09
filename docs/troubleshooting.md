@@ -689,11 +689,11 @@ macOS didn't accept the change. Open **System Settings > General > Login Items &
 
 macOS checked the app's signature and it didn't match, or Apple's check failed. Don't open it another way. Move it to the Trash, empty the Trash, and download it again from the [releases page](https://github.com/duaneoca/bridge-mail-mcp/releases/latest), using Safari or another browser rather than a download manager. Unzip it by double-clicking it in Finder.
 
-If the new download says the same thing, compare its SHA-256 with the release notes (see [install the menu bar app](install.md#optional-install-the-menu-bar-app)) and [report it](https://github.com/duaneoca/bridge-mail-mcp/issues), because a correct download should always open.
+If the new download says the same thing, or the signature check in [install the menu bar app](install.md#optional-install-the-menu-bar-app) shows a different team ID, [report it](https://github.com/duaneoca/bridge-mail-mcp/issues), because a correct download should always open.
 
 ### Apple could not verify BridgeMailMCP is free of malware
 
-The same as above: this copy wasn't checked by Apple, so it may not be the release. Delete it and download it again from the releases page. Don't use **Open Anyway** for a copy you got somewhere else.
+The same as above: this copy wasn't checked by Apple, so it may not be the release. Delete it and download it again from the releases page. Never get past this message with **Open Anyway** in System Settings, by Control-clicking and choosing **Open**, or with `xattr` in Terminal: a real release never needs it.
 
 ### You can't use this version of the application with this version of macOS
 

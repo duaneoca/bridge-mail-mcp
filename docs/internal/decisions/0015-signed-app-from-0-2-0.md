@@ -18,7 +18,8 @@ Building from source stays possible for anyone, with or without an Apple account
 
 - Signing happens on the owner's Mac, not in CI, so no signing key or Apple credential is stored in GitHub. The script names a `notarytool` keychain profile and reads the team ID from an environment variable; it contains no secrets.
 - Before submitting to Apple, the script checks the signature: Developer ID authority, the expected team, hardened runtime, a secure timestamp, and no entitlements. After notarization it staples the ticket and checks that Gatekeeper accepts the app.
-- The release notes give the zip's SHA-256.
+- The script builds from a fresh checkout of the tagged commit, so nothing uncommitted on the owner's Mac reaches the app, and refuses an untagged commit unless it is a trial run, whose output is named `-trial`.
+- The release notes give the commit, the signer with its team ID, and the zip's SHA-256. The install guide shows users how to check the team ID with `spctl`.
 
 ## Consequences
 

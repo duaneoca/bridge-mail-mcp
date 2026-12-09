@@ -37,7 +37,7 @@ Each milestone ends with a release. M1 is `0.1.0`, M2 `0.2.0`, M3 `0.3.0`, M4 `0
    gh release create vX.Y.Z --title "bridge-mail-mcp X.Y.Z" --notes-file <(awk '/^## \[X.Y.Z\]/{f=1;next} /^## \[/{f=0} f' CHANGELOG.md)
    ```
 
-   From 0.2.0, build the signed app from the tag and attach it (see [the signed app](#the-signed-app)), then add its SHA-256 to the top of the release notes:
+   From 0.2.0, build the signed app from the tag and attach it (see [the signed app](#the-signed-app)), then paste the contents of `BridgeMailMCP-X.Y.Z.build-info.txt` at the top of the release notes:
 
    ```bash
    BRIDGE_MAIL_MCP_TEAM_ID=YOUR_TEAM_ID scripts/release-app.sh
@@ -71,11 +71,19 @@ From 0.2.0 the menu bar app is signed with the owner's Developer ID and notarize
 
 ### What the script does
 
-`scripts/release-app.sh` refuses to start without a team ID, XcodeGen, `notarytool`, a clean checkout, a Developer ID certificate for that team, and `HEAD` tagged with the version in `app/project.yml` (for example `v0.2.0`), so a release zip always matches the tagged source. It then builds the Release configuration with Developer ID signing and a secure timestamp, and checks the signature (authority, team, hardened runtime, timestamp, no entitlements) before uploading anything. It submits to Apple and waits, fails unless Apple's status is Accepted (with the command to read Apple's log), staples the ticket to the app, checks that Gatekeeper accepts it as notarized, and writes `app/build/release/BridgeMailMCP-X.Y.Z.zip` and its `.sha256`.
+`scripts/release-app.sh` refuses to start without a team ID, XcodeGen, `notarytool`, a Developer ID certificate for that team, and `HEAD` tagged with the version in `app/project.yml` (for example `v0.2.0`). It then:
 
-To use a different notary profile name, set `BRIDGE_MAIL_MCP_NOTARY_PROFILE`. For a trial run from an untagged commit or a checkout with uncommitted changes, set `BRIDGE_MAIL_MCP_TRIAL=1`. It still signs and notarizes, but names the output `BridgeMailMCP-X.Y.Z-trial.zip`; never upload it to a release.
+1. Checks out `HEAD` into a temporary folder with `git worktree`, and builds there. Uncommitted edits, a `Local.xcconfig`, and other ignored files in your checkout can't reach the signed app.
+2. Warns if your Xcode or XcodeGen version differs from the pins in `.github/workflows/swift.yml`.
+3. Builds the Release configuration with Developer ID signing, a secure timestamp, and entitlements forced off.
+4. Checks the signature (authority, team, hardened runtime, timestamp, no entitlements) before uploading anything.
+5. Submits to Apple, waits, and fails unless Apple's status is Accepted, printing the command, with the submission id, to read Apple's log.
+6. Staples the ticket to the app and checks that Gatekeeper accepts it as notarized.
+7. Writes to `app/build/release/`: `BridgeMailMCP-X.Y.Z.zip`, its `.sha256`, and `BridgeMailMCP-X.Y.Z.build-info.txt` (commit, tag, signer with team ID, notarization submission, tool versions, SHA-256). Paste the build info into the release notes.
 
-If notarization fails, the script prints the command, with the submission id, to see Apple's log. The usual causes are a missing secure timestamp, a missing hardened runtime, or an unsigned file inside the app; the script checks the first two before uploading.
+To use a different notary profile name, set `BRIDGE_MAIL_MCP_NOTARY_PROFILE`. For a trial run from an untagged commit, set `BRIDGE_MAIL_MCP_TRIAL=1`. It still signs and notarizes, but names the output `BridgeMailMCP-X.Y.Z-trial.zip`; never upload it to a release.
+
+If notarization fails, the usual causes are a missing secure timestamp, a missing hardened runtime, or an unsigned file inside the app; the script checks the first two before uploading.
 
 ## If something goes wrong
 

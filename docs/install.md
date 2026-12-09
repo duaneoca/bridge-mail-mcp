@@ -189,11 +189,13 @@ An envelope appears in the menu bar. Click it to check that everything is green 
 
 The app is signed by the project's developer and checked by Apple (notarized), so macOS opens it without security warnings. If you see a different warning, such as "damaged" or "can't be opened", don't work around it: see [troubleshooting](troubleshooting.md#bridgemailmcp-is-damaged-and-cant-be-opened).
 
-To check the download yourself, compare its fingerprint with the SHA-256 in the release notes. If your browser already unzipped it, the zip is in the Trash; download it again to check it.
+To check who signed the app, run this after step 3:
 
 ```bash
-shasum -a 256 ~/Downloads/BridgeMailMCP-*.zip
+spctl -a -vv /Applications/BridgeMailMCP.app
 ```
+
+It should say `accepted`, `source=Notarized Developer ID`, and an `origin` line ending in the team ID given in the release notes. If any of these differ, delete the app and see [troubleshooting](troubleshooting.md#bridgemailmcp-is-damaged-and-cant-be-opened).
 
 To build the app from source instead, see the [development guide](internal/development.md#swift-app).
 
