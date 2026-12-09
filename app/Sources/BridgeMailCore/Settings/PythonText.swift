@@ -6,6 +6,10 @@ enum PythonText {
     /// Python's `str.isprintable` for one code point: false for controls,
     /// format characters, surrogates, private use, unassigned code points, and
     /// separators other than the plain space.
+    ///
+    /// Swift's Unicode tables can be newer than the server's Python. For a
+    /// character assigned since, the app may show it where the server shows an
+    /// escape. Only the wording can differ, never whether a file is valid.
     static func isPrintable(_ value: UInt32) -> Bool {
         if value == 0x20 { return true }
         guard let scalar = Unicode.Scalar(value) else { return false }

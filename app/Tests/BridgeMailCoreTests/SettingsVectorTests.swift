@@ -182,6 +182,12 @@ struct CrossCheckOutput {
     @Test(arguments: samples.map(\.0))
     func samplesRoundTrip(name: String) throws {
         let settings = try #require(Self.samples.first { $0.0 == name }?.1)
-        #expect(SettingsFile.decode(SettingsFile.encode(settings)) == .valid(settings))
+        // Compared as bytes: Swift's == on text would hide a change in how it's written.
+        let bytes = SettingsFile.encode(settings)
+        guard case .valid(let back) = SettingsFile.decode(bytes) else {
+            Issue.record("\(name) didn't read back as valid")
+            return
+        }
+        #expect(SettingsFile.encode(back) == bytes)
     }
 }

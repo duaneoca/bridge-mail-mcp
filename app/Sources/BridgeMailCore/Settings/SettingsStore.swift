@@ -71,8 +71,6 @@ public struct SettingsStore: Sendable {
     /// The settings file's path.
     public var settingsPath: String { folder + "/settings.json" }
 
-    var lockPath: String { folder + "/.settings.lock" }
-
     private static func reason(_ code: Int32) -> String {
         String(cString: strerror(code))
     }
@@ -83,6 +81,16 @@ public struct SettingsStore: Sendable {
     public func load() -> LoadedSettings {
         // Non-blocking, so a FIFO planted at the path can't hang the app.
         let fd = open(settingsPath, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+        return read(fd)
+    }
+
+    /// Read settings.json from an opened folder.
+    private func load(in folderFD: Int32) -> LoadedSettings {
+        read(openat(folderFD, "settings.json", O_RDONLY | O_CLOEXEC | O_NONBLOCK))
+    }
+
+    /// Read and check what `fd` points at, closing it. A negative `fd` reports `errno`.
+    private func read(_ fd: Int32) -> LoadedSettings {
         if fd < 0 {
             if errno == ENOENT { return .missing }
             return unreadable(errno)
@@ -92,7 +100,7 @@ public struct SettingsStore: Sendable {
         var buffer = [UInt8](repeating: 0, count: 16 * 1024)
         while bytes.count <= SettingsFile.maxBytes {
             let wanted = min(buffer.count, SettingsFile.maxBytes + 1 - bytes.count)
-            let count = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, wanted) }
+            let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, wanted) }
             if count < 0 {
                 if errno == EINTR { continue }
                 return unreadable(errno)
@@ -114,17 +122,24 @@ public struct SettingsStore: Sendable {
     ///
     /// Blocks for up to `timeout` seconds while another writer holds the lock,
     /// so call it off the main thread. Returns the settings as saved.
+    ///
+    /// Everything after the folder check goes through one descriptor for the
+    /// folder, so swapping the folder for a link part way through can't
+    /// redirect the write.
     @discardableResult
     public func update(
         timeout: Double = 5, _ change: (inout Settings) throws -> Void
     ) throws -> Settings {
-        try checkFolder()
-        let lock = try openLockFile()
+        let folderFD = try openFolder()
+        defer { close(folderFD) }
+        // Refuse before creating the lock file, so a folder without settings gains nothing.
+        if case .missing = load(in: folderFD) { throw SettingsWriteError.notSetUp }
+        let lock = try openLockFile(in: folderFD)
         defer { close(lock) }  // closing the descriptor releases the lock
         try acquire(lock, timeout: timeout)
 
         let current: Settings
-        switch load() {
+        switch load(in: folderFD) {
         case .missing: throw SettingsWriteError.notSetUp
         case .invalid(let problem): throw SettingsWriteError.fileHasProblem(problem)
         case .valid(let settings): current = settings
@@ -132,38 +147,55 @@ public struct SettingsStore: Sendable {
         var updated = current
         try change(&updated)
         let bytes = SettingsFile.encode(updated)
-        // Check exactly the bytes about to be written, with the reading rules.
+        // Check exactly the bytes about to be written, with the reading rules,
+        // and that they read back as the settings asked for.
         let saved: Settings
         switch SettingsFile.decode(bytes) {
         case .valid(let settings): saved = settings
         case .invalid(let problem): throw SettingsWriteError.wouldBeInvalid(problem)
-        case .missing: throw SettingsWriteError.couldNotSave("unexpected result")
+        case .missing:
+            throw SettingsWriteError.couldNotSave("the new settings couldn't be read back")
         }
-        try write(bytes)
+        guard SettingsFile.encode(saved) == bytes else {
+            throw SettingsWriteError.couldNotSave("the new settings couldn't be read back")
+        }
+        try write(bytes, in: folderFD)
         return saved
     }
 
-    /// The folder must be a real folder, not a link, owned by this user, that
-    /// no one else can change. A missing folder means setup hasn't run.
-    private func checkFolder() throws {
+    /// Open the folder, which must be a real folder, not a link, owned by this
+    /// user, that no one else can change. A missing folder means setup hasn't run.
+    private func openFolder() throws -> Int32 {
+        let fd = open(folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if fd < 0 {
+            switch errno {
+            case ENOENT: throw SettingsWriteError.notSetUp
+            case ELOOP, ENOTDIR:
+                throw SettingsWriteError.unsafeFolder("it is a link or not a folder")
+            default: throw SettingsWriteError.couldNotSave(Self.reason(errno))
+            }
+        }
         var info = stat()
-        if lstat(folder, &info) != 0 {
-            if errno == ENOENT { throw SettingsWriteError.notSetUp }
-            throw SettingsWriteError.couldNotSave(Self.reason(errno))
+        let problem: String?
+        if fstat(fd, &info) != 0 {
+            problem = Self.reason(errno)
+        } else if info.st_uid != getuid() {
+            problem = "it belongs to another user"
+        } else if info.st_mode & (S_IWGRP | S_IWOTH) != 0 {
+            problem = "other users can change it"
+        } else {
+            problem = nil
         }
-        if info.st_mode & S_IFMT != S_IFDIR {
-            throw SettingsWriteError.unsafeFolder("it is a link or not a folder")
+        if let problem {
+            close(fd)
+            throw SettingsWriteError.unsafeFolder(problem)
         }
-        if info.st_uid != getuid() {
-            throw SettingsWriteError.unsafeFolder("it belongs to another user")
-        }
-        if info.st_mode & (S_IWGRP | S_IWOTH) != 0 {
-            throw SettingsWriteError.unsafeFolder("other users can change it")
-        }
+        return fd
     }
 
-    private func openLockFile() throws -> Int32 {
-        let fd = open(lockPath, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0o600)
+    private func openLockFile(in folderFD: Int32) throws -> Int32 {
+        let flags = O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK
+        let fd = openat(folderFD, ".settings.lock", flags, 0o600)
         if fd < 0 {
             if errno == ELOOP { throw SettingsWriteError.unsafeFolder("its lock file is a link") }
             throw SettingsWriteError.couldNotSave(Self.reason(errno))
@@ -177,27 +209,33 @@ public struct SettingsStore: Sendable {
     }
 
     private func acquire(_ fd: Int32, timeout: Double) throws {
-        let deadline = Date().addingTimeInterval(timeout)
+        // A monotonic clock, so changing the time can't stretch or cut the wait.
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .milliseconds(Int(timeout * 1000)))
         while flock(fd, LOCK_EX | LOCK_NB) != 0 {
             guard errno == EWOULDBLOCK || errno == EINTR else {
                 throw SettingsWriteError.couldNotSave(Self.reason(errno))
             }
-            if Date() >= deadline { throw SettingsWriteError.busy }
+            if clock.now >= deadline { throw SettingsWriteError.busy }
             usleep(50_000)
         }
     }
 
-    /// Write to a new private file in the same folder, flush it to disk, then
+    /// Write to a new private file in the folder, flush it to disk, then
     /// rename it over settings.json, so readers see the old file or the new one.
-    private func write(_ bytes: [UInt8]) throws {
-        var template = Array((folder + "/.settings.XXXXXX.tmp").utf8CString)
-        let fd = template.withUnsafeMutableBufferPointer { mkstemps($0.baseAddress, 4) }
+    private func write(_ bytes: [UInt8], in folderFD: Int32) throws {
+        var fd: Int32 = -1
+        var tempName = ""
+        for _ in 0..<100 {
+            tempName = ".settings.\(UInt64.random(in: 0...UInt64.max)).tmp"
+            fd = openat(
+                folderFD, tempName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            if fd >= 0 || errno != EEXIST { break }
+        }
         if fd < 0 { throw SettingsWriteError.couldNotSave(Self.reason(errno)) }
-        let tempPath = String(
-            decoding: template.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
         var done = false
         defer {
-            if !done { unlink(tempPath) }
+            if !done { unlinkat(folderFD, tempName, 0) }
         }
         do {
             defer { close(fd) }
@@ -215,7 +253,7 @@ public struct SettingsStore: Sendable {
             }
             if fsync(fd) != 0 { throw SettingsWriteError.couldNotSave(Self.reason(errno)) }
         }
-        if rename(tempPath, settingsPath) != 0 {
+        if renameat(folderFD, tempName, folderFD, "settings.json") != 0 {
             throw SettingsWriteError.couldNotSave(Self.reason(errno))
         }
         done = true

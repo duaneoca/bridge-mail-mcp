@@ -61,7 +61,7 @@ struct SettingsStoreTests {
     @Test func aChangeNeverCreatesTheFile() throws {
         let temp = try TempFolder()
         #expect(error { try temp.store.update { $0.killSwitch = true } } == .notSetUp)
-        #expect(try temp.names().contains("settings.json") == false)
+        #expect(try temp.names() == [], "nothing is created, not even the lock file")
         let gone = SettingsStore(folder: temp.path + "/nope")
         #expect(error { try gone.update { $0.killSwitch = true } } == .notSetUp)
     }
