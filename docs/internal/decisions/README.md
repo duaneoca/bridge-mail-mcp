@@ -17,4 +17,5 @@ One short record per product or architecture decision. Each says what was decide
 | [0011](0011-minimum-macos-15.md) | The menu bar app requires macOS 15 | Accepted |
 | [0012](0012-swift-settings-writer.md) | The menu bar app validates and writes settings in Swift | Accepted |
 | [0013](0013-pin-status-in-heartbeat.md) | The server reports certificate pin status in its heartbeat | Accepted, built in M2 |
-| [0014](0014-m2-window-scope.md) | The 0.2.0 app has Status, Activity, and Permissions; Account editing and Setup wait for M4 | Accepted |
+| [0014](0014-m2-window-scope.md) | The 0.2.0 app has Status, Activity, and Permissions; Account editing and Setup wait for M4 | Accepted; install path changed by 0015 |
+| [0015](0015-signed-app-from-0-2-0.md) | Ship the menu bar app signed and notarized from 0.2.0 | Accepted |

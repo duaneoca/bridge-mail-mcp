@@ -90,7 +90,7 @@ The menu bar app lives in `app/`. `app/project.yml` describes it for XcodeGen, w
 | `BridgeMailCore` | A static framework with no UI. Settings, activity, and status logic go here |
 | `BridgeMailCoreTests` | Tests for `BridgeMailCore`, with Swift Testing. They run without starting the app |
 
-The app targets macOS 15, builds with Swift 6 and complete concurrency checking, and runs with the hardened runtime. CI also treats warnings as errors; the project itself doesn't, so a newer Xcode can still build it from the install guide. It is not sandboxed (SPEC section 8).
+The app targets macOS 15, builds with Swift 6 and complete concurrency checking, and runs with the hardened runtime. CI also treats warnings as errors; the project itself doesn't, so a newer Xcode can still build it from source. It is not sandboxed (SPEC section 8).
 
 ### Set up once
 
@@ -130,7 +130,7 @@ To fix formatting in place:
 (cd app && xcrun swift-format format --in-place --recursive Sources Tests)
 ```
 
-To build the app the way the [install guide](../install.md#optional-install-the-menu-bar-app) does, and run it:
+Users download the signed release (see the [install guide](../install.md#optional-install-the-menu-bar-app)). To build a Release copy from source and run it, signed ad hoc or with your team:
 
 ```bash
 (cd app && xcodebuild -scheme BridgeMailMCP -configuration Release -derivedDataPath build build && open build/Build/Products/Release/BridgeMailMCP.app)
@@ -157,6 +157,8 @@ Replace `YOUR_TEAM_ID` with the 10-character team ID from [your Apple developer 
 Don't put signing settings in `project.yml`: target settings there would override `Local.xcconfig`.
 
 Release builds have no entitlements at all. `project.yml` turns off the `get-task-allow` entitlement that Xcode adds by default, which would let any debugger attach to the app. Debug builds keep it. CI fails if a Release build has any entitlement or lacks the hardened runtime.
+
+Release downloads are signed with the owner's Developer ID and notarized by `scripts/release-app.sh`; see [releasing.md](releasing.md#the-signed-app). Command-line settings in that script override `Signing.xcconfig` and any `Local.xcconfig`.
 
 `BridgeMailCore` is static because the hardened runtime refuses to load a dynamic framework whose signature has no team, which is every ad-hoc build. See [architecture.md](architecture.md#menu-bar-app-m2).
 

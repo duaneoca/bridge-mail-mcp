@@ -4,7 +4,7 @@ The bridge-mail-mcp menu bar app shows whether everything is working, lists what
 
 The app is optional. The server enforces every rule on its own, whether the app is open, closed, or not installed. Quitting the app changes nothing about what the assistant can do.
 
-The app arrives in release 0.2.0, and in that release you build it from source. See [install the menu bar app](install.md#optional-install-the-menu-bar-app). A ready-made, signed download comes in a later release.
+The app arrives in release 0.2.0 as a download that is signed and checked by Apple. See [install the menu bar app](install.md#optional-install-the-menu-bar-app).
 
 ## The icon
 

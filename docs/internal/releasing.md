@@ -9,6 +9,7 @@ Each milestone ends with a release. M1 is `0.1.0`, M2 `0.2.0`, M3 `0.3.0`, M4 `0
 - No open PRs that should be in this release.
 - The Xcode and XcodeGen pins in `.github/workflows/swift.yml` are current. Dependabot doesn't update them; see [development.md](development.md#updating-xcode-or-xcodegen-in-ci).
 - Private vulnerability reporting is on (repo Settings > Code security), because SECURITY.md relies on it.
+- From 0.2.0: the one-time setup in [the signed app](#the-signed-app) is done on the Mac you release from.
 
 ## Steps
 
@@ -36,9 +37,45 @@ Each milestone ends with a release. M1 is `0.1.0`, M2 `0.2.0`, M3 `0.3.0`, M4 `0
    gh release create vX.Y.Z --title "bridge-mail-mcp X.Y.Z" --notes-file <(awk '/^## \[X.Y.Z\]/{f=1;next} /^## \[/{f=0} f' CHANGELOG.md)
    ```
 
-   From M4, attach the signed and notarized DMG built by `scripts/`.
+   From 0.2.0, build the signed app from the tag and attach it (see [the signed app](#the-signed-app)), then add its SHA-256 to the top of the release notes:
 
-5. **Check the release.** On a clean checkout of the tag, follow `docs/install.md` from the start and confirm the assistant lists folders.
+   ```bash
+   BRIDGE_MAIL_MCP_TEAM_ID=YOUR_TEAM_ID scripts/release-app.sh
+   ```
+
+   ```bash
+   gh release upload vX.Y.Z app/build/release/BridgeMailMCP-X.Y.Z.zip app/build/release/BridgeMailMCP-X.Y.Z.zip.sha256
+   ```
+
+5. **Check the release.** On a clean checkout of the tag, follow `docs/install.md` from the start and confirm the assistant lists folders. From 0.2.0, download the app from the release page in a browser, on a Mac or user account that never built it, and confirm it opens with only the "downloaded from the internet" prompt.
+
+## The signed app
+
+From 0.2.0 the menu bar app is signed with the owner's Developer ID and notarized by Apple (`decisions/0015-signed-app-from-0-2-0.md`). Signing runs on the owner's Mac; no signing key or Apple credential goes into CI or the repo.
+
+### Set up once
+
+1. **Developer ID certificate.** In Xcode, open **Settings > Accounts**, select the team, choose **Manage Certificates**, click **+**, and choose **Developer ID Application**. Only the team's Account Holder can create one. Check it's in the keychain:
+
+   ```bash
+   security find-identity -v -p codesigning | grep "Developer ID Application"
+   ```
+
+2. **Notary credentials.** Create an app-specific password at [account.apple.com](https://account.apple.com) (Sign-In and Security > App-Specific Passwords), then store it in the keychain under the profile name the script uses. `notarytool` prompts for the password, so it never appears in your shell history:
+
+   ```bash
+   xcrun notarytool store-credentials bridge-mail-mcp-notary --apple-id YOUR_APPLE_ID --team-id YOUR_TEAM_ID
+   ```
+
+3. **XcodeGen**, if it isn't installed: `brew install xcodegen`.
+
+### What the script does
+
+`scripts/release-app.sh` refuses to start without a team ID, XcodeGen, `notarytool`, a clean checkout, and a Developer ID certificate for that team. It warns if `HEAD` isn't tagged with the version in `app/project.yml`. It then builds the Release configuration with Developer ID signing and a secure timestamp, and checks the signature (authority, team, hardened runtime, timestamp, no entitlements) before uploading anything. It submits to Apple and waits, staples the ticket to the app, checks that Gatekeeper accepts it as notarized, and writes `app/build/release/BridgeMailMCP-X.Y.Z.zip` and its `.sha256`.
+
+To use a different notary profile name, set `BRIDGE_MAIL_MCP_NOTARY_PROFILE`. For a trial run from a branch with uncommitted changes, set `BRIDGE_MAIL_MCP_ALLOW_DIRTY=1`; never release such a build.
+
+If notarization fails, the script prints the command to see Apple's log. The usual causes are a missing secure timestamp, a missing hardened runtime, or an unsigned file inside the app; the script checks the first two before uploading.
 
 ## If something goes wrong
 
