@@ -310,6 +310,28 @@ struct DisplayTextTests {
                 == "a\\tb\\x07\\x00\\u200f\u{1F600}")
     }
 
+    @Test func stackedCombiningMarksAreEscaped() {
+        #expect(
+            DisplayText.clean("e\u{301}\u{302}\u{303}x", limit: 100) == "e\u{301}\u{302}\\u0303x")
+    }
+
+    @Test func theFreshestHeartbeatsAreRead() throws {
+        let log = try TestLog()
+        try log.exec("BEGIN")
+        for pid in 1...150 {
+            try log.exec(
+                "INSERT INTO heartbeat (pid, started_at, last_seen, version, transport, settings_state) "
+                    + "VALUES (\(pid), 'a', '2026-01-01T00:00:00.000Z', 'x', 'stdio', 'ok')")
+        }
+        try log.exec(
+            "INSERT INTO heartbeat (pid, started_at, last_seen, version, transport, settings_state) "
+                + "VALUES (9999, 'a', '2026-12-07T14:03:22.125Z', 'x', 'stdio', 'ok')")
+        try log.exec("COMMIT")
+        let snapshot = try log.snapshot()
+        #expect(snapshot.heartbeats.count == 100)
+        #expect(snapshot.heartbeats.first?.pid == 9999)
+    }
+
     @Test func capsWithAMarkerNeverInsideAnEscape() {
         #expect(DisplayText.clean("abcdef", limit: 6) == "abcdef")
         #expect(DisplayText.clean("abcdefg", limit: 6) == "abc...")

@@ -5,15 +5,24 @@ import Foundation
 /// The server already escapes what it stores, but any process running as the
 /// user can write the file, so the app does it again: anything that isn't
 /// printable (controls, bidi and other format characters, separators) becomes
-/// a visible escape such as `‮`, and the length is capped with "...".
+/// a visible escape such as `\u202e`, and the length is capped with "...".
+/// After two combining marks on one character, further marks are escaped
+/// too, so stacked marks can't draw over the rows around them.
 /// Backslashes are left alone, so the server's own escapes read as written.
 enum DisplayText {
     static func clean(_ text: String, limit: Int) -> String {
         var out = ""
         var length = 0
         var fitsWithMarker = out.endIndex
+        var marks = 0
         for scalar in text.unicodeScalars {
-            let piece = PythonText.isPrintable(scalar.value) ? String(scalar) : escape(scalar.value)
+            switch scalar.properties.generalCategory {
+            case .nonspacingMark, .spacingMark, .enclosingMark: marks += 1
+            default: marks = 0
+            }
+            let piece =
+                PythonText.isPrintable(scalar.value) && marks <= 2
+                ? String(scalar) : escape(scalar.value)
             if length + piece.count > limit {
                 return String(out[..<fitsWithMarker]) + "..."
             }

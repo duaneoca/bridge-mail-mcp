@@ -677,6 +677,7 @@ The app couldn't open `activity.db`, so the Activity list is empty and the statu
   ```
 
 - **It's damaged.** The server sets a damaged log aside and starts a new one the next time it starts. Quit and reopen your AI app.
+- **"database is locked"** or **"changed while it was being read"**: another program has kept `activity.db` busy for several seconds. Quit anything you opened it with, such as a database browser. If it's the server itself, quit and reopen your AI app.
 
 ### The activity log was made by a newer version of bridge-mail-mcp
 

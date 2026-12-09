@@ -81,7 +81,7 @@ public enum StatusModel {
         }
 
         // AI app
-        if let problem = feed.problem, !problem.isPassing {
+        if let problem = feed.shownProblem {
             lines.append(StatusLine(.aiApp, .problem, problem.message))
         } else if fresh.isEmpty {
             lines.append(StatusLine(.aiApp, .problem, "No AI app is running bridge-mail-mcp"))

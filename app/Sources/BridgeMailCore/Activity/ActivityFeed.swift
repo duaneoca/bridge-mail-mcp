@@ -22,6 +22,18 @@ public struct ActivityFeed: Sendable, Equatable {
     public private(set) var format: Int?
     /// The last problem, until a read succeeds.
     public private(set) var problem: ActivityProblem?
+    /// How many reads in a row had a passing problem. After a few, the
+    /// problem is shown, because it isn't passing after all.
+    public private(set) var passingProblems = 0
+
+    /// Passing problems in a row before the status shows them.
+    public static let passingProblemLimit = 5
+
+    /// The problem to show, if any: any lasting one, or a passing one that kept happening.
+    public var shownProblem: ActivityProblem? {
+        guard let problem else { return nil }
+        return !problem.isPassing || passingProblems >= Self.passingProblemLimit ? problem : nil
+    }
     private var file: FileIdentity?
 
     /// An empty picture, before the first read.
@@ -41,12 +53,15 @@ public struct ActivityFeed: Sendable, Equatable {
         case .noLog:
             self = ActivityFeed()
         case .problem(let found):
+            let streak = found.isPassing ? passingProblems + 1 : 0
             if !found.isPassing {
                 self = ActivityFeed()
             }
             problem = found
+            passingProblems = streak
         case .snapshot(let snapshot):
             problem = nil
+            passingProblems = 0
             hasLog = true
             format = snapshot.format
             heartbeats = snapshot.heartbeats

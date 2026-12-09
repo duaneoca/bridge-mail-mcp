@@ -61,6 +61,9 @@ public struct ActivityReader: Sendable {
     }
 
     /// Read the log once. Never changes or creates anything.
+    ///
+    /// Can wait up to a quarter of a second while the server holds the file,
+    /// so call it off the main thread.
     public func read(_ request: Request) -> ActivityRead {
         let folder = (path as NSString).deletingLastPathComponent
         var folderInfo = stat()
@@ -74,8 +77,17 @@ public struct ActivityReader: Sendable {
         guard let real = realpath(folder, nil) else {
             return .problem(ActivityProblem(.unreadable, String(cString: strerror(errno))))
         }
-        let path = String(cString: real) + "/" + (self.path as NSString).lastPathComponent
+        let resolved = String(cString: real)
         free(real)
+        // The resolved folder must be the one just checked, not a link swapped in since.
+        var resolvedInfo = stat()
+        guard lstat(resolved, &resolvedInfo) == 0, resolvedInfo.st_dev == folderInfo.st_dev,
+            resolvedInfo.st_ino == folderInfo.st_ino
+        else {
+            return .problem(
+                ActivityProblem(.busy, "the data folder changed while it was being read"))
+        }
+        let path = resolved + "/" + (self.path as NSString).lastPathComponent
         let identity: FileIdentity
         switch check(path) {
         case .missing: return .noLog
@@ -97,6 +109,11 @@ public struct ActivityReader: Sendable {
             let result = Self.readDatabase(
                 path: path, immutable: false, identity: identity, request)
             guard case .problem(let problem) = result, problem.kind == .unreadable else {
+                // Replaced between the check and the open: the rows aren't from `identity`.
+                if case .snapshot = result, Self.state(path).identity != identity {
+                    return .problem(
+                        ActivityProblem(.busy, "it was replaced while it was being read"))
+                }
                 return result
             }
         }
@@ -298,7 +315,7 @@ private struct Connection {
         var beats: [ServerBeat] = []
         try query(
             "SELECT pid, started_at, last_seen, version, transport, settings_state, profile, "
-                + "bridge_reachable, bridge_checked_at\(pin) FROM heartbeat ORDER BY pid LIMIT 100",
+                + "bridge_reachable, bridge_checked_at\(pin) FROM heartbeat ORDER BY last_seen DESC LIMIT 100",
             []
         ) { row in
             guard let pid = row.integer(0) else { return }

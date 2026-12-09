@@ -141,6 +141,11 @@ struct StatusModelTests {
         feed.apply(.problem(ActivityProblem(.busy, "database is locked")))
         let passing = StatusModel.evaluate(feed: feed, settings: Self.organize, now: Self.now)
         #expect(passing.level == .good, "the last picture is kept")
+        for _ in 1..<ActivityFeed.passingProblemLimit {
+            feed.apply(.problem(ActivityProblem(.busy, "database is locked")))
+        }
+        let stuck = StatusModel.evaluate(feed: feed, settings: Self.organize, now: Self.now)
+        #expect(stuck.summary == "The activity log can't be read (database is locked)")
     }
 }
 
