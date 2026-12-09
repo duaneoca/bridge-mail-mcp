@@ -644,12 +644,12 @@ The first column should start with `drwx` and the owner should be you.
 
 ### The settings folder isn't safe to use
 
-The settings folder is a link to somewhere else, belongs to another user, or other users can change it. The app won't save settings there. Check it with the command above.
+The settings folder is a link to somewhere else or belongs to another user, or the lock file inside it (`.settings.lock`) is a link or isn't yours. The app won't save settings there. Check the folder with the command above. (If other users could change the folder, the app makes it private itself, as setup does, and carries on.)
 
-If it's yours but other users can change it, make it private:
+If the message names the lock file, remove it. The next save makes a new one:
 
 ```bash
-chmod 700 ~/Library/Application\ Support/BridgeMailMCP
+rm ~/Library/Application\ Support/BridgeMailMCP/.settings.lock
 ```
 
 If it's a link, or the owner isn't you, move it aside and run setup again. This starts over: setup asks for your Bridge details and certificate again, and your other settings go back to the defaults.
@@ -657,6 +657,10 @@ If it's a link, or the owner isn't you, move it aside and run setup again. This 
 ```bash
 mv ~/Library/Application\ Support/BridgeMailMCP ~/Library/Application\ Support/BridgeMailMCP.old && cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
 ```
+
+### Couldn't save the settings, because the result would be invalid
+
+The change would have broken a settings rule, so nothing was saved and your settings are as they were. The message names the rule, for example `move.blocked_folders: has more than 200 entries`. Undo the change, such as removing a blocked folder you no longer need, and try again. If the message doesn't match anything you changed, [report it](https://github.com/duaneoca/bridge-mail-mcp/issues).
 
 ### That folder is already blocked, Enter a folder name, Folder names can be at most 512 characters, or You can block at most 200 folders
 
