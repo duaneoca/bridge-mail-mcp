@@ -653,6 +653,7 @@ The line ends with a reason. Find it here:
 | `algorithm`, `header`, `key_mismatch` | The token uses a signing method bridge-mail-mcp doesn't accept | Use RS256 (Auth0's default for APIs). Don't use HS256 |
 | `missing_claim`, `invalid_claim` | The token lacks something bridge-mail-mcp needs, such as an audience or a subject | For Auth0, make sure the agent asks for your API (step 2.3) |
 | `malformed`, `too_large` | What was sent isn't a token bridge-mail-mcp can read | Usually a misbehaving client or someone probing your address. Nothing to fix on your side |
+| `internal_error` | Checking the token failed in a way bridge-mail-mcp didn't expect. The request was refused | Look for "Checking a remote token failed unexpectedly" just before it in `server.log`, and report it as a bug with that line |
 
 ### Couldn't fetch the identity provider's keys
 
@@ -661,6 +662,8 @@ bridge-mail-mcp reads your provider's discovery document and keys over HTTPS. Th
 - **the provider answered with HTTP 404**: `remote.issuer` is wrong. Open `ISSUER.well-known/openid-configuration` in a browser (for Auth0, `https://YOUR-TENANT.us.auth0.com/.well-known/openid-configuration`); it should show a page of JSON.
 - **the provider answered with HTTP 301 or 302**: bridge-mail-mcp doesn't follow redirects. Use the address the provider redirects to as `remote.issuer`.
 - **the discovery document names a different issuer**: the `issuer` in that JSON must equal `remote.issuer` exactly. Copy it from there, including any trailing `/`.
+- **the provider didn't answer within 10 seconds**: the provider is slow or down. bridge-mail-mcp tries again on a later request, at most once a minute.
+- **the response was compressed, which isn't accepted**: bridge-mail-mcp asks for an uncompressed answer and refuses a compressed one. Providers honor this; if yours doesn't, report it to the provider.
 - **the request failed**: the Mac couldn't reach the provider. Check the internet connection. bridge-mail-mcp doesn't use proxy settings from the environment.
 - **the key set contains a private or symmetric key**: the provider published a key it shouldn't have. bridge-mail-mcp won't use any of its keys. Contact the provider.
 - Anything else: the provider's answer wasn't usable. Try again later.

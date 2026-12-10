@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+import anyio
 import httpx2
 import jwt
 import pytest
@@ -93,6 +94,13 @@ def token(
     return jwt.encode(body if body is not None else claims(), key, algorithm, headers=extra)
 
 
+async def drip() -> Any:
+    """A body that never finishes: one byte now and then."""
+    while True:
+        yield b" "
+        await anyio.sleep(0.05)
+
+
 @dataclass
 class Provider:
     """A fake identity provider. Counts requests, and can be told to misbehave."""
@@ -103,6 +111,8 @@ class Provider:
     key_set: Any = field(default_factory=lambda: {"keys": list(DEFAULT_KEYS)})
     status: int = 200
     raw: bytes | None = None
+    headers: dict[str, str] = field(default_factory=dict)
+    slow: bool = False
     requests: list[str] = field(default_factory=list)
 
     def handle(self, request: httpx2.Request) -> httpx2.Response:
@@ -110,8 +120,10 @@ class Provider:
         self.requests.append(url)
         if self.status != 200:
             return httpx2.Response(self.status, headers={"Location": "https://evil.example/"})
+        if self.slow:
+            return httpx2.Response(200, content=drip())
         if self.raw is not None:
-            return httpx2.Response(200, content=self.raw)
+            return httpx2.Response(200, content=self.raw, headers=self.headers)
         if url == keys.discovery_url(ISSUER):
             return httpx2.Response(200, json=self.discovery)
         if url == JWKS_URI:
@@ -368,6 +380,8 @@ async def test_an_untrusted_key_set_gives_no_keys(setup: Setup, key_set: Any) ->
         {"keys": [{**public_jwk(RSA_KEY, "x"), "kid": "rsa" * 100}]},
         {"keys": [1, "rsa", None]},
         {"keys": [public_jwk(RSA_KEY, "rsa", alg=256)]},
+        {"keys": [public_jwk(RSA_KEY, "rsa", alg="none")]},
+        {"keys": [public_jwk(RSA_KEY, "rsa", alg="HS256")]},
     ],
 )
 async def test_unusable_keys_are_skipped(setup: Setup, key_set: Any) -> None:
@@ -522,3 +536,97 @@ async def test_a_verifier_without_a_listener_still_refuses() -> None:
     assert await verifier.verify_token(token()) is None
     await verifier.close()  # never opened a client
     await verifier.close()
+
+
+@pytest.mark.anyio
+async def test_a_slow_provider_is_cut_off(setup: Setup, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fetch, "TOTAL_SECONDS", 0.3)
+    setup.provider.slow = True
+    with anyio.fail_after(5):
+        assert await reason(setup, token()) == "provider_unreachable"
+
+
+@pytest.mark.anyio
+async def test_a_compressed_answer_is_refused(setup: Setup) -> None:
+    import gzip  # noqa: PLC0415
+
+    setup.provider.raw = gzip.compress(json.dumps({"issuer": ISSUER}).encode())
+    setup.provider.headers = {"Content-Encoding": "gzip"}
+    assert await reason(setup, token()) == "provider_unreachable"
+
+
+@pytest.mark.anyio
+async def test_the_provider_is_asked_for_uncompressed_json() -> None:
+    seen: list[httpx2.Request] = []
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, json={})
+
+    client = fetch.new_client(httpx2.MockTransport(answer))
+    await fetch.fetch_json(client, keys.discovery_url(ISSUER), 100)
+    assert seen[0].headers["Accept-Encoding"] == "identity"
+    await client.aclose()
+
+
+@pytest.mark.anyio
+async def test_a_known_key_is_not_held_up_by_a_refetch() -> None:
+    provider = Provider()
+    clock = Clock()
+    client = fetch.new_client(httpx2.MockTransport(provider.handle))
+    cache = keys.ProviderKeys(ISSUER, client, monotonic=clock)
+    assert await cache.key("rsa") is not None
+    clock.now += keys.REFETCH_AT_MOST_EVERY
+    provider.slow = True
+    async with anyio.create_task_group() as group:
+        group.start_soon(cache.key, "unknown")  # starts a refetch that never finishes
+        await anyio.sleep(0.1)
+        with anyio.fail_after(1):
+            assert await cache.key("rsa") is not None
+        group.cancel_scope.cancel()
+    await client.aclose()
+
+
+@pytest.mark.anyio
+async def test_a_fractional_expiry_is_accepted(setup: Setup) -> None:
+    access = await setup.verifier.verify_token(token(claims(exp=time.time() + 600.5)))
+    assert access is not None
+    assert isinstance(access.expires_at, int)
+
+
+@pytest.mark.anyio
+async def test_an_unexpected_failure_is_refused_not_raised(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from bridge_mail_mcp.auth import verify  # noqa: PLC0415
+
+    def broken(*_args: Any) -> Any:
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr(verify, "_header", broken)
+    assert await reason(setup, token()) == "internal_error"
+    assert "RuntimeError" in caplog.text
+    assert "secret detail" not in caplog.text
+
+
+@pytest.mark.anyio
+async def test_requests_waiting_on_a_fetch_share_it() -> None:
+    provider = Provider()
+
+    async def slowly(request: httpx2.Request) -> httpx2.Response:
+        await anyio.sleep(0.05)
+        return provider.handle(request)
+
+    client = fetch.new_client(httpx2.MockTransport(slowly))
+    cache = keys.ProviderKeys(ISSUER, client)
+    found: list[Any] = []
+
+    async def look() -> None:
+        found.append(await cache.key("rsa"))
+
+    async with anyio.create_task_group() as group:
+        for _ in range(10):
+            group.start_soon(look)
+    assert all(key is not None for key in found)
+    assert len(provider.requests) == 2  # one discovery, one key set
+    await client.aclose()

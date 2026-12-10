@@ -54,6 +54,7 @@ Reason = Literal[
     "missing_claim",
     "invalid_claim",
     "subject_not_allowed",
+    "internal_error",
 ]
 
 
@@ -182,7 +183,13 @@ async def check_token(
         raise Rejected("key_mismatch")
     claims = _decode(token, algorithm, key, remote)
     subject, expires = claims.get("sub"), claims.get("exp")
-    if not isinstance(subject, str) or not subject or not isinstance(expires, int):
+    # PyJWT has checked exp is a number; a NumericDate may have a fraction.
+    if (
+        not isinstance(subject, str)
+        or not subject
+        or isinstance(expires, bool)
+        or not isinstance(expires, int | float)
+    ):
         raise Rejected("invalid_claim")
     if subject not in remote.allowed_subjects:
         raise Rejected("subject_not_allowed")
@@ -190,7 +197,7 @@ async def check_token(
     return VerifiedToken(
         subject=subject,
         scopes=scopes_of(claims),
-        expires_at=expires,
+        expires_at=int(expires),
         client_id=client_id if isinstance(client_id, str) and client_id else "unknown",
     )
 
@@ -221,13 +228,16 @@ class RemoteTokenVerifier:
         return self._keys
 
     async def verify_token(self, token: str) -> AccessToken | None:
+        """Never raises: the SDK turns an exception into a 500, not a 401."""
         remote = self.remote()
         try:
             verified = await check_token(token, remote, self._keys_for(remote))
         except Rejected as rejected:
-            _log.info("Refused a remote request: %s", rejected.reason)
-            if self.on_rejected is not None:
-                self.on_rejected(rejected.reason)
+            self._refused(rejected.reason)
+            return None
+        except Exception as exc:  # noqa: BLE001 - refuse; the type is enough to find the bug
+            _log.error("Checking a remote token failed unexpectedly (%s)", type(exc).__name__)
+            self._refused("internal_error")
             return None
         return AccessToken(
             token=token,
@@ -237,6 +247,11 @@ class RemoteTokenVerifier:
             resource=remote.public_url if remote is not None else None,
             subject=verified.subject,
         )
+
+    def _refused(self, reason: Reason) -> None:
+        _log.info("Refused a remote request: %s", reason)
+        if self.on_rejected is not None:
+            self.on_rejected(reason)
 
     async def close(self) -> None:
         if self._client is not None:

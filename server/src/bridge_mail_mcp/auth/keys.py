@@ -15,7 +15,6 @@ from typing import Any, Final
 import anyio
 import httpx2
 from jwt import PyJWK
-from jwt.exceptions import PyJWTError
 
 from bridge_mail_mcp.auth.fetch import (
     DISCOVERY_MAX_BYTES,
@@ -75,7 +74,7 @@ def parse_key_set(document: Mapping[str, Any]) -> dict[str, SigningKey]:
             continue
         try:
             parsed = PyJWK(entry)
-        except (PyJWTError, ValueError, TypeError, KeyError):
+        except Exception:  # noqa: BLE001, S112 - PyJWK raises many types (alg "none" raises NotImplementedError); such a key is skipped
             continue
         if kid in found or kid in repeated:
             # Two keys with one ID: neither can be chosen safely.
@@ -103,11 +102,15 @@ class ProviderKeys:
 
         Raises ProviderUnavailableError when there are no usable keys at all.
         """
+        known = self._fresh_key(kid)
+        if known is not None:
+            # No lock: a refetch in progress never holds up a key already known.
+            return known
         async with self._lock:
+            known = self._fresh_key(kid)
+            if known is not None:
+                return known
             now = self.monotonic()
-            fresh = self._keys is not None and now - self._fetched_at < KEYS_FRESH_FOR
-            if fresh and self._keys is not None and kid in self._keys:
-                return self._keys[kid]
             if self._last_attempt is None or now - self._last_attempt >= REFETCH_AT_MOST_EVERY:
                 self._last_attempt = now
                 await self._refresh()
@@ -115,6 +118,12 @@ class ProviderKeys:
             if self._keys is None or now - self._fetched_at >= KEYS_USABLE_FOR:
                 raise ProviderUnavailableError
             return self._keys.get(kid)
+
+    def _fresh_key(self, kid: str) -> SigningKey | None:
+        keys = self._keys
+        if keys is None or self.monotonic() - self._fetched_at >= KEYS_FRESH_FOR:
+            return None
+        return keys.get(kid)
 
     async def _fetch_keys(self) -> dict[str, SigningKey]:
         discovery = await fetch_json(self.client, discovery_url(self.issuer), DISCOVERY_MAX_BYTES)
