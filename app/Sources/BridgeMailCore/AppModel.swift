@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// What the menu and window show, kept current by reading settings.json and
 /// activity.db once a second, and the one place the app changes settings.
@@ -18,6 +19,14 @@ public final class AppModel {
     public private(set) var hasRead = false
     /// True while a change is being saved.
     public var isSaving: Bool { savesInProgress > 0 }
+    /// Whether `bridge-mail-mcp remote register` has written the remote
+    /// server's plist, as of the last read.
+    public private(set) var remoteRegistered = false
+    /// True while the Remote access switch is starting or stopping the server.
+    public private(set) var isSwitchingRemote = false
+    /// When the app last turned remote access on, so the status says
+    /// "starting" rather than "not running" for a few seconds.
+    public private(set) var remoteStartedAt: Date?
 
     private var savesInProgress = 0
     /// Reads are numbered, so one that finishes after a newer one is dropped.
@@ -26,19 +35,22 @@ public final class AppModel {
     private var loop: Task<Void, Never>?
     private let reader: ActivityReader
     private let store: SettingsStore
+    private let service: RemoteService
     private let clock: @Sendable () -> Date
 
     /// The command that pauses bridge-mail-mcp from Terminal, which works even
     /// when the app can't save.
     public static let pauseCommand = "cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp pause"
 
-    /// A model for the given files. `clock` is replaceable for tests.
+    /// A model for the given files and remote service. `clock` is replaceable for tests.
     public init(
         reader: ActivityReader = .standard(), store: SettingsStore = .standard(),
+        service: RemoteService = .standard(),
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.reader = reader
         self.store = store
+        self.service = service
         self.clock = clock
     }
 
@@ -49,15 +61,18 @@ public final class AppModel {
         let request = feed.request(now: clock())
         let reader = reader
         let store = store
-        let (read, loaded) = await Task.detached {
-            (reader.read(request), store.load())
+        let service = service
+        let (read, loaded, registered) = await Task.detached {
+            (reader.read(request), store.load(), service.isRegistered)
         }.value
         // A save's refresh can overtake the loop's: never show the older file.
         guard number > readsApplied else { return }
         readsApplied = number
         feed.apply(read)
         settings = loaded
-        status = StatusModel.evaluate(feed: feed, settings: loaded, now: clock())
+        remoteRegistered = registered
+        status = StatusModel.evaluate(
+            feed: feed, settings: loaded, now: clock(), remoteStartedAt: remoteStartedAt)
         hasRead = true
     }
 
@@ -91,6 +106,7 @@ public final class AppModel {
         case .success: return nil
         case .failure(let error as SettingsWriteError): return error.message
         case .failure(let error as BlockedFolderError): return error.message
+        case .failure(let error as RemoteServiceError): return error.message
         case .failure(let error):
             return "Couldn't save the settings (\(error)). Nothing was changed."
         }
@@ -115,5 +131,78 @@ public final class AppModel {
         await change { settings in
             settings.blockedFolders = BlockedFolders.removing(folder, from: settings.blockedFolders)
         }
+    }
+
+    /// Turn remote access on or off, as `bridge-mail-mcp remote start` and
+    /// `remote stop` do. Returns what to tell the user if something failed.
+    ///
+    /// On: the plist must be registered; then `remote.enabled` is set and the
+    /// agent loaded. If loading fails, the switch is put back the way it was.
+    /// Off: the agent is unloaded and `remote.enabled` cleared, each tried
+    /// even if the other fails, so a broken settings file can't keep the
+    /// server running and a launchctl failure can't keep remote access on.
+    public func setRemote(_ on: Bool) async -> String? {
+        guard !isSwitchingRemote else { return nil }
+        isSwitchingRemote = true
+        defer { isSwitchingRemote = false }
+        return on ? await startRemote() : await stopRemote()
+    }
+
+    private func startRemote() async -> String? {
+        let service = service
+        guard await Task.detached(operation: { service.isRegistered }).value else {
+            await refresh()
+            return RemoteServiceError.notRegistered.message
+                + "\n\nRun this in Terminal, then switch Remote access on again:\n"
+                + RemoteService.registerCommand
+        }
+        let wasOn = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+        if let message = await change({ settings in
+            guard var remote = settings.remote else {
+                throw RemoteServiceError.notSetUp(RemoteSettings().missingForStart)
+            }
+            let missing = remote.missingForStart
+            guard missing.isEmpty else { throw RemoteServiceError.notSetUp(missing) }
+            let enabled = remote.enabled
+            wasOn.withLock { $0 = enabled }
+            remote.enabled = true
+            settings.remote = remote
+        }) {
+            return message
+        }
+        remoteStartedAt = clock()
+        let result = await Task.detached { Result { try service.load() } }.value
+        guard case .failure(let error) = result else {
+            await refresh()
+            return nil
+        }
+        remoteStartedAt = nil
+        let problem = (error as? RemoteServiceError)?.message ?? "\(error)"
+        let note: String
+        if wasOn.withLock({ $0 }) == true {
+            note = "Remote access was already on and stays on, but the server isn't running."
+        } else if await change({ $0.remote?.enabled = false }) == nil {
+            note = "Remote access was left off."
+        } else {
+            note = "Remote access is on, but the remote server didn't start."
+        }
+        await refresh()
+        return problem + "\n" + note + " Fix the problem above, then switch Remote access on again."
+    }
+
+    private func stopRemote() async -> String? {
+        let service = service
+        var problems: [String] = []
+        remoteStartedAt = nil
+        let result = await Task.detached { Result { try service.unload() } }.value
+        if case .failure(let error) = result {
+            let problem = (error as? RemoteServiceError)?.message ?? "\(error)"
+            problems.append(problem + "\nThe remote server may still be running.")
+        }
+        if let message = await change({ $0.remote?.enabled = false }) {
+            problems.append(message + "\nRemote access wasn't turned off in the settings.")
+        }
+        await refresh()
+        return problems.isEmpty ? nil : problems.joined(separator: "\n\n")
     }
 }

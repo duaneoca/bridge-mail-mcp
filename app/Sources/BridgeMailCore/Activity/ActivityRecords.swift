@@ -40,6 +40,9 @@ public struct ActivityCall: Sendable, Equatable, Identifiable {
     /// How long it took.
     public let durationMS: Int64?
 
+    /// Whether it came over the remote transport.
+    public var isRemote: Bool { transport == "http" }
+
     /// The reason in plain words, for a refused call.
     public var reasonText: String? {
         guard outcome == .refused || !allowed else { return nil }
@@ -130,6 +133,8 @@ public struct ActivitySnapshot: Sendable, Equatable {
     /// True when the file was read as unchanging while a `-wal` with content
     /// sat beside it, so the newest calls may be missing.
     public internal(set) var mayBeBehind = false
+    /// The newest remote call, when the request asked for it.
+    public internal(set) var lastRemoteCall: ActivityCall?
 }
 
 /// Why the activity log couldn't be read.

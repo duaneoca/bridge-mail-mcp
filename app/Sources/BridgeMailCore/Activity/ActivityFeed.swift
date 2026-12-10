@@ -22,6 +22,9 @@ public struct ActivityFeed: Sendable, Equatable {
     public private(set) var format: Int?
     /// Whether the last read may have missed the newest calls (see `ActivitySnapshot`).
     public private(set) var mayBeBehind = false
+    /// The newest call over the remote transport, however old. Found once per
+    /// file, then kept current from the calls each read brings.
+    public private(set) var lastRemoteCall: ActivityCall?
     /// The last problem, until a read succeeds.
     public private(set) var problem: ActivityProblem?
     /// How many reads in a row had a passing problem. After a few, the
@@ -43,10 +46,17 @@ public struct ActivityFeed: Sendable, Equatable {
 
     /// What to ask the reader for next.
     public func request(now: Date) -> ActivityReader.Request {
-        ActivityReader.Request(
+        var running = calls.filter { $0.outcome == .running }.map(\.id)
+        if let remote = lastRemoteCall, remote.outcome == .running, !running.contains(remote.id) {
+            running.append(remote.id)
+        }
+        return ActivityReader.Request(
             afterID: calls.first?.id,
-            refresh: calls.filter { $0.outcome == .running }.map(\.id),
-            refusalsSince: now.addingTimeInterval(-Self.refusalWindow))
+            refresh: running,
+            refusalsSince: now.addingTimeInterval(-Self.refusalWindow),
+            // With no calls kept, the next read starts from the newest calls,
+            // so it looks for the newest remote one too.
+            findLastRemote: calls.isEmpty)
     }
 
     /// Take in one read's result.
@@ -74,6 +84,7 @@ public struct ActivityFeed: Sendable, Equatable {
                 let restarting = file != nil
                 file = snapshot.file
                 calls = []
+                lastRemoteCall = nil
                 if restarting { return }  // the next read starts from the newest calls
             }
             merge(snapshot)
@@ -85,6 +96,11 @@ public struct ActivityFeed: Sendable, Equatable {
             snapshot.updatedCalls.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var merged = snapshot.newCalls.filter { call in calls.first.map { call.id > $0.id } ?? true
         }
+        let remote =
+            ([lastRemoteCall, snapshot.lastRemoteCall].compactMap { $0 }
+            + merged.filter { $0.transport == "http" })
+            .max { $0.id < $1.id }
+        lastRemoteCall = remote.map { updates[$0.id] ?? $0 }
         merged += calls.map { updates[$0.id] ?? $0 }
         calls = Array(merged.prefix(ActivityReader.callLimit))
     }

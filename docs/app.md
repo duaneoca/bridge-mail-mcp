@@ -14,7 +14,7 @@ The icon in the menu bar is a small envelope. Its color tells you the overall st
 |---|---|
 | Green | An AI app is running bridge-mail-mcp, Bridge is reachable, and the assistant can use the tools your profile allows |
 | Yellow | Working, with something to know: the profile is read-only, bridge-mail-mcp is paused, a call was refused in the last 5 minutes, or the activity list may be missing the newest calls |
-| Red | Something needs fixing before the assistant can get mail. Open the window to see what and how to fix it |
+| Red | Something needs fixing before the assistant can get mail, or remote access is on but the remote server isn't running. Open the window to see what and how to fix it |
 
 Red wins over yellow: if anything is red, the icon is red. For a moment after the app opens, before its first check, the envelope is plain. The app checks every second, so the icon catches up within a few seconds of any change. With VoiceOver, the icon reads its meaning in words.
 
@@ -28,6 +28,7 @@ Each line has a colored dot: green when it's fine, yellow for something to know,
 - **Settings.** Your profile, or why every tool refuses: not set up, a problem in the settings file, or paused.
 - **Bridge.** Whether Proton Mail Bridge answers on the port in your settings. The server checks this every 10 seconds without logging in.
 - **Certificate.** Whether Bridge's certificate matched the one you trusted during setup, the last time the server connected. Until the assistant uses a tool, and again right after you trust a new certificate with `setup --repin`, this says **Not checked yet**. If the trusted certificate is missing or can't be used, it shows the problem straight away, without waiting for a tool. While Bridge can't be reached, an earlier match says **Not checked since Bridge became unreachable**, because it says nothing about whatever answers now.
+- **Remote.** Shown only once you've started setting up [remote access](remote.md). **Off** (grey) while it's switched off. **On, and the remote server is running** (green) while the remote server is running. **The remote server is starting** (yellow) for a few seconds after you switch it on. **Remote access is on, but the remote server isn't running** (red) otherwise; see [troubleshooting](troubleshooting.md#remote-access-is-on-but-the-remote-server-isnt-running).
 - **Activity.** Shown only when there's something to know: a call was refused in the last 5 minutes, or the activity list may be missing the newest calls.
 
 The Bridge and certificate lines show the time the server found that result.
@@ -41,7 +42,8 @@ A live list of every tool call, newest first: the time, the tool, the folder, ho
 - **Refused** calls are highlighted, with the reason, such as "Moving to Trash or Spam is disabled". A refusal means nothing was changed.
 - **Error** means the call failed, for example because Bridge was closed. `server.log` has the details.
 - Calls that could change mail (drafts, moves, flags, marking read) are marked **Write**.
-- **Show only refusals** hides everything else.
+- Calls from a remote agent are marked **Remote**, with the caller's subject from its sign-in token.
+- **Show only refusals** hides everything else, and **Show only remote calls** hides local calls. Turn both on to see only refused remote calls.
 
 The list shows up to 500 recent calls. The activity log on disk keeps 30 days. Subjects appear only if you turn them on under Permissions.
 
@@ -61,6 +63,23 @@ The app saves your change the same careful way the `settings` commands do: it ch
 
 If the settings file is missing or has a problem, the app won't change it, so it can't make things worse. Permissions shows the command that fixes it instead.
 
+## Remote
+
+Remote access lets an AI agent in the cloud use your mail tools through a web address. Set it up first with the [remote access guide](remote.md). Until the settings have a `remote` section, this tab only links to the guide.
+
+- **Remote access.** The switch turns the remote server on and off. It does the same as `bridge-mail-mcp remote start` and `remote stop`: switching on saves `remote.enabled` and starts the server, and if the server can't start, the switch goes back to how it was. Switching off stops the server and saves `remote.enabled` as false, and tries both even if one fails, so remote calls are refused either way. While remote access is on, the remote server starts by itself when you log in.
+- The switch can't be turned on until the public address, the issuer, and at least one allowed subject are set, and the remote server is registered with macOS. The tab shows the commands for whatever is missing. Registering is a one-time step in Terminal:
+
+  ```bash
+  cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp remote register
+  ```
+
+- **Server.** The same as the Remote line on the Status tab.
+- **Remote limit.** The most a remote caller may do: **Read only** (the default) or **Organize**. A remote call also needs your profile on the Permissions tab and its token's scopes to allow it. See [what a remote caller can do](remote.md#what-a-remote-caller-can-do).
+- **Last remote call.** The newest call from a remote agent: the tool, the caller, and the time, however long ago.
+- **Requests refused for authentication.** How many requests the running remote server refused because they had no valid token, and the newest one's time. Anyone who knows your public address can send such requests, so they don't change the icon's color. A large or growing number means someone is trying the address; the [threat model](threat-model.md) says what protects you.
+- **Setup.** The public address, issuer, allowed subjects, and port, read only. Change them with the `settings remote` commands in [step 3 of the guide](remote.md#step-3-tell-bridge-mail-mcp-about-it).
+
 ## Account
 
 Shows the Bridge username, host, port, and connection security from your settings. You can't change them here yet. To change them, or to store a new Bridge password, run setup in Terminal:
@@ -78,9 +97,9 @@ Choose **Open at Login** in the menu to start the app when you log in. It's off 
 - It doesn't connect to Bridge or read your mail. Only the server does.
 - It doesn't read or store your Bridge password.
 - It doesn't change your AI app's settings.
-- It doesn't start or stop the server. Your AI app does that.
+- It doesn't start or stop the server your AI app uses. Your AI app does that. The Remote access switch starts and stops only the remote server.
 
-Its only change to anything on your Mac is saving `settings.json` when you change a permission.
+Its only changes to anything on your Mac are saving `settings.json` when you change a setting, and asking macOS (`/bin/launchctl`) to start or stop the remote server registered by `bridge-mail-mcp remote register` when you use the Remote access switch.
 
 ## Quit or remove the app
 

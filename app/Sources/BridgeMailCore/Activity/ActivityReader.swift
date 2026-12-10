@@ -49,8 +49,8 @@ public struct ActivityReader: Sendable {
     }
 
     /// What to read: calls after `afterID` (the newest 500 when nil), the
-    /// current state of `refresh`, and whether anything was refused since
-    /// `refusalsSince`.
+    /// current state of `refresh`, whether anything was refused since
+    /// `refusalsSince`, and, when `findLastRemote` is set, the newest remote call.
     public struct Request: Sendable, Equatable {
         /// Read calls with a higher id. Nil reads the newest.
         public var afterID: Int64?
@@ -58,12 +58,17 @@ public struct ActivityReader: Sendable {
         public var refresh: [Int64]
         /// Report whether any call was refused at or after this time.
         public var refusalsSince: Date
+        /// Also find the newest call over the remote transport, however old.
+        public var findLastRemote: Bool
 
         /// A request.
-        public init(afterID: Int64?, refresh: [Int64], refusalsSince: Date) {
+        public init(
+            afterID: Int64?, refresh: [Int64], refusalsSince: Date, findLastRemote: Bool = false
+        ) {
             self.afterID = afterID
             self.refresh = refresh
             self.refusalsSince = refusalsSince
+            self.findLastRemote = findLastRemote
         }
     }
 
@@ -256,10 +261,15 @@ public struct ActivityReader: Sendable {
             let refused = try connection.integer(
                 "SELECT EXISTS (SELECT 1 FROM calls WHERE outcome = 'refused' AND started_at >= ?)",
                 [.text(timestamp(request.refusalsSince))])
-            return .snapshot(
-                ActivitySnapshot(
-                    file: identity, format: Int(format), heartbeats: beats, newCalls: newCalls,
-                    updatedCalls: updated, refusedRecently: refused != 0))
+            var snapshot = ActivitySnapshot(
+                file: identity, format: Int(format), heartbeats: beats, newCalls: newCalls,
+                updatedCalls: updated, refusedRecently: refused != 0)
+            if request.findLastRemote {
+                snapshot.lastRemoteCall = try connection.calls(
+                    "WHERE transport = 'http' ORDER BY id DESC LIMIT 1", []
+                ).first
+            }
+            return .snapshot(snapshot)
         } catch let error as SQLiteError {
             return .problem(problem(db, error.code))
         } catch {

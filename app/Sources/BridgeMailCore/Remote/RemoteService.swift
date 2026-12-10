@@ -1,0 +1,255 @@
+import Darwin
+import Foundation
+
+/// The launchd agent that runs the remote server, as
+/// `bridge-mail-mcp remote register` writes it (decisions/0019).
+///
+/// The app never builds a command line from anything it read. It runs only
+/// `/bin/launchctl`, without a shell, with the fixed label, the user's ID, and
+/// the fixed plist path, and it never reads the plist's contents. Loading and
+/// unloading follow the CLI's `remote start` and `remote stop` step for step:
+/// unload waits until launchd lets the agent go, and a loaded agent that isn't
+/// running is unloaded and loaded fresh rather than kickstarted, which would
+/// wait out launchd's 30-second restart throttle.
+public struct RemoteService: Sendable {
+    /// The agent's launchd label.
+    public static let label = "io.github.duaneoca.bridge-mail-mcp.remote"
+    /// The only program the app runs.
+    public static let launchctl = "/bin/launchctl"
+    /// The longest one launchctl run may take.
+    static let commandSeconds: TimeInterval = 15
+    /// How long unloading waits for launchd to let the agent go.
+    static let unloadSeconds: TimeInterval = 10
+    static let pollSeconds: TimeInterval = 0.1
+    /// launchctl's exit statuses for "not loaded": 113 from print, 3 from bootout.
+    static let notLoaded: Set<Int32> = [3, 113]
+
+    /// The command that registers the agent, for when it isn't registered.
+    public static let registerCommand =
+        "cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp remote register"
+
+    /// What one launchctl run gave back.
+    public struct Output: Sendable, Equatable {
+        /// Its exit status.
+        public let status: Int32
+        /// Its error output, or its output if that was empty.
+        public let text: String
+
+        /// An output.
+        public init(status: Int32, text: String) {
+            self.status = status
+            self.text = text
+        }
+    }
+
+    /// Runs launchctl with the given arguments. Throws `RemoteServiceError`
+    /// if it couldn't be run or took too long.
+    public typealias Runner = @Sendable ([String]) throws -> Output
+
+    /// What launchd says about a loaded agent.
+    public struct Loaded: Sendable, Equatable {
+        /// Whether the server process is running.
+        public let running: Bool
+        /// Its process ID, while running.
+        public let pid: Int64?
+        /// How the last run ended, as launchctl words it.
+        public let lastExit: String?
+    }
+
+    /// Where the plist is.
+    public let plistPath: String
+    let uid: uid_t
+    let run: Runner
+    let sleep: @Sendable (TimeInterval) -> Void
+
+    /// A service for the plist at `plistPath`. `run` and `sleep` are
+    /// replaceable for tests.
+    public init(
+        plistPath: String, uid: uid_t = getuid(), run: @escaping Runner = RemoteService.launch,
+        sleep: @escaping @Sendable (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
+    ) {
+        self.plistPath = plistPath
+        self.uid = uid
+        self.run = run
+        self.sleep = sleep
+    }
+
+    /// The service for this user: `~/Library/LaunchAgents/<label>.plist`.
+    public static func standard() -> RemoteService {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return RemoteService(plistPath: home + "/Library/LaunchAgents/\(label).plist")
+    }
+
+    var domain: String { "gui/\(uid)" }
+    var target: String { "\(domain)/\(Self.label)" }
+
+    /// Whether `remote register` has written the plist: a regular file this
+    /// user owns. A link isn't one `register` wrote (it replaces links), so
+    /// launchctl is never pointed at whatever a link leads to.
+    public var isRegistered: Bool {
+        var info = stat()
+        guard lstat(plistPath, &info) == 0 else { return false }
+        return info.st_mode & S_IFMT == S_IFREG && info.st_uid == uid
+    }
+
+    /// The agent's state, or nil if launchd hasn't loaded it.
+    public func loaded() throws -> Loaded? {
+        let result = try run(["print", target])
+        if Self.notLoaded.contains(result.status) { return nil }
+        guard result.status == 0 else { throw RemoteServiceError.failed("print", result) }
+        return Self.parse(result.text)
+    }
+
+    /// The agent's own fields from `launchctl print`. Nested blocks (one tab
+    /// deeper) repeat `state =` for other things, so only lines one tab deep
+    /// count, and only the first of each.
+    static func parse(_ text: String) -> Loaded {
+        var fields: [String: String] = [:]
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            guard line.hasPrefix("\t"), !line.hasPrefix("\t\t") else { continue }
+            let body = line.dropFirst()
+            for name in ["state", "pid", "last exit code"] where fields[name] == nil {
+                let prefix = name + " = "
+                if body.hasPrefix(prefix) {
+                    let value = body.dropFirst(prefix.count)
+                    if !value.isEmpty { fields[name] = String(value) }
+                }
+            }
+        }
+        return Loaded(
+            running: fields["state"] == "running",
+            pid: fields["pid"].flatMap { Int64($0) }.flatMap { $0 > 0 ? $0 : nil },
+            lastExit: fields["last exit code"])
+    }
+
+    /// Start the server. False if it was already running.
+    ///
+    /// A loaded agent that isn't running is unloaded, then loaded fresh.
+    @discardableResult
+    public func load() throws -> Bool {
+        guard isRegistered else { throw RemoteServiceError.notRegistered }
+        if let state = try loaded() {
+            if state.running { return false }
+            try unload()
+        }
+        let result = try run(["bootstrap", domain, plistPath])
+        guard result.status == 0 else { throw RemoteServiceError.failed("bootstrap", result) }
+        return true
+    }
+
+    /// Stop the server and unload the agent, then wait until launchd has let
+    /// it go, so a load straight after works. False if it wasn't loaded.
+    @discardableResult
+    public func unload() throws -> Bool {
+        let result = try run(["bootout", target])
+        if Self.notLoaded.contains(result.status) { return false }
+        guard result.status == 0 else { throw RemoteServiceError.failed("bootout", result) }
+        var waited: TimeInterval = 0
+        while waited < Self.unloadSeconds {
+            if try loaded() == nil { return true }
+            sleep(Self.pollSeconds)
+            waited += Self.pollSeconds
+        }
+        if try loaded() == nil { return true }
+        throw RemoteServiceError.didNotStop
+    }
+
+    /// Run `/bin/launchctl` with `arguments`, with no shell and an empty
+    /// environment, giving up after 15 seconds.
+    public static func launch(_ arguments: [String]) throws -> Output {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: launchctl)
+        process.arguments = arguments
+        process.environment = [:]
+        process.standardInput = FileHandle.nullDevice
+        let output = Pipe()
+        let errors = Pipe()
+        process.standardOutput = output
+        process.standardError = errors
+        let finished = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in finished.signal() }
+        do {
+            try process.run()
+        } catch {
+            throw RemoteServiceError.couldNotRun(String(describing: type(of: error)))
+        }
+        // Read while it runs, so a full pipe can't stall it. launchctl's
+        // output is small; anything past 64 KB is dropped.
+        let reading = DispatchGroup()
+        let collected = OutputBox()
+        for (pipe, isError) in [(output, false), (errors, true)] {
+            reading.enter()
+            DispatchQueue.global().async {
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                collected.set(Data(data.prefix(64 * 1024)), isError: isError)
+                reading.leave()
+            }
+        }
+        if finished.wait(timeout: .now() + commandSeconds) == .timedOut {
+            process.terminate()
+            _ = finished.wait(timeout: .now() + 2)
+            throw RemoteServiceError.couldNotRun("it took longer than 15 seconds")
+        }
+        _ = reading.wait(timeout: .now() + 2)
+        let (out, err) = collected.get()
+        let said = String(decoding: err, as: UTF8.self)
+        let text =
+            said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? String(decoding: out, as: UTF8.self) : said
+        return Output(status: process.terminationStatus, text: text)
+    }
+}
+
+/// Output gathered from two reader threads.
+private final class OutputBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var output = Data()
+    private var errors = Data()
+
+    func set(_ data: Data, isError: Bool) {
+        lock.withLock {
+            if isError { errors = data } else { output = data }
+        }
+    }
+
+    func get() -> (Data, Data) {
+        lock.withLock { (output, errors) }
+    }
+}
+
+/// Why the remote server couldn't be started or stopped. The messages match
+/// the CLI's, so the same troubleshooting entries apply.
+public enum RemoteServiceError: Error, Equatable, Sendable {
+    case notRegistered
+    case couldNotRun(String)
+    /// launchctl refused: the action and its first line of output.
+    case failedWith(action: String, reason: String)
+    case didNotStop
+    /// Remote access is missing settings it needs before it can be switched on.
+    case notSetUp([String])
+
+    static func failed(_ action: String, _ result: RemoteService.Output) -> RemoteServiceError {
+        let first = result.text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty }
+        let reason = first.map { String($0.prefix(200)) } ?? "exit status \(result.status)"
+        return .failedWith(action: action, reason: reason)
+    }
+
+    /// What to tell the user.
+    public var message: String {
+        switch self {
+        case .notRegistered:
+            return "The remote server isn't registered with macOS yet. "
+                + "Run: bridge-mail-mcp remote register"
+        case .couldNotRun(let why): return "launchctl couldn't be run (\(why))."
+        case .failedWith(let action, let reason): return "launchctl \(action) failed: \(reason)"
+        case .didNotStop:
+            return "The remote server didn't stop within "
+                + "\(Int(RemoteService.unloadSeconds)) seconds."
+        case .notSetUp(let missing):
+            return "Remote access isn't set up yet. Not set yet: "
+                + missing.joined(separator: ", ")
+        }
+    }
+}
