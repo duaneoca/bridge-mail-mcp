@@ -1642,8 +1642,6 @@ def test_a_stdio_heartbeat_leaves_rejections_empty(log: ActivityLog, tmp_path: P
 
 
 def test_rejections_from_many_threads_are_all_counted(log: ActivityLog, tmp_path: Path) -> None:
-    import threading  # noqa: PLC0415
-
     settings_file = tmp_path / "settings.json"
     save(settings_file, DEFAULT_SETTINGS)
     heartbeat = Heartbeat(log=log, store=SettingsStore(settings_file), transport="http")
@@ -1660,3 +1658,18 @@ def test_rejections_from_many_threads_are_all_counted(log: ActivityLog, tmp_path
     heartbeat.tick()
     [row] = rows(log, "heartbeat")
     assert row["remote_rejected_count"] == 4000
+
+
+def test_a_failing_clock_doesnt_stop_rejection_counting_from_returning(
+    log: ActivityLog, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    settings_file = tmp_path / "settings.json"
+    save(settings_file, DEFAULT_SETTINGS)
+    heartbeat = Heartbeat(log=log, store=SettingsStore(settings_file), transport="http")
+
+    def broken() -> datetime:
+        raise OSError
+
+    log.clock = broken
+    heartbeat.record_rejection("expired")
+    assert "Couldn't count a refused remote request (OSError)" in caplog.text

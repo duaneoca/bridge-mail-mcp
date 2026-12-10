@@ -315,7 +315,7 @@ SQLite couldn't read `activity.db`, so bridge-mail-mcp renamed it to `activity.d
 
 ### The activity log was made by a different version of bridge-mail-mcp
 
-`activity.db` comes from a newer version of bridge-mail-mcp, so this version leaves it alone. Because it can't log calls, it refuses them. (A log from an older version is upgraded in place, keeping its entries. A 0.3.0 server upgrades a 0.1.0 or 0.2.0 log this way, and after that a 0.2.0 server shows this message for it.) Update bridge-mail-mcp to the latest version, then quit and reopen every MCP client that uses it, so none still runs the old version. If you don't need the old entries, quit your MCP client, move `activity.db` out of the data folder, and start the client again:
+`activity.db` comes from a newer version of bridge-mail-mcp, or has a format number this version doesn't recognize, so this version leaves it alone. Because it can't log calls, it refuses them. (A log from an older version is upgraded in place, keeping its entries. A 0.3.0 server upgrades a 0.1.0 or 0.2.0 log this way, and after that a 0.2.0 server shows this message for it.) Update bridge-mail-mcp to the latest version, then quit and reopen every MCP client that uses it, so none still runs the old version. If you don't need the old entries, quit your MCP client, move `activity.db` out of the data folder, and start the client again:
 
 ```bash
 mv ~/Library/Application\ Support/BridgeMailMCP/activity.db ~/Desktop/old-activity.db

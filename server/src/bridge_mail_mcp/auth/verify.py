@@ -263,8 +263,12 @@ class RemoteTokenVerifier:
 
     def _refused(self, reason: Reason) -> None:
         _log.info("Refused a remote request: %s", reason)
-        if self.on_rejected is not None:
+        if self.on_rejected is None:
+            return
+        try:
             self.on_rejected(reason)
+        except Exception as exc:  # noqa: BLE001 - verify_token never raises
+            _log.error("Counting a refused remote request failed (%s)", type(exc).__name__)
 
     async def close(self) -> None:
         if self._client is not None:

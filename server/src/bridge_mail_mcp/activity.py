@@ -734,12 +734,16 @@ class Heartbeat:
 
         Called by the token verifier on the server's event loop, so it only
         counts; the next beat writes it. The reason isn't kept: it went to
-        server.log, and nothing about the token is ever stored here.
+        server.log, and nothing about the token is ever stored here. Never
+        raises, because the verifier must answer 401, not 500.
         """
-        at = timestamp(self.log.clock())
-        with self._rejected_lock:
-            self._rejected_count += 1
-            self._rejected_at = at
+        try:
+            at = timestamp(self.log.clock())
+            with self._rejected_lock:
+                self._rejected_count += 1
+                self._rejected_at = at
+        except Exception as exc:  # noqa: BLE001 - a lost count must not fail the request
+            _log.error("Couldn't count a refused remote request (%s)", type(exc).__name__)
 
     def _rejections(self) -> tuple[int | None, str | None]:
         if self.transport != "http":
