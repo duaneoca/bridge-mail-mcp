@@ -278,13 +278,20 @@ class Lifespan:
         message = await receive()
         if message["type"] != "lifespan.startup":
             return
+        started = False
         try:
             async with self.startup():
                 await send({"type": "lifespan.startup.complete"})
+                started = True
                 message = await receive()  # waits for lifespan.shutdown
         except Exception as exc:  # noqa: BLE001 - uvicorn reports it and stops
-            _log.error("The remote server couldn't start (%s)", type(exc).__name__)
-            await send({"type": "lifespan.startup.failed", "message": type(exc).__name__})
+            kind = type(exc).__name__
+            if not started:
+                _log.error("The remote server couldn't start (%s)", kind)
+                await send({"type": "lifespan.startup.failed", "message": kind})
+            else:
+                _log.error("The remote server didn't shut down cleanly (%s)", kind)
+                await send({"type": "lifespan.shutdown.failed", "message": kind})
             return
         await send({"type": "lifespan.shutdown.complete"})
 

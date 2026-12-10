@@ -6,7 +6,7 @@ replaced by a spy. Requests go over real HTTP.
 """
 
 import sqlite3
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -47,6 +47,17 @@ PUBLIC_HOST = "mail.example.com"
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"
+
+
+@pytest.fixture(autouse=True)
+def _keep_signal_handlers() -> Iterator[None]:
+    """`serve.main()` installs its own SIGTERM and SIGINT handlers; put pytest's back."""
+    import signal  # noqa: PLC0415
+
+    saved = {signum: signal.getsignal(signum) for signum in (signal.SIGTERM, signal.SIGINT)}
+    yield
+    for signum, handler in saved.items():
+        signal.signal(signum, handler)
 
 
 @dataclass
@@ -140,11 +151,11 @@ def good_token(**changes: Any) -> str:
 
 
 @asynccontextmanager
-async def mcp_client(live: Running, bearer: str) -> AsyncIterator[Client]:
+async def mcp_client(live: Running, bearer: str, mode: str = "legacy") -> AsyncIterator[Client]:
     http = live.client(bearer)
     async with (
         http,
-        Client(streamable_http_client(live.url, http_client=http), mode="legacy") as client,
+        Client(streamable_http_client(live.url, http_client=http), mode=mode) as client,
     ):
         yield client
 
@@ -428,8 +439,9 @@ async def test_a_slow_body_is_dropped(live: Running, monkeypatch: pytest.MonkeyP
 
 
 @pytest.mark.anyio
-async def test_a_call_runs_as_the_tokens_subject(live: Running) -> None:
-    async with mcp_client(live, good_token()) as client:
+@pytest.mark.parametrize("mode", ["legacy", "2026-07-28"])
+async def test_a_call_runs_as_the_tokens_subject(live: Running, mode: str) -> None:
+    async with mcp_client(live, good_token(), mode) as client:
         result = await client.call_tool("search", {"folder": "INBOX"})
         assert not result.is_error
         names = {tool.name for tool in (await client.list_tools()).tools}
@@ -859,3 +871,23 @@ def test_main_returns_2_when_the_port_is_taken(
     finally:
         taken.close()
     assert f"port {port} on 127.0.0.1 can't be used" in caplog.text
+
+
+@pytest.mark.anyio
+async def test_lifespan_reports_a_failed_shutdown_as_such() -> None:
+    @asynccontextmanager
+    async def fails_on_exit() -> AsyncIterator[None]:
+        yield
+        raise RuntimeError
+
+    messages = iter([{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}])
+
+    async def receive() -> Any:
+        return next(messages)
+
+    sent = Sent()
+    await web.Lifespan(nothing, fails_on_exit)({"type": "lifespan"}, receive, sent)
+    assert [m["type"] for m in sent.messages] == [
+        "lifespan.startup.complete",
+        "lifespan.shutdown.failed",
+    ]
