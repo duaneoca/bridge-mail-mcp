@@ -295,22 +295,36 @@ def build_server(
     return uvicorn.Server(uvicorn_config(asgi))
 
 
+def _enabled(store: SettingsStore) -> bool:
+    remote = store.current().settings.remote
+    return remote is not None and remote.enabled
+
+
 def main(*, service: bool = False) -> int:
     """`bridge-mail-mcp serve --http`. Returns 2 if it can't start.
 
     With `service` (launchd's `--service`) it returns 0 instead, so launchd,
     which restarts the server only after a failure, doesn't start it again
-    every few seconds while the settings or the port are wrong.
+    every 30 seconds while the settings, the data folder, or the port are
+    wrong. Under launchd it also doesn't start while remote access is off:
+    launchd loads the agent at every login, including after `remote stop`.
     """
     logs.setup_logging()
-    paths.ensure_data_dir()
-    store = SettingsStore(paths.settings_path())
+    refused = 0 if service else 2
     try:
+        paths.ensure_data_dir()
+        store = SettingsStore(paths.settings_path())
         address = startup_address(store)
+        if service and not _enabled(store):
+            _log.info("Remote access is off, so the remote server didn't start")
+            return 0
         sock = bind(address.port)
     except StartError as exc:
         _log.error("The remote server can't start: %s", exc)
-        return 0 if service else 2
+        return refused
+    except OSError as exc:
+        _log.error("The remote server can't start: the data folder can't be used (%s)", exc)
+        return refused
     log = ActivityLog(paths.activity_db_path())
     try:
         log.open()

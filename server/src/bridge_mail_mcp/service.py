@@ -5,9 +5,11 @@ absolute path of the Python that ran the command. Nothing in it comes from
 settings, a file, or a request. `remote start` and `remote stop` load and
 unload it with /bin/launchctl and fixed arguments, as the menu bar app does.
 
-launchd restarts the server only after a crash. When the server can't start
-because of its settings or its port, `serve --http --service` exits 0, so
-launchd doesn't start it again every few seconds; the reason is in server.log.
+launchd restarts the server after any exit but 0. `serve --http --service`
+exits 0 when it can't start (settings, data folder, or port) and while remote
+access is off, so a stopped server stays stopped at the next login and a
+configuration problem doesn't restart every 30 seconds. The reason is in
+server.log.
 """
 
 import os
@@ -16,6 +18,7 @@ import re
 import socket
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +29,8 @@ from bridge_mail_mcp import paths
 LABEL: Final = "io.github.duaneoca.bridge-mail-mcp.remote"
 LAUNCHCTL: Final = "/bin/launchctl"
 LAUNCHCTL_SECONDS: Final = 15
+UNLOAD_SECONDS: Final = 10.0
+UNLOAD_POLL_SECONDS: Final = 0.1
 THROTTLE_SECONDS: Final = 30
 STDERR_FILE_NAME: Final = "remote-stderr.log"
 LISTEN_HOST: Final = "127.0.0.1"
@@ -96,8 +101,33 @@ def plist_document() -> dict[str, object]:
     }
     home = os.environ.get(paths.HOME_ENV_VAR)
     if home:
+        if not os.path.isabs(home):
+            raise ServiceError(
+                f"{paths.HOME_ENV_VAR} must be an absolute path, so the remote server "
+                "wasn't registered."
+            )
         document["EnvironmentVariables"] = {paths.HOME_ENV_VAR: str(paths.data_dir())}
     return document
+
+
+def registered_data_dir() -> str | None:
+    """The data folder the plist sets, or None if it uses the default."""
+    try:
+        with plist_path().open("rb") as stream:
+            document = plistlib.load(stream)
+    except (OSError, plistlib.InvalidFileException, ValueError):
+        return None
+    environment = document.get("EnvironmentVariables") if isinstance(document, dict) else None
+    value = environment.get(paths.HOME_ENV_VAR) if isinstance(environment, dict) else None
+    return value if isinstance(value, str) else None
+
+
+def refuse_root() -> None:
+    """launchd agents belong to the logged-in user; under sudo they'd be root's."""
+    if os.geteuid() == 0:
+        raise ServiceError(
+            "Don't run the remote commands with sudo. Run them as yourself, without sudo."
+        )
 
 
 def register() -> Path:
@@ -176,31 +206,44 @@ def loaded(run: Runner = run_launchctl) -> Loaded | None:
     )
 
 
-def load(run: Runner = run_launchctl) -> None:
-    """Load the agent, which starts the server; if it's loaded, start it if stopped."""
+def load(run: Runner = run_launchctl, sleep: Callable[[float], None] = time.sleep) -> bool:
+    """Start the server. False if it was already running.
+
+    An agent that is loaded but not running (it exited, for example while
+    remote access was off) is unloaded and loaded again: `kickstart` would
+    wait for launchd's restart throttle, up to 30 seconds.
+    """
     if not plist_path().exists():
         raise ServiceError(
             "The remote server isn't registered with macOS yet. "
             "Run: bridge-mail-mcp remote register"
         )
-    if loaded(run) is not None:
-        result = run(["kickstart", target()])
-        if result.returncode != 0:
-            raise ServiceError(_failed("kickstart", result))
-        return
+    state = loaded(run)
+    if state is not None and state.running:
+        return False
+    if state is not None:
+        unload(run, sleep)
     result = run(["bootstrap", domain(), str(plist_path())])
     if result.returncode != 0:
         raise ServiceError(_failed("bootstrap", result))
+    return True
 
 
-def unload(run: Runner = run_launchctl) -> bool:
-    """Unload the agent, which stops the server. False if it wasn't loaded."""
+def unload(run: Runner = run_launchctl, sleep: Callable[[float], None] = time.sleep) -> bool:
+    """Stop the server and unload the agent. False if it wasn't loaded.
+
+    Waits until launchd has let it go, so a `load` right after works.
+    """
     if loaded(run) is None:
         return False
     result = run(["bootout", target()])
     if result.returncode not in {0, *_NOT_LOADED}:
         raise ServiceError(_failed("bootout", result))
-    return True
+    for _ in range(int(UNLOAD_SECONDS / UNLOAD_POLL_SECONDS)):
+        if loaded(run) is None:
+            return True
+        sleep(UNLOAD_POLL_SECONDS)
+    raise ServiceError(f"The remote server didn't stop within {UNLOAD_SECONDS:.0f} seconds.")
 
 
 def unregister(run: Runner = run_launchctl) -> bool:
@@ -209,7 +252,13 @@ def unregister(run: Runner = run_launchctl) -> bool:
     path = plist_path()
     if not path.exists():
         return unloaded
-    path.unlink()
+    try:
+        path.unlink()
+    except OSError as exc:
+        raise ServiceError(
+            f"The remote server's registration couldn't be removed "
+            f"({exc.strerror or type(exc).__name__}). Check that you can write to {path.parent}"
+        ) from exc
     return True
 
 

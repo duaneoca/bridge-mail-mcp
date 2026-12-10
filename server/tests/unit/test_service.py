@@ -180,13 +180,53 @@ def test_an_unexpected_print_failure_is_reported() -> None:
         service.loaded(fake)
 
 
-def test_load_bootstraps_or_kickstarts(home: Path) -> None:
+def test_load_bootstraps_or_leaves_a_running_server(home: Path) -> None:
     service.register()
     fake = FakeLaunchctl()
-    service.load(fake)
+    assert service.load(fake)
     assert fake.calls[-1] == ["bootstrap", service.domain(), str(service.plist_path())]
-    service.load(fake)
-    assert fake.calls[-1] == ["kickstart", service.target()]
+    assert not service.load(fake)
+    assert fake.actions()[-1] == "print"
+
+
+def test_load_reloads_an_agent_that_isnt_running(home: Path) -> None:
+    """kickstart would wait out launchd's restart throttle."""
+    service.register()
+    fake = FakeLaunchctl(loaded=True, running=False)
+    assert service.load(fake)
+    assert fake.actions() == ["print", "print", "bootout", "print", "bootstrap"]
+    assert "kickstart" not in fake.actions()
+
+
+def test_unload_waits_until_launchd_lets_go() -> None:
+    class Slow(FakeLaunchctl):
+        polls = 0
+
+        def __call__(self, arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
+            if arguments[0] == "bootout":
+                self.calls.append(list(arguments))
+                return subprocess.CompletedProcess(arguments, 0, "", "")
+            if arguments[0] == "print" and "bootout" in self.actions():
+                self.polls += 1
+                self.loaded = self.polls < 3
+            return super().__call__(arguments)
+
+    slept: list[float] = []
+    fake = Slow(loaded=True)
+    assert service.unload(fake, slept.append)
+    assert len(slept) == 2
+
+
+def test_unload_gives_up_after_a_while() -> None:
+    class Stuck(FakeLaunchctl):
+        def __call__(self, arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
+            if arguments[0] == "bootout":
+                self.calls.append(list(arguments))
+                return subprocess.CompletedProcess(arguments, 0, "", "")
+            return super().__call__(arguments)
+
+    with pytest.raises(service.ServiceError, match="didn't stop within 10 seconds"):
+        service.unload(Stuck(loaded=True), lambda _s: None)
 
 
 def test_load_refuses_without_a_plist(home: Path) -> None:
@@ -194,14 +234,13 @@ def test_load_refuses_without_a_plist(home: Path) -> None:
         service.load(FakeLaunchctl())
 
 
-@pytest.mark.parametrize("failing", ["bootstrap", "kickstart", "bootout"])
+@pytest.mark.parametrize("failing", ["bootstrap", "bootout"])
 def test_launchctl_failures_are_reported(home: Path, failing: str) -> None:
     service.register()
-    fake = FakeLaunchctl(loaded=failing != "bootstrap")
+    fake = FakeLaunchctl(loaded=failing != "bootstrap", running=False)
     fake.fail = failing
-    act = service.unload if failing == "bootout" else service.load
     with pytest.raises(service.ServiceError, match=f"launchctl {failing} failed"):
-        act(fake)
+        service.load(fake)
 
 
 def test_a_failure_with_no_words_gives_the_status() -> None:
@@ -214,7 +253,7 @@ def test_unregister_unloads_and_removes(home: Path) -> None:
     fake = FakeLaunchctl(loaded=True)
     assert service.unregister(fake)
     assert not service.plist_path().exists()
-    assert fake.actions() == ["print", "bootout"]
+    assert fake.actions() == ["print", "bootout", "print"]
     assert not service.unregister(FakeLaunchctl())
 
 
@@ -389,8 +428,9 @@ def test_a_failed_start_says_remote_access_is_on(home: Path) -> None:
     service.register()
     fake = FakeLaunchctl()
     fake.fail = "bootstrap"
-    with pytest.raises(cli.CommandError, match="Remote access is on, but the remote server didn't"):
+    with pytest.raises(cli.CommandError, match="Remote access was left off"):
         command("start", fake)
+    assert not load(paths.settings_path()).settings.remote.enabled  # type: ignore[union-attr]
 
 
 def test_register_that_cant_write_names_the_folder(
@@ -411,3 +451,162 @@ def test_a_failed_bootout_is_a_refused_stop(home: Path) -> None:
     fake.fail = "bootout"
     with pytest.raises(cli.CommandError, match="launchctl bootout failed"):
         command("stop", fake)
+
+
+def test_a_failed_start_keeps_remote_on_if_it_was_on(home: Path) -> None:
+    write(replace(REMOTE, enabled=True))
+    service.register()
+    fake = FakeLaunchctl()
+    fake.fail = "bootstrap"
+    with pytest.raises(cli.CommandError, match="was already on and stays on"):
+        command("start", fake)
+
+
+def test_start_before_register_changes_nothing(home: Path) -> None:
+    write()
+    with pytest.raises(cli.CommandError, match="remote register"):
+        command("start", FakeLaunchctl())
+    assert not load(paths.settings_path()).settings.remote.enabled  # type: ignore[union-attr]
+
+
+def test_a_failed_start_that_cant_switch_back_says_so(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write()
+    service.register()
+    fake = FakeLaunchctl()
+    fake.fail = "bootstrap"
+    real_edit = cli._edit
+    calls = 0
+
+    def edit_once(path: Path, change: object) -> object:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise cli.CommandError("locked")
+        return real_edit(path, change)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(cli, "_edit", edit_once)
+    with pytest.raises(cli.CommandError, match="Remote access is on, but the remote server didn't"):
+        command("start", fake)
+
+
+def test_stop_turns_remote_off_even_if_launchctl_fails(home: Path) -> None:
+    write(replace(REMOTE, enabled=True))
+    service.register()
+    fake = FakeLaunchctl(loaded=True)
+    fake.fail = "bootout"
+    with pytest.raises(cli.CommandError, match="may still be running"):
+        command("stop", fake)
+    assert not load(paths.settings_path()).settings.remote.enabled  # type: ignore[union-attr]
+
+
+def test_remote_commands_refuse_sudo(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    fake = FakeLaunchctl()
+    with pytest.raises(cli.CommandError, match="without sudo"):
+        command("register", fake)
+    assert not service.plist_path().exists()
+    assert fake.calls == []
+
+
+def test_a_relative_data_folder_is_refused(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(paths.HOME_ENV_VAR, "rel/data")
+    with pytest.raises(service.ServiceError, match="absolute path"):
+        service.plist_document()
+
+
+def test_register_names_the_data_folder_and_status_notices_another(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write()
+    assert f"It uses the data folder {paths.data_dir()}" in command("register", FakeLaunchctl())
+    other = home / "other"
+    monkeypatch.setenv(paths.HOME_ENV_VAR, str(other))
+    paths.ensure_data_dir()
+    assert "Commands run here don't change its settings" in command("status", FakeLaunchctl())
+
+
+def test_status_notices_a_service_on_the_default_folder(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write()
+    monkeypatch.delenv(paths.HOME_ENV_VAR)
+    service.register()
+    monkeypatch.setenv(paths.HOME_ENV_VAR, str(home / "data"))
+    assert "uses the default data folder" in command("status", FakeLaunchctl())
+
+
+def test_registered_data_dir_of_a_broken_plist_is_none(home: Path) -> None:
+    service.plist_path().parent.mkdir(parents=True)
+    service.plist_path().write_bytes(b"junk")
+    assert service.registered_data_dir() is None
+
+
+def test_status_says_another_program_has_the_port(home: Path) -> None:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        sock.listen()
+        port = sock.getsockname()[1]
+        write(replace(REMOTE, enabled=True, port=port))
+        service.register()
+        said = command("status", FakeLaunchctl(loaded=True, running=False))
+    assert "Another program is using" in said
+    assert "Listening on" not in said
+
+
+def test_status_explains_a_stopped_server_while_remote_is_off(home: Path) -> None:
+    write()
+    service.register()
+    said = command("status", FakeLaunchctl(loaded=True, running=False))
+    assert "doesn't start while remote access is off" in said
+
+
+def test_unregister_that_cant_remove_names_the_folder(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service.register()
+
+    def denied(_self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "unlink", denied)
+    with pytest.raises(service.ServiceError, match="couldn't be removed"):
+        service.unregister(FakeLaunchctl())
+
+
+def test_under_launchd_it_doesnt_start_while_remote_is_off(
+    home: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from bridge_mail_mcp.http import serve  # noqa: PLC0415
+
+    monkeypatch.setattr("bridge_mail_mcp.logs.setup_logging", lambda: None)
+    write()
+    monkeypatch.setattr(serve, "bind", _no_bind)
+    assert serve.main(service=True) == 0
+    assert "Remote access is off, so the remote server didn't start" in caplog.text
+
+
+def _no_bind(_port: int) -> None:
+    raise AssertionError("it must not bind")
+
+
+def test_an_unusable_data_folder_is_a_start_refusal(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bridge_mail_mcp.http import serve  # noqa: PLC0415
+
+    monkeypatch.setattr("bridge_mail_mcp.logs.setup_logging", lambda: None)
+
+    def unsafe() -> Path:
+        raise OSError("symlink")
+
+    monkeypatch.setattr(paths, "ensure_data_dir", unsafe)
+    assert serve.main(service=True) == 0
+    assert serve.main() == 2
+
+
+def test_start_when_already_running_says_so(home: Path) -> None:
+    write()
+    service.register()
+    assert "was already running" in command("start", FakeLaunchctl(loaded=True))
