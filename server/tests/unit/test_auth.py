@@ -35,7 +35,9 @@ SUBJECT = "auth0|1"
 REMOTE = Remote(enabled=True, public_url=AUDIENCE, issuer=ISSUER, allowed_subjects=(SUBJECT,))
 
 RSA_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-SMALL_RSA_KEY = rsa.generate_private_key(public_exponent=65537, key_size=1024)  # noqa: S505 - must be refused
+# A 1024-bit RSA public key, built from numbers: only its size matters, since
+# the size check comes before the signature. No weak key is generated.
+SMALL_RSA_PUBLIC = rsa.RSAPublicNumbers(65537, (1 << 1023) | 1).public_key()
 EC_KEY = ec.generate_private_key(ec.SECP256R1())
 EC384_KEY = ec.generate_private_key(ec.SECP384R1())
 ED_KEY = ed25519.Ed25519PrivateKey.generate()
@@ -61,7 +63,7 @@ DEFAULT_KEYS = [
     public_jwk(RSA_KEY, "rsa"),
     public_jwk(EC_KEY, "ec"),
     public_jwk(ED_KEY, "ed"),
-    public_jwk(SMALL_RSA_KEY, "small"),
+    {**json.loads(RSAAlgorithm.to_jwk(SMALL_RSA_PUBLIC)), "kid": "small"},
     public_jwk(EC384_KEY, "ec384"),
 ]
 
@@ -207,7 +209,6 @@ def unsigned(body: dict[str, Any], header: dict[str, Any]) -> str:
 
 
 @pytest.mark.anyio
-@pytest.mark.filterwarnings("ignore::jwt.warnings.InsecureKeyLengthWarning")
 @pytest.mark.parametrize(
     ("make", "code"),
     [
@@ -227,7 +228,7 @@ def unsigned(body: dict[str, Any], header: dict[str, Any]) -> str:
         (lambda: token(kid="nope"), "unknown_key"),
         (lambda: token(key=EC_KEY, algorithm="ES256", kid="rsa"), "key_mismatch"),
         (lambda: token(key=RSA_KEY, algorithm="RS256", kid="ec"), "key_mismatch"),
-        (lambda: token(key=SMALL_RSA_KEY, kid="small"), "key_mismatch"),
+        (lambda: token(kid="small"), "key_mismatch"),
         (lambda: token(key=EC_KEY, algorithm="ES256", kid="ec384"), "key_mismatch"),
         (lambda: token(key=rsa.generate_private_key(65537, 2048)), "bad_signature"),
         (lambda: token(claims(exp=int(time.time()) - 3600)), "expired"),
