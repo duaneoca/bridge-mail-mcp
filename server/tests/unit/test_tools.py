@@ -11,9 +11,10 @@ from typing import Any
 import pytest
 
 from bridge_mail_mcp import imap, keychain, policy, tls, tools
+from bridge_mail_mcp.context import LOCAL_STDIO, CallContext
 from bridge_mail_mcp.imap import Mailbox
 from bridge_mail_mcp.keychain import Secret
-from bridge_mail_mcp.settings import Account, Settings
+from bridge_mail_mcp.settings import Account, Remote, Settings
 from bridge_mail_mcp.tools import Call, RefusedError, ToolError
 
 REF = {"folder": "INBOX", "uid": 1, "uidvalidity": 7}
@@ -23,7 +24,7 @@ def never_opened() -> Mailbox:
     pytest.fail("the mailbox must not be opened when the arguments are wrong")
 
 
-CALL = Call(Settings(), never_opened, Settings)
+CALL = Call(Settings(), never_opened, Settings, context=LOCAL_STDIO)
 
 
 def test_every_tool_has_a_spec_with_closed_arguments() -> None:
@@ -84,7 +85,12 @@ def test_bad_arguments_are_refused_before_connecting(
         tools.TOOLS[tool](CALL, arguments)
 
 
-ORGANIZE = Call(Settings(profile="organize"), never_opened, lambda: Settings(profile="organize"))
+ORGANIZE = Call(
+    Settings(profile="organize"),
+    never_opened,
+    lambda: Settings(profile="organize"),
+    context=LOCAL_STDIO,
+)
 OTHER_FOLDER = REF | {"folder": "Archive"}
 
 
@@ -126,7 +132,7 @@ def test_bad_write_arguments_are_refused_before_connecting(
 
 def test_write_tools_refuse_when_paused() -> None:
     paused_settings = Settings(profile="organize", kill_switch=True)
-    paused = Call(paused_settings, never_opened, lambda: paused_settings)
+    paused = Call(paused_settings, never_opened, lambda: paused_settings, context=LOCAL_STDIO)
     for tool, arguments in (
         ("create_draft", {"to": ["a@example.test"]}),
         ("move_message", {"refs": [REF], "destination": "X"}),
@@ -227,7 +233,7 @@ class FakeMailbox:
 
 def test_imap_errors_become_tool_errors_and_the_mailbox_closes() -> None:
     fake = FakeMailbox(imap.FolderNotFoundError("Folder not found: 'X'"))
-    call = Call(Settings(), lambda: fake, Settings)  # type: ignore[arg-type, return-value]
+    call = Call(Settings(), lambda: fake, Settings, context=LOCAL_STDIO)  # type: ignore[arg-type, return-value]
     with pytest.raises(ToolError, match="Folder not found"):
         tools.list_recent(call, {"folder": "X"})
     assert fake.closed
@@ -330,7 +336,7 @@ class ScriptedMailbox:
 
 
 def scripted(mailbox: ScriptedMailbox) -> Call:
-    return Call(Settings(), lambda: mailbox, Settings)  # type: ignore[arg-type, return-value]
+    return Call(Settings(), lambda: mailbox, Settings, context=LOCAL_STDIO)  # type: ignore[arg-type, return-value]
 
 
 def test_a_folder_without_counts_is_still_listed() -> None:
@@ -406,6 +412,7 @@ def organize(mailbox: ScriptedMailbox, later: Settings | None = None) -> Call:
         settings,
         lambda: mailbox,  # type: ignore[arg-type, return-value]
         (lambda: later) if later is not None else (lambda: settings),
+        context=LOCAL_STDIO,
     )
 
 
@@ -484,11 +491,11 @@ def test_a_change_in_settings_stops_the_write(
     tool: str, arguments: dict[str, Any], later: Settings
 ) -> None:
     mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
-    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: later)  # type: ignore[arg-type, return-value]
+    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: later, context=LOCAL_STDIO)  # type: ignore[arg-type, return-value]
     with pytest.raises(RefusedError, match="Nothing was changed") as refused:
         tools.TOOLS[tool](call, arguments)
     # Logged as a refusal with the same code the guard would have used.
-    assert refused.value.code == policy.check_call(later, tool, arguments).code  # type: ignore[union-attr]
+    assert refused.value.code == policy.check_call(later, tool, arguments, LOCAL_STDIO).code  # type: ignore[union-attr]
     assert not mailbox.stored
     assert not mailbox.moved
     assert not mailbox.appended
@@ -497,7 +504,7 @@ def test_a_change_in_settings_stops_the_write(
 @pytest.mark.parametrize(("tool", "arguments"), WRITES)
 def test_writes_go_through_when_settings_hold(tool: str, arguments: dict[str, Any]) -> None:
     mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
-    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS)  # type: ignore[arg-type, return-value]
+    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS, context=LOCAL_STDIO)  # type: ignore[arg-type, return-value]
     tools.TOOLS[tool](call, arguments)
     assert len(mailbox.stored) + len(mailbox.moved) + len(mailbox.appended) == 1
 
@@ -508,7 +515,7 @@ def test_writes_go_through_when_settings_hold(tool: str, arguments: dict[str, An
 def test_trash_look_alikes_are_refused_by_move(name: str) -> None:
     mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
     mailbox.extra_folders = [imap.Folder(name, "/", (), None)]
-    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS)  # type: ignore[arg-type, return-value]
+    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS, context=LOCAL_STDIO)  # type: ignore[arg-type, return-value]
     with pytest.raises(ToolError, match="Trash or Spam"):
         tools.move_message(call, {"refs": [REF], "destination": name})
     assert mailbox.moved == []
@@ -517,7 +524,7 @@ def test_trash_look_alikes_are_refused_by_move(name: str) -> None:
 def test_moving_to_inbox_from_inbox_is_refused_in_any_case() -> None:
     mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
     mailbox.extra_folders = [imap.Folder("INBOX", "/", (), None)]
-    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS)  # type: ignore[arg-type, return-value]
+    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS, context=LOCAL_STDIO)  # type: ignore[arg-type, return-value]
     lower = REF | {"folder": "inbox"}
     with pytest.raises(ToolError, match="already in that folder"):
         tools.move_message(call, {"refs": [lower], "destination": "INBOX"})
@@ -525,7 +532,7 @@ def test_moving_to_inbox_from_inbox_is_refused_in_any_case() -> None:
 
 def test_draft_result_lists_the_recipients() -> None:
     mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
-    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS)  # type: ignore[arg-type, return-value]
+    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS, context=LOCAL_STDIO)  # type: ignore[arg-type, return-value]
     result = tools.create_draft(
         call, {"to": ["Sam <sam@example.test>"], "cc": ["kim@example.test"], "subject": "Hi"}
     )
@@ -540,7 +547,7 @@ def test_reply_to_another_address_is_pointed_out() -> None:
         b"From: Sam <sam@example.test>\r\nReply-To: list@example.test\r\nSubject: s\r\n\r\nbody"
     )
     mailbox = ScriptedMailbox({1: original})
-    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS)  # type: ignore[arg-type, return-value]
+    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS, context=LOCAL_STDIO)  # type: ignore[arg-type, return-value]
     result = tools.create_draft(call, {"reply_to": REF})
     assert result["to"] == ["list@example.test"]
     assert "different address than its sender" in result["note"]
@@ -552,7 +559,7 @@ def test_reply_to_another_address_is_pointed_out() -> None:
 def test_a_tool_outside_its_profile_is_refused_with_a_code() -> None:
     mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
     read_only = Settings(account=ACCOUNT)
-    call = Call(read_only, lambda: mailbox, lambda: read_only)  # type: ignore[arg-type, return-value]
+    call = Call(read_only, lambda: mailbox, lambda: read_only, context=LOCAL_STDIO)  # type: ignore[arg-type, return-value]
     with pytest.raises(RefusedError) as refused:
         tools.set_flags(call, {"refs": [REF], "add": ["\\Seen"]})
     assert refused.value.code == "not_allowed"
@@ -573,7 +580,7 @@ def test_a_blocked_move_is_refused_with_the_listed_folder(
     mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
     mailbox.extra_folders = [folder]
     settings = replace(ACCOUNT_SETTINGS, blocked_folders=blocked)
-    call = Call(settings, lambda: mailbox, lambda: settings)  # type: ignore[arg-type, return-value]
+    call = Call(settings, lambda: mailbox, lambda: settings, context=LOCAL_STDIO)  # type: ignore[arg-type, return-value]
     with pytest.raises(RefusedError) as refused:
         tools.move_message(call, {"refs": [REF], "destination": folder.name})
     assert refused.value.code == code
@@ -588,8 +595,77 @@ def test_a_blocked_move_is_refused_with_the_listed_folder(
 )
 def test_a_blocked_flag_is_refused_with_a_code(change: dict[str, Any], code: str) -> None:
     mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
-    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS)  # type: ignore[arg-type, return-value]
+    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS, context=LOCAL_STDIO)  # type: ignore[arg-type, return-value]
     with pytest.raises(RefusedError) as refused:
         tools.set_flags(call, {"refs": [REF], **change})
     assert refused.value.code == code
     assert not mailbox.stored
+
+
+REMOTE_READY = Remote(
+    enabled=True,
+    public_url="https://mail.example.com/mcp",
+    issuer="https://idp.example.com/",
+    allowed_subjects=("auth0|1",),
+    max_profile="organize",
+)
+REMOTE_ORGANIZE = replace(ACCOUNT_SETTINGS, profile="organize", remote=REMOTE_READY)
+REMOTE_CALLER = CallContext(transport="http", caller="auth0|1", scopes=frozenset(policy.SCOPES))
+REMOTE_CHANGES = {
+    "remote_off": replace(REMOTE_ORGANIZE, remote=replace(REMOTE_READY, enabled=False)),
+    "ceiling_lowered": replace(
+        REMOTE_ORGANIZE, remote=replace(REMOTE_READY, max_profile="read_only")
+    ),
+    "subject_removed": replace(
+        REMOTE_ORGANIZE, remote=replace(REMOTE_READY, allowed_subjects=("auth0|2",))
+    ),
+    "paused": replace(REMOTE_ORGANIZE, kill_switch=True),
+}
+REMOTE_CODES = {
+    "remote_off": "remote_off",
+    "ceiling_lowered": "remote_not_allowed",
+    "subject_removed": "subject_not_allowed",
+    "paused": "paused",
+}
+
+
+def remote_call(mailbox: ScriptedMailbox, later: Settings) -> Call:
+    return Call(REMOTE_ORGANIZE, lambda: mailbox, lambda: later, context=REMOTE_CALLER)  # type: ignore[arg-type, return-value]
+
+
+@pytest.mark.parametrize("change", sorted(REMOTE_CHANGES))
+@pytest.mark.parametrize("tool", ["set_flags", "move_message", "create_draft"])
+def test_a_change_is_checked_again_with_the_remote_caller(tool: str, change: str) -> None:
+    """The recheck before STORE, MOVE, or APPEND uses the call's own context."""
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    mailbox.extra_folders = [imap.Folder("Archive", "/", (), None)]
+    writes: dict[str, dict[str, Any]] = {
+        "set_flags": {"refs": [REF], "add": ["\\Seen"]},
+        "move_message": {"refs": [REF], "destination": "Archive"},
+        "create_draft": {"to": ["sam@example.test"], "subject": "s", "body": "b"},
+    }
+    args = writes[tool]
+    call = remote_call(mailbox, REMOTE_CHANGES[change])
+    with pytest.raises(RefusedError) as refused:
+        tools.TOOLS[tool](call, args)
+    assert refused.value.code == REMOTE_CODES[change]
+    assert str(refused.value).startswith("Nothing was changed")
+    assert not mailbox.stored
+    assert not mailbox.moved
+    assert not mailbox.appended
+
+
+@pytest.mark.parametrize("change", sorted(REMOTE_CHANGES))
+def test_marking_read_is_checked_again_with_the_remote_caller(change: str) -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    call = remote_call(mailbox, REMOTE_CHANGES[change])
+    result = tools.read_message(call, {"ref": REF, "mark_as_read": True})
+    assert result["marked_read"] is False
+    assert result["note"].startswith("Nothing was marked as read")
+    assert not mailbox.stored
+
+
+def test_a_remote_change_goes_ahead_when_nothing_changed() -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    tools.set_flags(remote_call(mailbox, REMOTE_ORGANIZE), {"refs": [REF], "add": ["\\Seen"]})
+    assert mailbox.stored

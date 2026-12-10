@@ -83,6 +83,12 @@ Handler = Callable[[Call, Mapping[str, Any]], dict[str, Any]]
 OpenerFactory = Callable[[Settings, Path], Opener]
 
 
+# Recorded for a call that arrived without its caller. Not a real caller:
+# an HTTP context with no scopes, so it can never be allowed anything.
+UNKNOWN_CALLER: Final = CallContext(transport="http", caller="unknown", scopes=frozenset())
+NO_CALLER: Final = policy.Refusal("no_caller", "The call came without its caller.")
+
+
 @dataclass(frozen=True)
 class Outcome:
     """What a call returns to the client: a result, or a sentence saying why not."""
@@ -133,7 +139,13 @@ class Guard:
     store: SettingsStore
     log: ActivityLog
     pin_path: Path
-    context: CallContext = LOCAL_STDIO
+    # The context for calls that don't bring their own: LOCAL_STDIO for the
+    # stdio server, None for the HTTP server, so a call that arrives without
+    # its caller's context is refused instead of treated as local. Required,
+    # so no server gets the local caller by default. Set once when the guard
+    # is built and never per call: the guard runs several calls at once, so
+    # a remote caller's context is passed to run() instead.
+    context: CallContext | None = field(kw_only=True)
     handlers: Mapping[str, Handler] = field(default_factory=lambda: dict(tools.TOOLS))
     opener: OpenerFactory = tools.bridge_opener
     monotonic: Callable[[], float] = time.monotonic
@@ -147,19 +159,29 @@ class Guard:
         self._logged_problem = loaded.problem
         return loaded
 
-    def run(self, tool: str, args: object) -> Outcome:
-        """Never raises: anything unexpected becomes a fixed sentence, detail in server.log."""
+    def run(self, tool: str, args: object, context: CallContext | None = None) -> Outcome:
+        """Never raises: anything unexpected becomes a fixed sentence, detail in server.log.
+
+        `context` is the caller of this call; without one, the guard's own is used.
+        """
         try:
-            return self._run(tool, args)
+            caller = context if context is not None else self.context
+            if caller is None:
+                # Still logged, like every refused call, under a caller that
+                # names the problem and grants nothing.
+                _log.error("Refused %s: the call came without its caller", shown(tool))
+                self._record_refusal(UNKNOWN_CALLER, tool, is_write(tool, args), NO_CALLER.code)
+                return Outcome(error=INTERNAL_ERROR)
+            return self._run(tool, args, caller)
         except Exception as exc:  # noqa: BLE001 - the client gets a fixed sentence instead
             log_unexpected(shown(tool), exc)
             return Outcome(error=INTERNAL_ERROR)
 
-    def _run(self, tool: str, args: object) -> Outcome:
+    def _run(self, tool: str, args: object, context: CallContext) -> Outcome:
         loaded = self.settings()
         settings = loaded.settings
         writes = is_write(tool, args)
-        refusal = policy.check_call(settings, tool, args)  # type: ignore[arg-type]
+        refusal = policy.check_call(settings, tool, args, context)  # type: ignore[arg-type]
         if refusal is None and isinstance(args, Mapping):
             try:
                 tools.check_arguments(tool, args)
@@ -170,11 +192,11 @@ class Guard:
             refusal = policy.Refusal("unknown_tool", f"There is no tool named {tool!r}.")
         if refusal is not None or handler is None or not isinstance(args, Mapping):
             refusal = refusal or policy.Refusal("bad_argument", policy.ARGUMENTS_NOT_OBJECT)
-            self._record_refusal(tool, writes, refusal.code)
+            self._record_refusal(context, tool, writes, refusal.code)
             _log.debug("%s: refused (%s)", shown(tool), refusal.code)
             return Outcome(error=refusal.message)
         try:
-            call_id = self.log.begin_call(self.context, tool, allowed=True, is_write=writes)
+            call_id = self.log.begin_call(context, tool, allowed=True, is_write=writes)
         except Exception as exc:  # noqa: BLE001 - any failure to log refuses the call
             _log.error("Refused %s: the activity log can't be written", tool)
             _log.error("Details: %s", exc, extra=logs.FILE_ONLY)
@@ -187,6 +209,7 @@ class Guard:
                 settings,
                 self.opener(settings, self.pin_path),
                 current_settings=lambda: self.settings().settings,
+                context=context,
                 audit=audit,
             )
             outcome = self._call(handler, call, args, tool)
@@ -224,9 +247,9 @@ class Guard:
             log_unexpected(shown(tool), exc)
             return Outcome(error=INTERNAL_ERROR)
 
-    def _record_refusal(self, tool: str, writes: bool, code: str) -> None:
+    def _record_refusal(self, context: CallContext, tool: str, writes: bool, code: str) -> None:
         try:
-            self.log.begin_call(self.context, tool, allowed=False, is_write=writes, reason=code)
+            self.log.begin_call(context, tool, allowed=False, is_write=writes, reason=code)
         except Exception as exc:  # noqa: BLE001 - the call is refused either way
             _log.error("Couldn't record a refused %s call in the activity log", shown(tool))
             _log.error("Details: %s", exc, extra=logs.FILE_ONLY)
@@ -248,9 +271,9 @@ def utf8_safe(text: str) -> str:
     return text.encode("utf-8", "replace").decode("utf-8")
 
 
-def listed_tools(settings: Settings) -> list[types.Tool]:
-    """The tools to show: get_permissions, plus what the settings allow now."""
-    shown = ALWAYS_LISTED | policy.allowed_tools(settings)
+def listed_tools(settings: Settings, context: CallContext) -> list[types.Tool]:
+    """The tools to show this caller: get_permissions, plus what it may use now."""
+    shown = ALWAYS_LISTED | policy.allowed_tools(settings, context)
     return [
         types.Tool(name=spec.name, description=spec.description, input_schema=spec.input_schema)
         for spec in tools.SPECS.values()
@@ -313,7 +336,11 @@ class McpApp:
         except Exception as exc:  # noqa: BLE001 - show the safe minimum instead
             log_unexpected("Listing tools", exc)
             settings = Settings(locked="invalid")
-        return types.ListToolsResult(tools=listed_tools(settings), ttl_ms=0)
+        context = self.guard.context
+        if context is None:
+            # No caller known: show the safe minimum, as for locked settings.
+            context, settings = LOCAL_STDIO, Settings(locked="invalid")
+        return types.ListToolsResult(tools=listed_tools(settings, context), ttl_ms=0)
 
     async def call_tool(
         self, ctx: ServerRequestContext[Any], params: types.CallToolRequestParams
@@ -397,9 +424,9 @@ def main() -> int:
         # Calls refuse until a later write manages to open it.
         _log.error("Every tool refuses until the activity log can be opened")
         _log.error("Details: %s", exc, extra=logs.FILE_ONLY)
-    guard = Guard(store, log, paths.bridge_cert_path())
+    guard = Guard(store, log, paths.bridge_cert_path(), context=LOCAL_STDIO)
     heartbeat = Heartbeat(
-        log, store, transport=guard.context.transport, pin_path=paths.bridge_cert_path()
+        log, store, transport=LOCAL_STDIO.transport, pin_path=paths.bridge_cert_path()
     )
 
     def cleanup() -> None:

@@ -4,6 +4,7 @@ from typing import Any
 import pytest
 
 from bridge_mail_mcp import policy
+from bridge_mail_mcp.context import LOCAL_STDIO
 from bridge_mail_mcp.policy import (
     READ_ONLY_TOOLS,
     SHIPPED_TOOLS,
@@ -32,23 +33,25 @@ def custom(*tools: str) -> Settings:
 
 
 def test_read_only_allows_only_read_tools() -> None:
-    assert allowed_tools(READ_ONLY) == READ_ONLY_TOOLS
+    assert allowed_tools(READ_ONLY, LOCAL_STDIO) == READ_ONLY_TOOLS
 
 
 def test_organize_allows_every_shipped_tool() -> None:
-    assert allowed_tools(ORGANIZE) == SHIPPED_TOOLS
+    assert allowed_tools(ORGANIZE, LOCAL_STDIO) == SHIPPED_TOOLS
 
 
 def test_paused_allows_nothing() -> None:
-    assert allowed_tools(PAUSED) == frozenset()
+    assert allowed_tools(PAUSED, LOCAL_STDIO) == frozenset()
 
 
 def test_custom_adds_only_enabled_write_tools() -> None:
-    assert allowed_tools(custom("create_draft")) == READ_ONLY_TOOLS | {"create_draft"}
+    assert allowed_tools(custom("create_draft"), LOCAL_STDIO) == READ_ONLY_TOOLS | {"create_draft"}
 
 
 def test_custom_never_enables_unshipped_or_unknown_tools() -> None:
-    allowed = allowed_tools(custom("download_attachment", "delete_message", "send_mail"))
+    allowed = allowed_tools(
+        custom("download_attachment", "delete_message", "send_mail"), LOCAL_STDIO
+    )
     assert allowed == READ_ONLY_TOOLS
 
 
@@ -79,36 +82,38 @@ def test_mark_as_read_must_be_a_real_boolean(value: Any) -> None:
 
 
 def test_kill_switch_wins_over_everything() -> None:
-    refusal = check_call(PAUSED, "read_message", {"mark_as_read": "bad"})
+    refusal = check_call(PAUSED, "read_message", {"mark_as_read": "bad"}, LOCAL_STDIO)
     assert refusal == Refusal("paused", policy.PAUSED)
-    assert check_call(PAUSED, "no_such_tool", {}) == Refusal("paused", policy.PAUSED)
+    assert check_call(PAUSED, "no_such_tool", {}, LOCAL_STDIO) == Refusal("paused", policy.PAUSED)
 
 
 def test_unknown_tool_is_refused() -> None:
-    refusal = check_call(ORGANIZE, "delete_message", {})
+    refusal = check_call(ORGANIZE, "delete_message", {}, LOCAL_STDIO)
     assert refusal is not None
     assert refusal.code == "unknown_tool"
 
 
 def test_unshipped_tool_is_refused_even_when_switched_on() -> None:
-    refusal = check_call(custom("download_attachment"), "download_attachment", {})
+    refusal = check_call(custom("download_attachment"), "download_attachment", {}, LOCAL_STDIO)
     assert refusal is not None
     assert refusal.code == "unknown_tool"
 
 
 def test_bad_mark_as_read_is_refused() -> None:
-    refusal = check_call(ORGANIZE, "read_message", {"mark_as_read": "true"})
+    refusal = check_call(ORGANIZE, "read_message", {"mark_as_read": "true"}, LOCAL_STDIO)
     assert refusal == Refusal("bad_argument", policy.MARK_AS_READ_NOT_BOOLEAN)
 
 
 def test_allowed_call_passes() -> None:
-    assert check_call(READ_ONLY, "search", {}) is None
-    assert check_call(ORGANIZE, "read_message", {"mark_as_read": True}) is None
-    assert check_call(custom("set_flags"), "read_thread", {"mark_as_read": True}) is None
+    assert check_call(READ_ONLY, "search", {}, LOCAL_STDIO) is None
+    assert check_call(ORGANIZE, "read_message", {"mark_as_read": True}, LOCAL_STDIO) is None
+    assert (
+        check_call(custom("set_flags"), "read_thread", {"mark_as_read": True}, LOCAL_STDIO) is None
+    )
 
 
 def test_write_tool_refused_in_read_only() -> None:
-    refusal = check_call(READ_ONLY, "move_message", {})
+    refusal = check_call(READ_ONLY, "move_message", {}, LOCAL_STDIO)
     assert refusal is not None
     assert refusal.code == "not_allowed"
     assert "(read_only)" in refusal.message
@@ -116,7 +121,7 @@ def test_write_tool_refused_in_read_only() -> None:
 
 @pytest.mark.parametrize("settings", [READ_ONLY, custom(), custom("create_draft")])
 def test_mark_as_read_refused_without_set_flags(settings: Settings) -> None:
-    refusal = check_call(settings, "read_message", {"mark_as_read": True})
+    refusal = check_call(settings, "read_message", {"mark_as_read": True}, LOCAL_STDIO)
     assert refusal == Refusal("mark_as_read_not_allowed", policy.MARK_AS_READ_NOT_ALLOWED)
 
 
@@ -218,7 +223,7 @@ def test_limit_wrong_type_is_refused(value: Any) -> None:
 @pytest.mark.parametrize("key", ["Mark_As_Read", "markAsRead", "mark-as-read", "MARK_AS_READ"])
 @pytest.mark.parametrize("tool", ["read_message", "read_thread"])
 def test_mark_as_read_lookalike_keys_are_refused(tool: str, key: str) -> None:
-    refusal = check_call(READ_ONLY, tool, {key: True})
+    refusal = check_call(READ_ONLY, tool, {key: True}, LOCAL_STDIO)
     assert refusal is not None
     assert refusal.code == "bad_argument"
     assert key in refusal.message
@@ -227,7 +232,7 @@ def test_mark_as_read_lookalike_keys_are_refused(tool: str, key: str) -> None:
 
 
 def test_non_mapping_arguments_are_refused() -> None:
-    refusal = check_call(ORGANIZE, "read_message", [("mark_as_read", True)])  # type: ignore[arg-type]
+    refusal = check_call(ORGANIZE, "read_message", [("mark_as_read", True)], LOCAL_STDIO)  # type: ignore[arg-type]
     assert refusal == Refusal("bad_argument", policy.ARGUMENTS_NOT_OBJECT)
 
 

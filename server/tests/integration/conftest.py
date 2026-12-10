@@ -9,6 +9,7 @@ from dataclasses import replace
 import pytest
 
 from bridge_mail_mcp import tls
+from bridge_mail_mcp.context import LOCAL_STDIO
 from bridge_mail_mcp.imap import Mailbox
 from bridge_mail_mcp.keychain import Secret
 from bridge_mail_mcp.settings import DEFAULT_SETTINGS, Account, Settings
@@ -50,7 +51,10 @@ def settings(account: Account) -> Settings:
 @pytest.fixture
 def call(settings: Settings, account: Account, pinned: bytes, seeded: seed.Seeded) -> Call:
     return Call(
-        settings, lambda: Mailbox.connect(account, pinned, Secret(seed.PASSWORD)), lambda: settings
+        settings,
+        lambda: Mailbox.connect(account, pinned, Secret(seed.PASSWORD)),
+        lambda: settings,
+        context=LOCAL_STDIO,
     )
 
 
