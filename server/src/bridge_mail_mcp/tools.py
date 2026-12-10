@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from bridge_mail_mcp import drafts, imap, keychain, mime, policy, threads, tls
+from bridge_mail_mcp.context import CallContext
 from bridge_mail_mcp.imap import Mailbox
 from bridge_mail_mcp.settings import Settings
 
@@ -116,6 +117,8 @@ class Call:
     settings: Settings
     open_mailbox: Opener
     current_settings: Callable[[], Settings]
+    # Who is calling. Required, so a remote call can't be checked as a local one.
+    context: CallContext = field(kw_only=True)
     audit: Audit = field(default_factory=Audit)
 
 
@@ -419,14 +422,14 @@ def _flag_list(args: Mapping[str, Any], name: str) -> list[Any]:
 
 def _require(call: Call, tool: str, args: Mapping[str, Any]) -> None:
     """The guard's check, repeated here so a tool can never run outside its profile."""
-    refusal = policy.check_call(call.settings, tool, args)
+    refusal = policy.check_call(call.settings, tool, args, call.context)
     if refusal is not None:
         raise RefusedError(refusal)
 
 
 def _still_allowed(call: Call, tool: str, args: Mapping[str, Any]) -> None:
     """Read the settings again just before a change is sent; refuse if they changed."""
-    refusal = policy.check_call(call.current_settings(), tool, args)
+    refusal = policy.check_call(call.current_settings(), tool, args, call.context)
     if refusal is not None:
         raise RefusedError(refusal, "Nothing was changed: ")
 
@@ -524,11 +527,15 @@ def get_permissions(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
     check_arguments("get_permissions", args)
     _require(call, "get_permissions", args)
     settings = call.settings
-    return {
+    result: dict[str, Any] = {
         "profile": settings.profile,
-        "allowed_tools": sorted(policy.allowed_tools(settings)),
+        "allowed_tools": sorted(policy.allowed_tools(settings, call.context)),
         "blocked_folders": ["Trash", "Spam", *settings.blocked_folders],
     }
+    if call.context.remote and settings.remote is not None:
+        # The extra limit on this caller, so the assistant can explain it.
+        result["remote_limit"] = settings.remote.max_profile
+    return result
 
 
 def list_folders(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
@@ -959,7 +966,7 @@ def _mark_read(
     """
     if not refs:
         return set(), None
-    refusal = policy.check_call(call.current_settings(), tool, args)
+    refusal = policy.check_call(call.current_settings(), tool, args, call.context)
     if refusal is not None:
         return set(), f"Nothing was marked as read: {refusal.message}"
     marked: set[Ref] = set()

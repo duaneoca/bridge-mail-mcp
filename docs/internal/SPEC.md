@@ -70,6 +70,14 @@ Milestone 3, direct remote access, for cloud agents that call remote MCP servers
 - Scopes come from the `scope` claim (space-separated) and from `scp` or `permissions` arrays. `mail:read` allows reading; `mail:organize` allows the organize tools and `mark_as_read`. A token without `mail:read` can call nothing.
 - Any failure gives `401` with `WWW-Authenticate`. The reason goes to `server.log` as a fixed code, never with the token or its claims.
 
+#### Per-call checks
+
+- Every call carries a `CallContext`: its transport, its caller (`local` for stdio, the token's subject for HTTP), and for HTTP the token's scopes. An HTTP context without scopes, or a stdio one with them, can't be built. Tools never branch on the transport; the policy does.
+- `policy.check_call` and `policy.allowed_tools` take the context. For HTTP, the allowed tools are the local ones intersected with the `remote.max_profile` tools and the scope tools. The order of refusals is: missing or invalid settings, kill switch, remote access off or incomplete (`remote_off`), unknown tool, bad arguments, then the profile (`not_allowed`, `mark_as_read_not_allowed`) or the remote limits (`remote_not_allowed`).
+- The check each tool repeats just before STORE, MOVE, or APPEND uses the same context, so a remote caller is refused there too if remote access was switched off mid-call.
+- `tools/list` is filtered per caller by the same function. `get_permissions` adds `remote_limit` for remote callers.
+- The HTTP guard has no default context: a call that reaches it without one is refused and logged as an internal error.
+
 #### HTTP server
 
 - `bridge-mail-mcp serve --http` binds `127.0.0.1` on `remote.port`. The address can't be changed. It refuses to start unless the settings are valid and `remote` is filled in.

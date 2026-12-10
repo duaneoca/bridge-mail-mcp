@@ -13,6 +13,8 @@ public enum RefusalReasons {
         "not_allowed": "This tool isn't allowed by the current profile",
         "not_set_up": "bridge-mail-mcp isn't set up yet",
         "paused": "bridge-mail-mcp is paused",
+        "remote_not_allowed": "Not allowed for remote callers",
+        "remote_off": "Remote access is turned off",
         "settings_invalid": "The settings file has a problem",
         "trash_or_spam": "Moving to Trash or Spam is disabled",
         "unknown_tool": "There is no tool by that name",

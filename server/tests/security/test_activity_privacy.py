@@ -94,7 +94,7 @@ def test_stored_text_is_bounded_and_printable(  # noqa: PLR0917 - one argument p
     include_subjects: bool,
 ) -> None:
     call = log.begin_call(
-        CallContext(transport="http", caller=caller),
+        CallContext(transport="http", caller=caller, scopes=frozenset()),
         tool,
         allowed=True,
         is_write=False,

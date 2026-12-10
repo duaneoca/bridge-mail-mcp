@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from bridge_mail_mcp import imap, policy, tools
+from bridge_mail_mcp.context import LOCAL_STDIO
 from bridge_mail_mcp.imap import Mailbox
 from bridge_mail_mcp.keychain import Secret
 from bridge_mail_mcp.settings import Account, Settings
@@ -40,7 +41,7 @@ def connect(account: Account, pinned: bytes) -> Mailbox:
 
 @pytest.fixture
 def call(organize: Settings, account: Account, pinned: bytes, seeded: seed.Seeded) -> Call:
-    return Call(organize, lambda: connect(account, pinned), lambda: organize)
+    return Call(organize, lambda: connect(account, pinned), lambda: organize, context=LOCAL_STDIO)
 
 
 def inbox_ref(call: Call, seeded: seed.Seeded, key: str) -> dict[str, Any]:
@@ -96,7 +97,9 @@ def test_set_flags_refuses_a_stale_reference(
 def test_set_flags_needs_the_organize_profile(
     settings: Settings, account: Account, pinned: bytes, seeded: seed.Seeded, snapshot: None
 ) -> None:
-    read_only = Call(settings, lambda: connect(account, pinned), lambda: settings)
+    read_only = Call(
+        settings, lambda: connect(account, pinned), lambda: settings, context=LOCAL_STDIO
+    )
     lunch = ref(seeded, "lunch", validity(read_only))
     with pytest.raises(ToolError, match="not allowed by the current profile"):
         tools.set_flags(read_only, {"refs": [lunch], "add": ["\\Seen"]})
@@ -106,7 +109,12 @@ def test_set_flags_refuses_when_paused(
     organize: Settings, account: Account, pinned: bytes, seeded: seed.Seeded, snapshot: None
 ) -> None:
     paused_settings = replace(organize, kill_switch=True)
-    paused = Call(paused_settings, lambda: connect(account, pinned), lambda: paused_settings)
+    paused = Call(
+        paused_settings,
+        lambda: connect(account, pinned),
+        lambda: paused_settings,
+        context=LOCAL_STDIO,
+    )
     lunch = {"folder": "INBOX", "uid": seeded.uids["lunch"], "uidvalidity": 1}
     with pytest.raises(ToolError, match="paused"):
         tools.set_flags(paused, {"refs": [lunch], "add": ["\\Seen"]})
@@ -155,7 +163,9 @@ def test_move_refuses_blocked_folders_and_their_children(
     organize: Settings, account: Account, pinned: bytes, seeded: seed.Seeded, snapshot: None
 ) -> None:
     blocking = replace(organize, blocked_folders=("Folders",))
-    blocked = Call(blocking, lambda: connect(account, pinned), lambda: blocking)
+    blocked = Call(
+        blocking, lambda: connect(account, pinned), lambda: blocking, context=LOCAL_STDIO
+    )
     lunch = ref(seeded, "lunch", validity(blocked))
     with pytest.raises(ToolError, match="blocked by your settings"):
         tools.move_message(blocked, {"refs": [lunch], "destination": "Folders/Receipts"})
@@ -278,7 +288,9 @@ def test_a_draft_needs_a_recipient(call: Call, snapshot: None) -> None:
 def test_drafts_need_the_organize_profile(
     settings: Settings, account: Account, pinned: bytes, snapshot: None
 ) -> None:
-    read_only = Call(settings, lambda: connect(account, pinned), lambda: settings)
+    read_only = Call(
+        settings, lambda: connect(account, pinned), lambda: settings, context=LOCAL_STDIO
+    )
     with pytest.raises(ToolError, match="not allowed by the current profile"):
         tools.create_draft(read_only, {"to": ["sam@example.com"]})
 
@@ -311,6 +323,7 @@ def test_pausing_before_the_mark_marks_nothing(
         organize,
         lambda: connect(account, pinned),
         lambda: replace(organize, kill_switch=True),
+        context=LOCAL_STDIO,
     )
     lunch = ref(seeded, "lunch", validity(paused_later))
     result = tools.read_message(paused_later, {"ref": lunch, "mark_as_read": True})

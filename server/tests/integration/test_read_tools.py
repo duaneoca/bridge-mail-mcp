@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from bridge_mail_mcp import imap, keychain, tls, tools
+from bridge_mail_mcp.context import LOCAL_STDIO
 from bridge_mail_mcp.imap import Mailbox
 from bridge_mail_mcp.keychain import Secret
 from bridge_mail_mcp.settings import Account, Settings
@@ -55,21 +56,29 @@ def test_bridge_opener_uses_the_pin_file_and_keychain(
         return Secret(seed.PASSWORD)
 
     monkeypatch.setattr(keychain, "read_password", read_password)
-    call = Call(settings, tools.bridge_opener(settings, pin), lambda: settings)
+    call = Call(settings, tools.bridge_opener(settings, pin), lambda: settings, context=LOCAL_STDIO)
     assert tools.list_folders(call, {})["folders"]
     assert asked == [("bridge_mail_mcp", seed.USER)]
 
 
 def test_bridge_opener_reports_a_missing_pin(settings: Settings, tmp_path: Path) -> None:
     call = Call(
-        settings, tools.bridge_opener(settings, tmp_path / "bridge-cert.pem"), lambda: settings
+        settings,
+        tools.bridge_opener(settings, tmp_path / "bridge-cert.pem"),
+        lambda: settings,
+        context=LOCAL_STDIO,
     )
     with pytest.raises(ToolError, match="No pinned certificate"):
         tools.list_folders(call, {})
 
 
 def test_bridge_opener_without_an_account(tmp_path: Path) -> None:
-    call = Call(Settings(), tools.bridge_opener(Settings(), tmp_path / "bridge-cert.pem"), Settings)
+    call = Call(
+        Settings(),
+        tools.bridge_opener(Settings(), tmp_path / "bridge-cert.pem"),
+        Settings,
+        context=LOCAL_STDIO,
+    )
     with pytest.raises(ToolError, match="doesn't have a Bridge account"):
         tools.list_folders(call, {})
 
@@ -267,7 +276,7 @@ def test_read_thread_of_a_lone_message(call: Call, seeded: seed.Seeded) -> None:
 
 def test_get_permissions(settings: Settings) -> None:
     blocked = replace(settings, blocked_folders=("Folders/Taxes",))
-    call = Call(blocked, never_opened, lambda: blocked)
+    call = Call(blocked, never_opened, lambda: blocked, context=LOCAL_STDIO)
     assert tools.get_permissions(call, {}) == {
         "profile": "read_only",
         "allowed_tools": [

@@ -10,6 +10,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
+from bridge_mail_mcp.context import CallContext
 from bridge_mail_mcp.settings import Settings
 
 READ_ONLY_TOOLS: Final = frozenset(
@@ -20,6 +21,11 @@ SHIPPED_TOOLS: Final = READ_ONLY_TOOLS | WRITE_TOOLS
 UNSHIPPED_TOOLS: Final = frozenset({"download_attachment"})
 CUSTOM_TOGGLES: Final = WRITE_TOOLS | UNSHIPPED_TOOLS
 MARKING_READ_TOOLS: Final = frozenset({"read_message", "read_thread"})
+
+# Token scopes for remote calls (decision 0018). Scopes only narrow.
+SCOPE_READ: Final = "mail:read"
+SCOPE_ORGANIZE: Final = "mail:organize"
+SCOPES: Final = (SCOPE_READ, SCOPE_ORGANIZE)
 
 DEFAULT_LIMIT: Final = 25
 MAX_LIMIT: Final = 200
@@ -53,6 +59,13 @@ SETTINGS_INVALID: Final = (
 MARK_AS_READ_NOT_ALLOWED: Final = (
     "Marking as read isn't allowed by the current profile. Read without mark_as_read to peek."
 )
+MARK_AS_READ_NOT_ALLOWED_REMOTELY: Final = (
+    "Marking as read isn't allowed for remote callers. Read without mark_as_read to peek."
+)
+REMOTE_OFF: Final = (
+    "Remote access to bridge-mail-mcp is turned off, so every remote call refuses. "
+    "The user can turn it on on their Mac."
+)
 MARK_AS_READ_NOT_BOOLEAN: Final = "mark_as_read must be true or false."
 TRASH_OR_SPAM: Final = "Moving to Trash or Spam is disabled in bridge-mail-mcp."
 FOLDER_BLOCKED: Final = "Moving to this folder is blocked by your settings."
@@ -81,8 +94,14 @@ def not_allowed_message(profile: str) -> str:
     )
 
 
-def allowed_tools(settings: Settings) -> frozenset[str]:
-    """Tools the settings allow. Empty when locked or paused. Never includes unshipped tools."""
+def not_allowed_remotely_message(ceiling: str) -> str:
+    return (
+        "This tool isn't allowed for remote callers. Remote callers can do at most what "
+        f"{ceiling} allows, and only what their sign-in token permits."
+    )
+
+
+def _local_tools(settings: Settings) -> frozenset[str]:
     if settings.locked is not None or settings.kill_switch:
         return frozenset()
     if settings.profile == "organize":
@@ -90,6 +109,35 @@ def allowed_tools(settings: Settings) -> frozenset[str]:
     if settings.profile == "custom":
         return READ_ONLY_TOOLS | (settings.enabled_tools & WRITE_TOOLS)
     return READ_ONLY_TOOLS
+
+
+def remote_enabled(settings: Settings) -> bool:
+    """Whether remote calls may run at all: switched on and completely set up."""
+    remote = settings.remote
+    return remote is not None and remote.enabled and not remote.missing_for_start
+
+
+def _remote_limit(settings: Settings, scopes: frozenset[str]) -> frozenset[str]:
+    """What the remote ceiling and the token's scopes allow together."""
+    remote = settings.remote
+    if remote is None or not remote_enabled(settings) or SCOPE_READ not in scopes:
+        return frozenset()
+    ceiling = SHIPPED_TOOLS if remote.max_profile == "organize" else READ_ONLY_TOOLS
+    granted = SHIPPED_TOOLS if SCOPE_ORGANIZE in scopes else READ_ONLY_TOOLS
+    return ceiling & granted
+
+
+def allowed_tools(settings: Settings, context: CallContext) -> frozenset[str]:
+    """Tools this caller may use now. Empty when locked or paused. Never unshipped tools.
+
+    A remote caller gets what the local settings, `remote.max_profile`, and
+    its token's scopes all allow (decision 0018), and nothing when remote
+    access is off or not completely set up.
+    """
+    local = _local_tools(settings)
+    if not context.remote:
+        return local
+    return local & _remote_limit(settings, context.scopes or frozenset())
 
 
 def _misspelled_mark_as_read(args: Mapping[str, Any]) -> str | None:
@@ -144,25 +192,38 @@ def _stopped(settings: Settings) -> Refusal | None:
     return None
 
 
-def check_call(settings: Settings, tool: str, args: Mapping[str, Any]) -> Refusal | None:
-    """Decide whether a call may run. Called by the guard before every handler.
+def check_call(  # noqa: PLR0911 - one refusal per reason
+    settings: Settings, tool: str, args: Mapping[str, Any], context: CallContext
+) -> Refusal | None:
+    """Decide whether a call may run. Called by the guard before every handler,
+    and by tools again just before a change.
 
-    Locked settings (missing or bad file) refuse first, then the kill switch.
+    Locked settings (missing or bad file) refuse first, then the kill switch,
+    then, for remote calls, remote access being off.
     """
     stopped = _stopped(settings)
     if stopped is not None:
         return stopped
+    if context.remote and not remote_enabled(settings):
+        return Refusal("remote_off", REMOTE_OFF)
     if tool not in SHIPPED_TOOLS:
         return Refusal("unknown_tool", f"There is no tool named {tool!r}.")
     needed = _needed_or_refusal(tool, args)
     if isinstance(needed, Refusal):
         return needed
-    missing = needed - allowed_tools(settings)
+    missing = needed - allowed_tools(settings, context)
     if not missing:
         return None
+    # Name the limit that refused: the local profile, or the remote one on top.
+    locally_missing = needed - _local_tools(settings)
+    ceiling = settings.remote.max_profile if settings.remote is not None else "read_only"
     if tool in missing:
-        return Refusal("not_allowed", not_allowed_message(settings.profile))
-    return Refusal("mark_as_read_not_allowed", MARK_AS_READ_NOT_ALLOWED)
+        if tool in locally_missing:
+            return Refusal("not_allowed", not_allowed_message(settings.profile))
+        return Refusal("remote_not_allowed", not_allowed_remotely_message(ceiling))
+    if locally_missing:
+        return Refusal("mark_as_read_not_allowed", MARK_AS_READ_NOT_ALLOWED)
+    return Refusal("remote_not_allowed", MARK_AS_READ_NOT_ALLOWED_REMOTELY)
 
 
 def has_control_character(text: str) -> bool:

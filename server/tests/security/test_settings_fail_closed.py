@@ -17,6 +17,7 @@ from typing import Any
 from hypothesis import HealthCheck, event, given, settings
 from hypothesis import strategies as st
 
+from bridge_mail_mcp.context import LOCAL_STDIO
 from bridge_mail_mcp.policy import (
     READ_ONLY_TOOLS,
     SHIPPED_TOOLS,
@@ -161,16 +162,16 @@ SETTINGS_FOR_FILES = settings(
 
 
 def assert_everything_refused(loaded: Any, code: str) -> None:
-    assert allowed_tools(loaded.settings) == frozenset()
+    assert allowed_tools(loaded.settings, LOCAL_STDIO) == frozenset()
     for tool in SHIPPED_TOOLS:
-        refusal = check_call(loaded.settings, tool, {"mark_as_read": False})
+        refusal = check_call(loaded.settings, tool, {"mark_as_read": False}, LOCAL_STDIO)
         assert refusal is not None
         assert refusal.code == code
 
 
 def check_loaded(path: Path, document: Any | None) -> None:
     loaded = load(path)
-    assert allowed_tools(loaded.settings) <= SHIPPED_TOOLS
+    assert allowed_tools(loaded.settings, LOCAL_STDIO) <= SHIPPED_TOOLS
     if not loaded.valid:
         assert_everything_refused(loaded, "not_set_up" if loaded.missing else "settings_invalid")
     elif isinstance(document, dict) and document.get("kill_switch") is True:
@@ -227,7 +228,7 @@ def test_only_strictly_valid_documents_allow_any_tool(
     path.write_text(json.dumps(document), encoding="utf-8")
     loaded = load(path)
     assert loaded.valid is valid, (document, loaded.problem)
-    allowed = allowed_tools(loaded.settings)
+    allowed = allowed_tools(loaded.settings, LOCAL_STDIO)
     assert allowed <= SHIPPED_TOOLS
     assert "download_attachment" not in loaded.settings.enabled_tools
     if not valid or document["kill_switch"]:

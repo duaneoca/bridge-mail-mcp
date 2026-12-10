@@ -40,7 +40,7 @@ When the kill switch is on, every tool refuses.
 
 ## What the assistant sees
 
-Your AI app asks bridge-mail-mcp for its list of tools. The list shows `get_permissions` and the tools the current profile allows. When bridge-mail-mcp is paused or not set up, the list shows only `get_permissions`, so the assistant can find out why everything refuses.
+Your AI app asks bridge-mail-mcp for its list of tools. The list shows `get_permissions` and the tools the current profile allows. A remote caller sees only the tools it may use, which can be fewer (see [what a remote caller can do](remote.md#what-a-remote-caller-can-do)). When bridge-mail-mcp is paused or not set up, the list shows only `get_permissions`, so the assistant can find out why everything refuses.
 
 When you change the profile or pause bridge-mail-mcp, it tells your AI app the list changed, within about 2 seconds. Some apps only reload the list when they restart. That doesn't matter for safety: every tool checks your settings each time it's called, and refuses if they don't allow it.
 
@@ -74,7 +74,9 @@ Returns what the assistant may do right now, so it can explain its limits to you
 }
 ```
 
-`blocked_folders` lists Trash and Spam plus any folders in your `move.blocked_folders` setting. When paused, or when the settings file is missing or has a problem, this tool refuses like every other tool.
+`blocked_folders` lists Trash and Spam plus any folders in your `move.blocked_folders` setting.
+
+For a [remote caller](remote.md#what-a-remote-caller-can-do), `allowed_tools` lists only what that caller may use, and the result also has `"remote_limit"`, the remote ceiling (`read_only` or `organize`). `profile` is still your local profile. When paused, or when the settings file is missing or has a problem, this tool refuses like every other tool.
 
 ## `list_folders`
 

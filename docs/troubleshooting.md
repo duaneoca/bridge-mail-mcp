@@ -286,6 +286,19 @@ cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp resume
 
 The assistant tried a tool that your profile doesn't allow. That's working as designed. If you want to allow it, change the profile. See [profiles](configuration.md#profiles).
 
+### This tool isn't allowed for remote callers
+
+A remote caller tried a tool that your profile allows but the remote limits don't. Remote callers can do at most what `remote.max_profile` allows, and only what their token's permissions grant. That's working as designed. To allow organize tools remotely, both:
+
+- set the ceiling: `uv run bridge-mail-mcp settings remote max-profile organize`
+- grant the `mail:organize` permission to the user or application at your identity provider (for Auth0, see [step 2](remote.md#step-2-set-up-auth0))
+
+A token without `mail:read` gets this refusal for every tool. Grant `mail:read` at your identity provider.
+
+### Remote access to bridge-mail-mcp is turned off
+
+A remote call arrived while remote access is off, or while it's on but missing its address, issuer, or allowed subjects. Every remote call refuses until it's on and complete. Local calls aren't affected. To turn it on, run `uv run bridge-mail-mcp settings remote on`, which names anything still missing.
+
 ## Activity log
 
 These appear in `logs/server.log`, and in your MCP client's log for this server.
@@ -375,6 +388,10 @@ Writing to `logs/server.log` failed, usually because the disk is full. Free some
 ## Tool refusals
 
 These come back to the assistant, which should pass them on to you.
+
+### Marking as read isn't allowed for remote callers
+
+A remote caller asked to mark messages read, which needs both `remote.max_profile` set to `organize` and the token's `mail:organize` permission. Nothing was read or changed. The assistant can read without marking. See [this tool isn't allowed for remote callers](#this-tool-isnt-allowed-for-remote-callers) to allow it.
 
 ### Marking as read isn't allowed by the current profile
 
