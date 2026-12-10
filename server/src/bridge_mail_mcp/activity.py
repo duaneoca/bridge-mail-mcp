@@ -731,12 +731,17 @@ class Heartbeat:
             self._last_error_logged = now
             _log.error("Heartbeat still failing (%s)", kind)
 
-    def _widest_caller(self) -> CallContext:
-        """The caller whose tools the heartbeat reports: any local caller, or a
-        remote one whose token grants every scope, so only settings limit it."""
+    def _widest_caller(self, loaded: LoadedSettings) -> CallContext:
+        """The caller whose tools the heartbeat reports: any local caller, or an
+        allowed remote one whose token grants every scope, so only settings limit it."""
         if self.transport == "stdio":
             return LOCAL_STDIO
-        return CallContext(transport="http", caller="remote", scopes=frozenset(policy.SCOPES))
+        remote = loaded.settings.remote
+        subjects = remote.allowed_subjects if remote is not None else ()
+        # With no subject on the list no remote caller gets anything; any
+        # name that isn't on it shows that.
+        caller = subjects[0] if subjects else "nobody"
+        return CallContext(transport="http", caller=caller, scopes=frozenset(policy.SCOPES))
 
     def _tick(self) -> None:
         now = self.log.clock()
@@ -745,7 +750,7 @@ class Heartbeat:
         loaded = self.store.current()
         state = settings_state(loaded)
         self._report_settings(state, loaded.problem)
-        self._report_tools(policy.allowed_tools(loaded.settings, self._widest_caller()))
+        self._report_tools(policy.allowed_tools(loaded.settings, self._widest_caller(loaded)))
         self._check_bridge(loaded, now)
         pin_ok, pin_checked_at = self._pin_status(loaded, now)
         self._prune_if_due()

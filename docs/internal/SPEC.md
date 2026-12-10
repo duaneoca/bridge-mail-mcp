@@ -73,10 +73,10 @@ Milestone 3, direct remote access, for cloud agents that call remote MCP servers
 #### Per-call checks
 
 - Every call carries a `CallContext`: its transport, its caller (`local` for stdio, the token's subject for HTTP), and for HTTP the token's scopes. An HTTP context without scopes, or a stdio one with them, can't be built. Tools never branch on the transport; the policy does.
-- `policy.check_call` and `policy.allowed_tools` take the context. For HTTP, the allowed tools are the local ones intersected with the `remote.max_profile` tools and the scope tools. The order of refusals is: missing or invalid settings, kill switch, remote access off or incomplete (`remote_off`), unknown tool, bad arguments, then the profile (`not_allowed`, `mark_as_read_not_allowed`) or the remote limits (`remote_not_allowed`).
+- `policy.check_call` and `policy.allowed_tools` take the context. For HTTP, the allowed tools are the local ones intersected with the `remote.max_profile` tools and the scope tools. The order of refusals is: missing or invalid settings, kill switch, remote access off or incomplete (`remote_off`), no `mail:read` scope (`no_read_scope`), subject no longer in `remote.allowed_subjects` (`subject_not_allowed`, checked on every call so removing a subject takes effect at once), unknown tool, bad arguments, then the profile (`not_allowed`, `mark_as_read_not_allowed`) or the remote limits (`remote_not_allowed`).
 - The check each tool repeats just before STORE, MOVE, or APPEND uses the same context, so a remote caller is refused there too if remote access was switched off mid-call.
 - `tools/list` is filtered per caller by the same function. `get_permissions` adds `remote_limit` for remote callers.
-- The HTTP guard has no default context: a call that reaches it without one is refused and logged as an internal error.
+- The HTTP guard has no default context: a call that reaches it without one is refused with the internal error sentence and recorded in the activity log as caller `unknown`, reason `no_caller`. `CallContext` checks at run time that the transport is `stdio` or `http`, that scopes are a `frozenset` of strings, and that the caller isn't empty; anything other than the local stdio caller counts as remote. `Guard.context` has no default and is never changed per call: the HTTP server passes each request's context to `Guard.run`, and to the tool list, per request (step 6). Until then an HTTP guard lists only `get_permissions`.
 
 #### HTTP server
 

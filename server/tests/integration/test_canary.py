@@ -22,6 +22,7 @@ from mcp import Client
 
 from bridge_mail_mcp import keychain, logs, paths, server, tls
 from bridge_mail_mcp.activity import ActivityLog
+from bridge_mail_mcp.context import LOCAL_STDIO
 from bridge_mail_mcp.keychain import Secret
 from bridge_mail_mcp.settings import Account, Settings, SettingsStore, save
 from tests.integration import seed
@@ -87,7 +88,9 @@ async def running(
     logging.getLogger().setLevel(logging.DEBUG)  # as a careless host app might
     log = ActivityLog(paths.activity_db_path())
     log.open()
-    guard = server.Guard(SettingsStore(paths.settings_path()), log, paths.bridge_cert_path())
+    guard = server.Guard(
+        SettingsStore(paths.settings_path()), log, paths.bridge_cert_path(), context=LOCAL_STDIO
+    )
     try:
         async with Client(server.McpApp(guard).build(), mode="legacy") as client:
             run = Run(home, client, [])

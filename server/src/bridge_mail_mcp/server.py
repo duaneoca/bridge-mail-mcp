@@ -83,6 +83,12 @@ Handler = Callable[[Call, Mapping[str, Any]], dict[str, Any]]
 OpenerFactory = Callable[[Settings, Path], Opener]
 
 
+# Recorded for a call that arrived without its caller. Not a real caller:
+# an HTTP context with no scopes, so it can never be allowed anything.
+UNKNOWN_CALLER: Final = CallContext(transport="http", caller="unknown", scopes=frozenset())
+NO_CALLER: Final = policy.Refusal("no_caller", "The call came without its caller.")
+
+
 @dataclass(frozen=True)
 class Outcome:
     """What a call returns to the client: a result, or a sentence saying why not."""
@@ -133,10 +139,13 @@ class Guard:
     store: SettingsStore
     log: ActivityLog
     pin_path: Path
-    # The context for calls that don't bring their own. LOCAL_STDIO for the
-    # stdio server. The HTTP server leaves it None, so a call that arrives
-    # without its caller's context is refused instead of treated as local.
-    context: CallContext | None = LOCAL_STDIO
+    # The context for calls that don't bring their own: LOCAL_STDIO for the
+    # stdio server, None for the HTTP server, so a call that arrives without
+    # its caller's context is refused instead of treated as local. Required,
+    # so no server gets the local caller by default. Set once when the guard
+    # is built and never per call: the guard runs several calls at once, so
+    # a remote caller's context is passed to run() instead.
+    context: CallContext | None = field(kw_only=True)
     handlers: Mapping[str, Handler] = field(default_factory=lambda: dict(tools.TOOLS))
     opener: OpenerFactory = tools.bridge_opener
     monotonic: Callable[[], float] = time.monotonic
@@ -158,7 +167,10 @@ class Guard:
         try:
             caller = context if context is not None else self.context
             if caller is None:
+                # Still logged, like every refused call, under a caller that
+                # names the problem and grants nothing.
                 _log.error("Refused %s: the call came without its caller", shown(tool))
+                self._record_refusal(UNKNOWN_CALLER, tool, is_write(tool, args), NO_CALLER.code)
                 return Outcome(error=INTERNAL_ERROR)
             return self._run(tool, args, caller)
         except Exception as exc:  # noqa: BLE001 - the client gets a fixed sentence instead
@@ -412,7 +424,7 @@ def main() -> int:
         # Calls refuse until a later write manages to open it.
         _log.error("Every tool refuses until the activity log can be opened")
         _log.error("Details: %s", exc, extra=logs.FILE_ONLY)
-    guard = Guard(store, log, paths.bridge_cert_path())
+    guard = Guard(store, log, paths.bridge_cert_path(), context=LOCAL_STDIO)
     heartbeat = Heartbeat(
         log, store, transport=LOCAL_STDIO.transport, pin_path=paths.bridge_cert_path()
     )

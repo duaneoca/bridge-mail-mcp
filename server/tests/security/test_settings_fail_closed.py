@@ -17,7 +17,7 @@ from typing import Any
 from hypothesis import HealthCheck, event, given, settings
 from hypothesis import strategies as st
 
-from bridge_mail_mcp.context import LOCAL_STDIO
+from bridge_mail_mcp.context import LOCAL_STDIO, CallContext
 from bridge_mail_mcp.policy import (
     READ_ONLY_TOOLS,
     SHIPPED_TOOLS,
@@ -161,16 +161,25 @@ SETTINGS_FOR_FILES = settings(
 )
 
 
+# A remote caller whose token grants every scope: only the settings limit it.
+REMOTE = CallContext(
+    transport="http", caller="auth0|1", scopes=frozenset({"mail:read", "mail:organize"})
+)
+CALLERS = (LOCAL_STDIO, REMOTE)
+
+
 def assert_everything_refused(loaded: Any, code: str) -> None:
-    assert allowed_tools(loaded.settings, LOCAL_STDIO) == frozenset()
-    for tool in SHIPPED_TOOLS:
-        refusal = check_call(loaded.settings, tool, {"mark_as_read": False}, LOCAL_STDIO)
-        assert refusal is not None
-        assert refusal.code == code
+    for caller in CALLERS:
+        assert allowed_tools(loaded.settings, caller) == frozenset()
+        for tool in SHIPPED_TOOLS:
+            refusal = check_call(loaded.settings, tool, {"mark_as_read": False}, caller)
+            assert refusal is not None
+            assert refusal.code == code
 
 
 def check_loaded(path: Path, document: Any | None) -> None:
     loaded = load(path)
+    assert allowed_tools(loaded.settings, REMOTE) <= allowed_tools(loaded.settings, LOCAL_STDIO)
     assert allowed_tools(loaded.settings, LOCAL_STDIO) <= SHIPPED_TOOLS
     if not loaded.valid:
         assert_everything_refused(loaded, "not_set_up" if loaded.missing else "settings_invalid")

@@ -77,7 +77,7 @@ def test_calls_table_has_no_column_for_content(log: ActivityLog) -> None:
     max_examples=200, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture]
 )
 @given(
-    caller=ANY_TEXT,
+    caller=ANY_TEXT.filter(bool),  # a call always names its caller
     tool=ANY_TEXT,
     folder=ANY_TEXT,
     summary=ANY_TEXT,

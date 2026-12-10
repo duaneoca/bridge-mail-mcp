@@ -47,6 +47,10 @@ REMOTES: list[Remote | None] = [
     replace(READY, enabled=False, max_profile="organize"),
     replace(READY, allowed_subjects=(), max_profile="organize"),
     replace(READY, issuer=None, max_profile="organize"),
+    replace(READY, public_url=None, max_profile="organize"),
+    replace(READY, allowed_subjects=("auth0|2",), max_profile="organize"),
+    replace(READY, allowed_subjects=("auth0|2", "auth0|1"), max_profile="organize"),
+    replace(READY, allowed_subjects=("AUTH0|1",), max_profile="organize"),
 ]
 SCOPE_SETS = [
     frozenset(chosen)
@@ -70,7 +74,7 @@ def expected(settings: Settings, tool: str, args: dict[str, Any], scopes: frozen
         return False
     if rem.public_url is None or rem.issuer is None or not rem.allowed_subjects:
         return False
-    if "mail:read" not in scopes:
+    if "mail:read" not in scopes or "auth0|1" not in rem.allowed_subjects:
         return False
     needs = {tool} | ({"set_flags"} if args.get("mark_as_read") is True else set())
     if settings.profile == "organize":
@@ -154,6 +158,53 @@ def test_refusals_name_the_limit_that_refused() -> None:
         organize, "read_message", {"mark_as_read": True}, remote(*ALL_SCOPES)
     )
     assert marking == policy.Refusal("remote_not_allowed", policy.MARK_AS_READ_NOT_ALLOWED_REMOTELY)
+
+
+def test_a_token_without_mail_read_is_told_so() -> None:
+    settings = Settings(profile="organize", remote=replace(READY, max_profile="organize"))
+    for scopes in [(), ("mail:organize",)]:
+        refusal = policy.check_call(settings, "get_permissions", {}, remote(*scopes))
+        assert refusal == policy.Refusal("no_read_scope", policy.NO_READ_SCOPE)
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"transport": "HTTP", "caller": "a"}, "Unknown transport"),
+        ({"transport": "streamable-http", "caller": "a", "scopes": frozenset()}, "transport"),
+        ({"transport": "http", "caller": ""}, "names its caller"),
+        ({"transport": "http", "caller": "a", "scopes": "mail:read mail:organize"}, "frozenset"),
+        ({"transport": "http", "caller": "a", "scopes": {"mail:read"}}, "frozenset"),
+        ({"transport": "http", "caller": "a", "scopes": ["mail:read"]}, "frozenset"),
+        ({"transport": "http", "caller": "a", "scopes": frozenset({1})}, "frozenset"),
+    ],
+)
+def test_a_context_is_checked_when_built(fields: dict[str, Any], message: str) -> None:
+    """Literal and frozenset are only checked by mypy, so the context checks them itself."""
+    fields.setdefault("scopes", frozenset())
+    with pytest.raises(ValueError, match=message):
+        CallContext(**fields)
+
+
+def test_a_removed_subject_is_refused_on_the_next_call() -> None:
+    settings = Settings(profile="organize", remote=READY)
+    assert policy.check_call(settings, "search", {}, remote(*ALL_SCOPES)) is None
+    removed = replace(settings, remote=replace(READY, allowed_subjects=("auth0|2",)))
+    refusal = policy.check_call(removed, "search", {}, remote(*ALL_SCOPES))
+    assert refusal == policy.Refusal("subject_not_allowed", policy.SUBJECT_NOT_ALLOWED)
+
+
+def test_a_caller_without_mail_read_learns_nothing_about_the_settings() -> None:
+    """The scope check comes before the tool, argument, and profile checks."""
+    settings = Settings(profile="read_only", remote=READY)
+    calls: list[tuple[str, Any]] = [
+        ("move_message", {}),
+        ("no_such_tool", {}),
+        ("read_message", []),
+    ]
+    for tool, args in calls:
+        refusal = policy.check_call(settings, tool, args, remote())
+        assert refusal == policy.Refusal("no_read_scope", policy.NO_READ_SCOPE)
 
 
 def test_unknown_scopes_grant_nothing() -> None:

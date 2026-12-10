@@ -602,22 +602,70 @@ def test_a_blocked_flag_is_refused_with_a_code(change: dict[str, Any], code: str
     assert not mailbox.stored
 
 
-def test_a_change_is_checked_again_with_the_remote_caller() -> None:
-    """The recheck before STORE uses the call's own context, not a local one."""
+REMOTE_READY = Remote(
+    enabled=True,
+    public_url="https://mail.example.com/mcp",
+    issuer="https://idp.example.com/",
+    allowed_subjects=("auth0|1",),
+    max_profile="organize",
+)
+REMOTE_ORGANIZE = replace(ACCOUNT_SETTINGS, profile="organize", remote=REMOTE_READY)
+REMOTE_CALLER = CallContext(transport="http", caller="auth0|1", scopes=frozenset(policy.SCOPES))
+REMOTE_CHANGES = {
+    "remote_off": replace(REMOTE_ORGANIZE, remote=replace(REMOTE_READY, enabled=False)),
+    "ceiling_lowered": replace(
+        REMOTE_ORGANIZE, remote=replace(REMOTE_READY, max_profile="read_only")
+    ),
+    "subject_removed": replace(
+        REMOTE_ORGANIZE, remote=replace(REMOTE_READY, allowed_subjects=("auth0|2",))
+    ),
+    "paused": replace(REMOTE_ORGANIZE, kill_switch=True),
+}
+REMOTE_CODES = {
+    "remote_off": "remote_off",
+    "ceiling_lowered": "remote_not_allowed",
+    "subject_removed": "subject_not_allowed",
+    "paused": "paused",
+}
+
+
+def remote_call(mailbox: ScriptedMailbox, later: Settings) -> Call:
+    return Call(REMOTE_ORGANIZE, lambda: mailbox, lambda: later, context=REMOTE_CALLER)  # type: ignore[arg-type, return-value]
+
+
+@pytest.mark.parametrize("change", sorted(REMOTE_CHANGES))
+@pytest.mark.parametrize("tool", ["set_flags", "move_message", "create_draft"])
+def test_a_change_is_checked_again_with_the_remote_caller(tool: str, change: str) -> None:
+    """The recheck before STORE, MOVE, or APPEND uses the call's own context."""
     mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
-    ready = Remote(
-        enabled=True,
-        public_url="https://mail.example.com/mcp",
-        issuer="https://idp.example.com/",
-        allowed_subjects=("auth0|1",),
-        max_profile="organize",
-    )
-    allowed = replace(ACCOUNT_SETTINGS, profile="organize", remote=ready)
-    switched_off = replace(allowed, remote=replace(ready, enabled=False))
-    caller = CallContext(transport="http", caller="auth0|1", scopes=frozenset(policy.SCOPES))
-    call = Call(allowed, lambda: mailbox, lambda: switched_off, context=caller)  # type: ignore[arg-type, return-value]
+    mailbox.extra_folders = [imap.Folder("Archive", "/", (), None)]
+    writes: dict[str, dict[str, Any]] = {
+        "set_flags": {"refs": [REF], "add": ["\\Seen"]},
+        "move_message": {"refs": [REF], "destination": "Archive"},
+        "create_draft": {"to": ["sam@example.test"], "subject": "s", "body": "b"},
+    }
+    args = writes[tool]
+    call = remote_call(mailbox, REMOTE_CHANGES[change])
     with pytest.raises(RefusedError) as refused:
-        tools.set_flags(call, {"refs": [REF], "add": ["\\Seen"]})
-    assert refused.value.code == "remote_off"
+        tools.TOOLS[tool](call, args)
+    assert refused.value.code == REMOTE_CODES[change]
     assert str(refused.value).startswith("Nothing was changed")
     assert not mailbox.stored
+    assert not mailbox.moved
+    assert not mailbox.appended
+
+
+@pytest.mark.parametrize("change", sorted(REMOTE_CHANGES))
+def test_marking_read_is_checked_again_with_the_remote_caller(change: str) -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    call = remote_call(mailbox, REMOTE_CHANGES[change])
+    result = tools.read_message(call, {"ref": REF, "mark_as_read": True})
+    assert result["marked_read"] is False
+    assert result["note"].startswith("Nothing was marked as read")
+    assert not mailbox.stored
+
+
+def test_a_remote_change_goes_ahead_when_nothing_changed() -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    tools.set_flags(remote_call(mailbox, REMOTE_ORGANIZE), {"refs": [REF], "add": ["\\Seen"]})
+    assert mailbox.stored

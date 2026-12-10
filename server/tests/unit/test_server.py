@@ -102,7 +102,12 @@ def world(tmp_path: Path) -> Iterator[World]:
     log.open()
     spy = Spy()
     guard = server.Guard(
-        store, log, tmp_path / "bridge-cert.pem", handlers=spy.handlers(), opener=no_mailbox
+        store,
+        log,
+        tmp_path / "bridge-cert.pem",
+        handlers=spy.handlers(),
+        opener=no_mailbox,
+        context=LOCAL_STDIO,
     )
     found = World(tmp_path, store, log, spy, guard)
     found.write(replace(DEFAULT_SETTINGS, account=ACCOUNT))
@@ -428,7 +433,10 @@ def test_the_tool_can_read_the_settings_again(world: World) -> None:
 
 def test_the_real_tools_get_a_bridge_opener(tmp_path: Path) -> None:
     guard = server.Guard(
-        SettingsStore(tmp_path / "s.json"), ActivityLog(tmp_path / "a.db"), tmp_path
+        SettingsStore(tmp_path / "s.json"),
+        ActivityLog(tmp_path / "a.db"),
+        tmp_path,
+        context=LOCAL_STDIO,
     )
     assert guard.handlers == tools.TOOLS
     assert guard.opener is tools.bridge_opener
@@ -769,11 +777,32 @@ def test_a_remote_call_refuses_when_remote_access_is_off(world: World) -> None:
     assert world.rows()[0]["reason"] == "remote_off"
 
 
+def test_the_guard_hands_the_callers_context_to_the_tool(world: World) -> None:
+    """If the guard passed LOCAL_STDIO on, every re-check inside the tool would be local."""
+    world.write(replace(DEFAULT_SETTINGS, account=ACCOUNT, remote=READY_REMOTE))
+    world.guard.run("search", {}, REMOTE_READER)
+    assert world.spy.calls[0][1].context is REMOTE_READER
+    world.guard.run("search", {})
+    assert world.spy.calls[1][1].context is LOCAL_STDIO
+
+
+@pytest.mark.anyio
+async def test_a_call_without_a_known_caller_is_refused_end_to_end(world: World) -> None:
+    world.guard.context = None
+    async with Client(server.McpApp(world.guard).build()) as client:
+        result = await client.call_tool("search", {})
+    assert result.is_error
+    assert world.spy.calls == []
+    assert world.rows()[0]["reason"] == "no_caller"
+
+
 def test_a_guard_without_a_caller_refuses(world: World) -> None:
     world.guard.context = None
     outcome = world.guard.run("search", {})
     assert outcome.error == server.INTERNAL_ERROR
     assert world.spy.calls == []
+    row = world.rows()[0]
+    assert (row["transport"], row["caller"], row["reason"]) == ("http", "unknown", "no_caller")
 
 
 def test_the_tool_list_follows_the_caller() -> None:

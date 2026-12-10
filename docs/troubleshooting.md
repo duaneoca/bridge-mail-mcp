@@ -293,7 +293,13 @@ A remote caller tried a tool that your profile allows but the remote limits don'
 - set the ceiling: `uv run bridge-mail-mcp settings remote max-profile organize`
 - grant the `mail:organize` permission to the user or application at your identity provider (for Auth0, see [step 2](remote.md#step-2-set-up-auth0))
 
-A token without `mail:read` gets this refusal for every tool. Grant `mail:read` at your identity provider.
+### This remote caller isn't on bridge-mail-mcp's allowed list anymore
+
+The caller signed in, but its subject was removed from `remote.allowed_subjects` since. bridge-mail-mcp checks the list on every call, so removing a subject stops that caller at once, even mid-session. If that's what you wanted, nothing more to do. If not, add it back with `uv run bridge-mail-mcp settings remote allow-subject 'SUBJECT'`.
+
+### The remote caller's sign-in token doesn't grant mail:read
+
+The token the remote agent signed in with has no `mail:read` permission, so it can't use any tool, not even `get_permissions`. Grant `mail:read` to the user at your identity provider (for Auth0, step 2.4 in [remote access](remote.md#step-2-set-up-auth0)), then have the agent sign in again so it gets a new token.
 
 ### Remote access to bridge-mail-mcp is turned off
 

@@ -62,6 +62,13 @@ MARK_AS_READ_NOT_ALLOWED: Final = (
 MARK_AS_READ_NOT_ALLOWED_REMOTELY: Final = (
     "Marking as read isn't allowed for remote callers. Read without mark_as_read to peek."
 )
+NO_READ_SCOPE: Final = (
+    "The remote caller's sign-in token doesn't grant mail:read, so it can't use any tool. "
+    "The user can grant mail:read at their identity provider."
+)
+SUBJECT_NOT_ALLOWED: Final = (
+    "This remote caller isn't on bridge-mail-mcp's allowed list anymore, so every call refuses."
+)
 REMOTE_OFF: Final = (
     "Remote access to bridge-mail-mcp is turned off, so every remote call refuses. "
     "The user can turn it on on their Mac."
@@ -111,16 +118,26 @@ def _local_tools(settings: Settings) -> frozenset[str]:
     return READ_ONLY_TOOLS
 
 
+def subject_allowed(settings: Settings, context: CallContext) -> bool:
+    """Whether a remote caller is still on the allowed list, read again every call,
+    so removing a subject takes effect at once, even for a signed-in caller."""
+    remote = settings.remote
+    return remote is not None and context.caller in remote.allowed_subjects
+
+
 def remote_enabled(settings: Settings) -> bool:
     """Whether remote calls may run at all: switched on and completely set up."""
     remote = settings.remote
     return remote is not None and remote.enabled and not remote.missing_for_start
 
 
-def _remote_limit(settings: Settings, scopes: frozenset[str]) -> frozenset[str]:
-    """What the remote ceiling and the token's scopes allow together."""
+def _remote_limit(settings: Settings, context: CallContext) -> frozenset[str]:
+    """What the remote ceiling, the subject list, and the token's scopes allow together."""
+    scopes = context.scopes or frozenset()
     remote = settings.remote
     if remote is None or not remote_enabled(settings) or SCOPE_READ not in scopes:
+        return frozenset()
+    if not subject_allowed(settings, context):
         return frozenset()
     ceiling = SHIPPED_TOOLS if remote.max_profile == "organize" else READ_ONLY_TOOLS
     granted = SHIPPED_TOOLS if SCOPE_ORGANIZE in scopes else READ_ONLY_TOOLS
@@ -137,7 +154,7 @@ def allowed_tools(settings: Settings, context: CallContext) -> frozenset[str]:
     local = _local_tools(settings)
     if not context.remote:
         return local
-    return local & _remote_limit(settings, context.scopes or frozenset())
+    return local & _remote_limit(settings, context)
 
 
 def _misspelled_mark_as_read(args: Mapping[str, Any]) -> str | None:
@@ -206,6 +223,10 @@ def check_call(  # noqa: PLR0911 - one refusal per reason
         return stopped
     if context.remote and not remote_enabled(settings):
         return Refusal("remote_off", REMOTE_OFF)
+    if context.remote and SCOPE_READ not in (context.scopes or frozenset()):
+        return Refusal("no_read_scope", NO_READ_SCOPE)
+    if context.remote and not subject_allowed(settings, context):
+        return Refusal("subject_not_allowed", SUBJECT_NOT_ALLOWED)
     if tool not in SHIPPED_TOOLS:
         return Refusal("unknown_tool", f"There is no tool named {tool!r}.")
     needed = _needed_or_refusal(tool, args)
