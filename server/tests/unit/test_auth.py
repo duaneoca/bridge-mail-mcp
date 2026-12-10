@@ -707,3 +707,18 @@ async def test_closing_forgets_the_keys(setup: Setup) -> None:
     assert await setup.verifier.verify_token(token()) is not None  # a new client and fetch
     assert len(setup.provider.requests) == 4
     await setup.verifier.close()
+
+
+@pytest.mark.anyio
+async def test_a_failing_rejection_callback_still_gives_a_refusal() -> None:
+    def fail(_request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("unreachable")
+
+    def broken(_reason: Reason) -> None:
+        raise RuntimeError
+
+    verifier = RemoteTokenVerifier(
+        remote=lambda: REMOTE, on_rejected=broken, transport=httpx2.MockTransport(fail)
+    )
+    assert await verifier.verify_token(token()) is None
+    await verifier.close()

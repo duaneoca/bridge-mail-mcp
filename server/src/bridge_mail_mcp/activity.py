@@ -36,7 +36,7 @@ from bridge_mail_mcp import __version__, logs, paths, policy, tls
 from bridge_mail_mcp.context import LOCAL_STDIO, CallContext, Transport
 from bridge_mail_mcp.settings import LoadedSettings, SettingsStore
 
-SCHEMA_VERSION: Final = 2
+SCHEMA_VERSION: Final = 3
 RETENTION_DAYS: Final = 30
 MAX_CALL_ROWS: Final = 100_000
 DAMAGED_COPIES_KEPT: Final = 3
@@ -141,10 +141,17 @@ def _schema_sql() -> str:
 
 
 def _table_shapes(connection: sqlite3.Connection) -> dict[str, list[tuple[object, ...]]]:
-    return {
-        table: [tuple(row[1:]) for row in connection.execute(f"PRAGMA table_info({table})")]
+    """Both tables' columns, hidden and generated ones included, and every
+    object in the file, so an extra trigger, view, index, or table counts as
+    damage and is never upgraded or written to."""
+    shapes: dict[str, list[tuple[object, ...]]] = {
+        table: [tuple(row[1:]) for row in connection.execute(f"PRAGMA table_xinfo({table})")]
         for table in ("calls", "heartbeat")
     }
+    shapes["objects"] = sorted(
+        tuple(row) for row in connection.execute("SELECT type, name, tbl_name FROM sqlite_master")
+    )
+    return shapes
 
 
 @cache
@@ -209,27 +216,46 @@ def _wrong_version(version: int) -> ActivityError:
     )
 
 
-# Format 2 added these heartbeat columns (decision 0013).
-_FORMAT_2_COLUMNS: Final = (
-    ("pin_ok", "INTEGER CHECK (pin_ok IS NULL OR pin_ok IN (0, 1))"),
-    ("pin_checked_at", "TEXT"),
-)
+# The heartbeat columns each format added, in order: format 2 (decision
+# 0013), then format 3 (decision 0020). Each definition is the one in
+# activity.sql, so an upgraded file has exactly the shape of a new one.
+_ADDED_COLUMNS: Final[dict[int, tuple[tuple[str, str], ...]]] = {
+    2: (
+        ("pin_ok", "INTEGER CHECK (pin_ok IS NULL OR pin_ok IN (0, 1))"),
+        ("pin_checked_at", "TEXT"),
+    ),
+    3: (
+        (
+            "remote_rejected_count",
+            "INTEGER CHECK (remote_rejected_count IS NULL OR remote_rejected_count >= 0)",
+        ),
+        ("remote_rejected_at", "TEXT"),
+    ),
+}
 
 
-def _format_1_shapes() -> dict[str, list[tuple[object, ...]]]:
+def _shapes_of_format(version: int) -> dict[str, list[tuple[object, ...]]]:
+    """The tables a file of an older format has: today's, without later columns."""
     shapes = dict(_expected_shapes())
-    added = {name for name, _ in _FORMAT_2_COLUMNS}
-    shapes["heartbeat"] = [column for column in shapes["heartbeat"] if column[0] not in added]
+    later = {
+        name
+        for added_in, columns in _ADDED_COLUMNS.items()
+        if added_in > version
+        for name, _ in columns
+    }
+    shapes["heartbeat"] = [column for column in shapes["heartbeat"] if column[0] not in later]
     return shapes
 
 
-def _upgrade_from_format_1(connection: sqlite3.Connection) -> None:
-    """Add the format 2 columns. Runs inside _apply_schema's transaction, so a
-    crash part way leaves format 1."""
-    if _table_shapes(connection) != _format_1_shapes():
+def _upgrade(connection: sqlite3.Connection, version: int) -> None:
+    """Add every column newer than `version`. Runs inside _apply_schema's
+    transaction, so a crash part way leaves the file as it was."""
+    if _table_shapes(connection) != _shapes_of_format(version):
         raise _DamagedError("its tables aren't the expected ones")
-    for name, definition in _FORMAT_2_COLUMNS:
-        connection.execute(f"ALTER TABLE heartbeat ADD COLUMN {name} {definition}")
+    for added_in in sorted(_ADDED_COLUMNS):
+        if added_in > version:
+            for name, definition in _ADDED_COLUMNS[added_in]:
+                connection.execute(f"ALTER TABLE heartbeat ADD COLUMN {name} {definition}")
     connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -238,8 +264,8 @@ def _create_or_check(connection: sqlite3.Connection) -> None:
     if version == 0:
         for statement in _statements(_schema_sql()):
             connection.execute(statement)
-    elif version == 1:
-        _upgrade_from_format_1(connection)
+    elif 1 <= version < SCHEMA_VERSION:
+        _upgrade(connection, version)
     elif version != SCHEMA_VERSION:
         raise _wrong_version(version)
     if _table_shapes(connection) != _expected_shapes():
@@ -563,15 +589,17 @@ class ActivityLog:
             self._db().execute(
                 "INSERT INTO heartbeat (pid, started_at, last_seen, version, transport, "
                 "settings_state, profile, bridge_reachable, bridge_checked_at, pin_ok, "
-                "pin_checked_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "pin_checked_at, remote_rejected_count, remote_rejected_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT (pid) DO UPDATE SET started_at = excluded.started_at, "
                 "last_seen = excluded.last_seen, "
                 "version = excluded.version, transport = excluded.transport, "
                 "settings_state = excluded.settings_state, profile = excluded.profile, "
                 "bridge_reachable = excluded.bridge_reachable, "
                 "bridge_checked_at = excluded.bridge_checked_at, "
-                "pin_ok = excluded.pin_ok, pin_checked_at = excluded.pin_checked_at",
+                "pin_ok = excluded.pin_ok, pin_checked_at = excluded.pin_checked_at, "
+                "remote_rejected_count = excluded.remote_rejected_count, "
+                "remote_rejected_at = excluded.remote_rejected_at",
                 (
                     beat.pid,
                     beat.started_at,
@@ -584,6 +612,8 @@ class ActivityLog:
                     beat.bridge_checked_at,
                     None if beat.pin_ok is None else int(beat.pin_ok),
                     beat.pin_checked_at,
+                    beat.remote_rejected_count,
+                    beat.remote_rejected_at,
                 ),
             )
 
@@ -625,6 +655,9 @@ class HeartbeatRow:
     bridge_checked_at: str | None
     pin_ok: bool | None = None
     pin_checked_at: str | None = None
+    # HTTP servers only; None for stdio.
+    remote_rejected_count: int | None = None
+    remote_rejected_at: str | None = None
 
 
 def settings_state(loaded: LoadedSettings) -> SettingsState:
@@ -699,6 +732,31 @@ class Heartbeat:
     _last_error_logged: float = field(default=0.0, init=False)
     _stop: threading.Event = field(default_factory=threading.Event, init=False)
     _thread: threading.Thread | None = field(default=None, init=False)
+    _rejected_count: int = field(default=0, init=False)
+    _rejected_at: str | None = field(default=None, init=False)
+    _rejected_lock: threading.Lock = field(default_factory=threading.Lock, init=False)
+
+    def record_rejection(self, _reason: object = None) -> None:
+        """Count one remote request refused for authentication.
+
+        Called by the token verifier on the server's event loop, so it only
+        counts; the next beat writes it. The reason isn't kept: it went to
+        server.log, and nothing about the token is ever stored here. Never
+        raises, because the verifier must answer 401, not 500.
+        """
+        try:
+            with self._rejected_lock:
+                # The clock is read under the lock, so the time never steps back.
+                self._rejected_at = timestamp(self.log.clock())
+                self._rejected_count += 1
+        except Exception as exc:  # noqa: BLE001 - a lost count must not fail the request
+            _log.error("Couldn't count a refused remote request (%s)", type(exc).__name__)
+
+    def _rejections(self) -> tuple[int | None, str | None]:
+        if self.transport != "http":
+            return None, None
+        with self._rejected_lock:
+            return self._rejected_count, self._rejected_at
 
     def tick(self) -> None:
         """One heartbeat. Never raises, so the thread never dies."""
@@ -756,6 +814,7 @@ class Heartbeat:
         self._prune_if_due()
         if self._stop.is_set():
             return  # stop() removes the row; don't put it back
+        rejected_count, rejected_at = self._rejections()
         self.log.write_heartbeat(
             HeartbeatRow(
                 pid=self.pid,
@@ -768,6 +827,8 @@ class Heartbeat:
                 bridge_checked_at=timestamp(self._bridge_checked) if self._bridge_checked else None,
                 pin_ok=pin_ok,
                 pin_checked_at=pin_checked_at,
+                remote_rejected_count=rejected_count,
+                remote_rejected_at=rejected_at,
             )
         )
 

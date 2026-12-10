@@ -8,8 +8,9 @@
 --
 -- The server runs this whole file in one transaction, so user_version is set
 -- last and only together with the tables. Format 2 added pin_ok and
--- pin_checked_at; a server that opens a format 1 file adds them the same way.
--- The app reads both formats.
+-- pin_checked_at, and format 3 added remote_rejected_count and
+-- remote_rejected_at; a server that opens a format 1 or 2 file adds the
+-- missing columns the same way. The app reads formats 1 to 3.
 
 -- One row per tool call. The row is written before the tool runs and
 -- completed afterwards, so nothing happens that isn't logged.
@@ -54,7 +55,12 @@ CREATE TABLE IF NOT EXISTS heartbeat (
     -- the pin is missing or unusable, NULL before any connection reached the
     -- certificate or with no account. No connection is made to fill it in.
     pin_ok INTEGER CHECK (pin_ok IS NULL OR pin_ok IN (0, 1)),
-    pin_checked_at TEXT
+    pin_checked_at TEXT,
+    -- HTTP servers only (NULL for stdio): requests refused for authentication
+    -- since this server started, and the newest one's time. Nothing about the
+    -- token, its claims, its subject, or the client's address is ever stored.
+    remote_rejected_count INTEGER CHECK (remote_rejected_count IS NULL OR remote_rejected_count >= 0),
+    remote_rejected_at TEXT
 ) STRICT;
 
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;

@@ -25,7 +25,7 @@ public struct ActivityReader: Sendable {
     /// The most calls one read returns, and the most the app keeps.
     public static let callLimit = 500
     /// The newest format this app knows.
-    public static let newestFormat = 2
+    public static let newestFormat = 3
     static let busyTimeoutMS: Int32 = 250
     /// The longest one read may take, whatever the file holds.
     static let readDeadlineNS: UInt64 = 2_000_000_000
@@ -237,7 +237,7 @@ public struct ActivityReader: Sendable {
             if shape != 1 {
                 return .problem(ActivityProblem(.wrongShape, "its tables aren't the server's"))
             }
-            let beats = try connection.heartbeats(withPin: format >= 2)
+            let beats = try connection.heartbeats(format: format)
             let newCalls: [ActivityCall]
             if let after = request.afterID {
                 newCalls = try connection.calls(
@@ -347,24 +347,36 @@ private struct Connection {
         return result
     }
 
-    func heartbeats(withPin: Bool) throws -> [ServerBeat] {
-        let pin = withPin ? ", pin_ok, pin_checked_at" : ""
+    /// Every server's row. Columns a format doesn't have are read as nil: the
+    /// certificate status from format 2, the rejection count from format 3.
+    func heartbeats(format: Int64) throws -> [ServerBeat] {
+        let withPin = format >= 2
+        let withRejections = format >= 3
+        let pin = withPin ? ", pin_ok, pin_checked_at" : ", NULL, NULL"
+        let rejections = withRejections ? ", remote_rejected_count, remote_rejected_at" : ""
         var beats: [ServerBeat] = []
         try query(
             "SELECT pid, started_at, last_seen, version, transport, settings_state, profile, "
-                + "bridge_reachable, bridge_checked_at\(pin) FROM heartbeat ORDER BY last_seen DESC LIMIT 100",
+                + "bridge_reachable, bridge_checked_at\(pin)\(rejections) FROM heartbeat "
+                + "ORDER BY last_seen DESC LIMIT 100",
             []
         ) { row in
             guard let pid = row.integer(0) else { return }
+            let transport = row.text(4, limit: 10) ?? ""
+            // Only an HTTP server counts rejections; a count anywhere else
+            // isn't one the server wrote.
+            let rejections = withRejections && transport == "http"
             beats.append(
                 ServerBeat(
                     pid: pid, startedAt: row.date(1), lastSeen: row.date(2),
-                    version: row.text(3, limit: 40) ?? "", transport: row.text(4, limit: 10) ?? "",
+                    version: row.text(3, limit: 40) ?? "", transport: transport,
                     settingsState: row.text(5, limit: 10).flatMap(
                         ServerSettingsState.init(rawValue:)),
                     profile: row.text(6, limit: 20), bridgeReachable: row.flag(7),
                     bridgeCheckedAt: row.date(8), pinOK: withPin ? row.flag(9) : nil,
-                    pinCheckedAt: withPin ? row.date(10) : nil))
+                    pinCheckedAt: withPin ? row.date(10) : nil,
+                    remoteRejectedCount: rejections ? row.count(11) : nil,
+                    remoteRejectedAt: rejections ? row.date(12) : nil))
         }
         return beats
     }

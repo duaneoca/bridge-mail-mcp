@@ -76,12 +76,18 @@ public struct ServerBeat: Sendable, Equatable {
     public let pinOK: Bool?
     /// When the certificate result was found.
     public let pinCheckedAt: Date?
+    /// Remote requests refused for authentication since an HTTP server
+    /// started. Nil for a stdio server, and in a format 1 or 2 log.
+    public let remoteRejectedCount: Int64?
+    /// When the newest of those was refused.
+    public let remoteRejectedAt: Date?
 
     /// A row.
     public init(
         pid: Int64, startedAt: Date?, lastSeen: Date?, version: String, transport: String,
         settingsState: ServerSettingsState?, profile: String?, bridgeReachable: Bool?,
-        bridgeCheckedAt: Date?, pinOK: Bool?, pinCheckedAt: Date?
+        bridgeCheckedAt: Date?, pinOK: Bool?, pinCheckedAt: Date?,
+        remoteRejectedCount: Int64? = nil, remoteRejectedAt: Date? = nil
     ) {
         self.pid = pid
         self.startedAt = startedAt
@@ -94,6 +100,8 @@ public struct ServerBeat: Sendable, Equatable {
         self.bridgeCheckedAt = bridgeCheckedAt
         self.pinOK = pinOK
         self.pinCheckedAt = pinCheckedAt
+        self.remoteRejectedCount = remoteRejectedCount
+        self.remoteRejectedAt = remoteRejectedAt
     }
 }
 
@@ -109,7 +117,7 @@ public struct FileIdentity: Sendable, Equatable {
 public struct ActivitySnapshot: Sendable, Equatable {
     /// Which file was read.
     public let file: FileIdentity
-    /// Its format: 1 or 2, or 0 while a server creates it.
+    /// Its format: 1 to 3, or 0 while a server creates it.
     public let format: Int
     /// Every server's row.
     public let heartbeats: [ServerBeat]

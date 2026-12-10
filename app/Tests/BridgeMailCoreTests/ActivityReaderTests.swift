@@ -10,8 +10,11 @@ final class TestLog {
     static let repoRoot = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
-    static let format2 = try! String(
+    static let current = try! String(
         contentsOf: repoRoot.appendingPathComponent("shared/activity.sql"), encoding: .utf8)
+    static let format2 = try! String(
+        contentsOf: repoRoot.appendingPathComponent("server/tests/unit/data/activity-format-2.sql"),
+        encoding: .utf8)
     static let format1 = try! String(
         contentsOf: repoRoot.appendingPathComponent("server/tests/unit/data/activity-format-1.sql"),
         encoding: .utf8)
@@ -21,7 +24,7 @@ final class TestLog {
     /// Open while "a server is running", so -wal and -shm exist.
     private(set) var writer: OpaquePointer?
 
-    init(schema: String = TestLog.format2) throws {
+    init(schema: String = TestLog.current) throws {
         folder = try TempFolder()
         path = folder.path + "/activity.db"
         var db: OpaquePointer?
@@ -101,10 +104,10 @@ struct ActivityReaderTests {
         try log.exec(
             "INSERT INTO heartbeat VALUES (42, '2026-12-07T14:00:00.000Z', '2026-12-07T14:03:22.125Z', "
                 + "'0.2.0', 'stdio', 'ok', 'organize', 1, '2026-12-07T14:03:20.000Z', 0, "
-                + "'2026-12-07T14:03:21.000Z')")
+                + "'2026-12-07T14:03:21.000Z', NULL, NULL)")
         #expect(FileManager.default.fileExists(atPath: log.path + "-shm"))
         let snapshot = try log.snapshot()
-        #expect(snapshot.format == 2)
+        #expect(snapshot.format == 3)
         #expect(snapshot.newCalls.map(\.id) == [2, 1])
         #expect(snapshot.newCalls[0].reasonText == "Moving to Trash or Spam is disabled")
         #expect(snapshot.newCalls[1].reasonText == nil)
@@ -207,9 +210,77 @@ struct ActivityReaderTests {
         #expect(snapshot.heartbeats.first?.settingsState == .paused)
     }
 
+    @Test func readsFormat2WithoutRejections() throws {
+        let log = try TestLog(schema: TestLog.format2)
+        try log.exec(
+            "INSERT INTO heartbeat VALUES (7, 'a', '2026-12-07T14:03:22.125Z', '0.2.0', 'stdio', "
+                + "'ok', 'read_only', 1, NULL, 1, '2026-12-07T14:03:22.125Z')")
+        let snapshot = try log.snapshot()
+        #expect(snapshot.format == 2)
+        #expect(snapshot.heartbeats.first?.pinOK == true)
+        #expect(snapshot.heartbeats.first?.remoteRejectedCount == nil)
+    }
+
+    @Test func readsTheRejectionCount() throws {
+        let log = try TestLog()
+        try log.exec(
+            "INSERT INTO heartbeat VALUES (7, 'a', '2026-12-07T14:03:22.125Z', '0.3.0', 'http', "
+                + "'ok', 'read_only', 1, NULL, NULL, NULL, 12, '2026-12-07T14:05:00.000Z')")
+        try log.exec(
+            "INSERT INTO heartbeat VALUES (8, 'a', '2026-12-07T14:03:21.125Z', '0.3.0', 'stdio', "
+                + "'ok', 'read_only', 1, NULL, NULL, NULL, NULL, NULL)")
+        let beats = try log.snapshot().heartbeats
+        #expect(beats.count == 2)
+        #expect(beats[0].remoteRejectedCount == 12)
+        #expect(beats[0].remoteRejectedAt == DisplayText.date("2026-12-07T14:05:00.000Z"))
+        #expect(beats[1].remoteRejectedCount == nil)
+        #expect(beats[1].remoteRejectedAt == nil)
+    }
+
+    @Test func hostileRejectionValuesAreDropped() throws {
+        // No types or checks, as a hostile writer could make the table.
+        let log = try TestLog(
+            schema: """
+                CREATE TABLE calls (id INTEGER PRIMARY KEY, started_at, transport, caller, tool,
+                    allowed, reason, is_write, folder, message_count, subject, outcome, summary,
+                    duration_ms);
+                CREATE TABLE heartbeat (pid, started_at, last_seen, version, transport,
+                    settings_state, profile, bridge_reachable, bridge_checked_at, pin_ok,
+                    pin_checked_at, remote_rejected_count, remote_rejected_at);
+                PRAGMA user_version = 3;
+                """)
+        let values = ["-5", "'12'", "1.5", "x'00'", "7"]
+        for (index, value) in values.enumerated() {
+            let transport = index == 4 ? "stdio" : "http"
+            try log.exec(
+                "INSERT INTO heartbeat VALUES (\(index + 1), 'a', '2026-12-07T14:03:2\(index).000Z', "
+                    + "'0.3.0', '\(transport)', 'ok', NULL, NULL, NULL, NULL, NULL, \(value), "
+                    + "'not a time')")
+        }
+        let beats = try log.snapshot().heartbeats
+        #expect(beats.count == 5)
+        #expect(beats.allSatisfy { $0.remoteRejectedCount == nil && $0.remoteRejectedAt == nil })
+    }
+
+    @Test func format3WithoutTheNewColumnsShowsNoServers() throws {
+        // The heartbeat query fails, so the read falls back to the file's
+        // saved part, which a hostile writer can't make claim a server.
+        let log = try TestLog(
+            schema: TestLog.format2.replacingOccurrences(
+                of: "PRAGMA user_version = 2;", with: "PRAGMA user_version = 3;"))
+        try log.exec(
+            "INSERT INTO heartbeat (pid, started_at, last_seen, version, transport, settings_state) "
+                + "VALUES (1, 'a', '2026-12-07T14:03:22.125Z', '0.3.0', 'http', 'ok')")
+        switch log.read() {
+        case .problem: break
+        case .snapshot(let snapshot): #expect(snapshot.heartbeats.isEmpty)
+        default: Issue.record("unexpected result")
+        }
+    }
+
     @Test func newerFormatIsReported() throws {
         let log = try TestLog()
-        try log.exec("PRAGMA user_version = 3")
+        try log.exec("PRAGMA user_version = 4")
         guard case .problem(let problem) = log.read() else {
             Issue.record("expected a problem"); return
         }
@@ -309,12 +380,12 @@ struct ActivityReaderTests {
         let path = inner + "/activity.db"
         var db: OpaquePointer?
         sqlite3_open(path, &db)
-        sqlite3_exec(db, "PRAGMA journal_mode = WAL;" + TestLog.format2, nil, nil, nil)
+        sqlite3_exec(db, "PRAGMA journal_mode = WAL;" + TestLog.current, nil, nil, nil)
         sqlite3_close(db)
         let read = ActivityReader(path: path).read(
             .init(afterID: nil, refresh: [], refusalsSince: .now))
         guard case .snapshot(let snapshot) = read else { Issue.record("\(read)"); return }
-        #expect(snapshot.format == 2)
+        #expect(snapshot.format == 3)
     }
 
     @Test func hostileTextIsEscapedCappedAndWrongTypesDropped() throws {

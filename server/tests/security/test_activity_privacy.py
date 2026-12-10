@@ -73,6 +73,37 @@ def test_calls_table_has_no_column_for_content(log: ActivityLog) -> None:
     )
 
 
+# Format 3 added the rejection count and time only (decision 0020): nothing
+# from a refused token, its claims, its subject, or the client's address.
+EXPECTED_HEARTBEAT_COLUMNS = {
+    "pid",
+    "started_at",
+    "last_seen",
+    "version",
+    "transport",
+    "settings_state",
+    "profile",
+    "bridge_reachable",
+    "bridge_checked_at",
+    "pin_ok",
+    "pin_checked_at",
+    "remote_rejected_count",
+    "remote_rejected_at",
+}
+
+
+def test_heartbeat_table_has_no_column_for_token_details(log: ActivityLog) -> None:
+    connection = sqlite3.connect(log.path)
+    try:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(heartbeat)")}
+    finally:
+        connection.close()
+    assert columns == EXPECTED_HEARTBEAT_COLUMNS, (
+        "A new column in heartbeat needs a privacy review: never tokens, claims, "
+        "subjects of refused requests, or client addresses."
+    )
+
+
 @settings(
     max_examples=200, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture]
 )
