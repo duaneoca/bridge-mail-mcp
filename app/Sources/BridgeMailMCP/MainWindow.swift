@@ -15,6 +15,9 @@ struct MainWindow: View {
             Tab("Permissions", systemImage: "lock") {
                 PermissionsView(model: model)
             }
+            Tab("Remote", systemImage: "globe") {
+                RemoteView(model: model)
+            }
             Tab("Account", systemImage: "person") {
                 AccountView(model: model)
             }
@@ -45,6 +48,8 @@ enum Links {
     static let setupCommand = "cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup"
     static let settingsShowCommand =
         "cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp settings show"
+    static let remoteGuide = URL(
+        string: "https://github.com/duaneoca/bridge-mail-mcp/blob/main/docs/remote.md")
 }
 
 extension StatusLevel {
@@ -111,6 +116,7 @@ struct StatusView: View {
         case .bridge: return "Bridge"
         case .certificate: return "Certificate"
         case .refusals: return "Activity"
+        case .remote: return "Remote"
         }
     }
 }
@@ -120,22 +126,36 @@ struct StatusView: View {
 struct ActivityView: View {
     let model: AppModel
     @State private var onlyRefusals = false
+    @State private var onlyRemote = false
 
     private var calls: [ActivityCall] {
-        onlyRefusals ? model.feed.calls.filter { $0.outcome == .refused } : model.feed.calls
+        model.feed.calls.filter { call in
+            (!onlyRefusals || call.outcome == .refused) && (!onlyRemote || call.isRemote)
+        }
+    }
+
+    private var emptyText: String {
+        switch (onlyRefusals, onlyRemote) {
+        case (true, true): return "No remote refusals"
+        case (true, false): return "No refusals"
+        case (false, true): return "No remote calls"
+        case (false, false): return "No activity yet"
+        }
     }
 
     var body: some View {
         VStack(alignment: .leading) {
-            Toggle("Show only refusals", isOn: $onlyRefusals)
-                .padding([.horizontal, .top])
+            HStack {
+                Toggle("Show only refusals", isOn: $onlyRefusals)
+                Toggle("Show only remote calls", isOn: $onlyRemote)
+            }
+            .padding([.horizontal, .top])
             if let problem = model.feed.shownProblem {
                 ContentUnavailableView(
                     "The activity log can't be read", systemImage: "exclamationmark.triangle",
                     description: Text(verbatim: problem.message))
             } else if calls.isEmpty {
-                ContentUnavailableView(
-                    onlyRefusals ? "No refusals" : "No activity yet", systemImage: "tray")
+                ContentUnavailableView(emptyText, systemImage: "tray")
             } else {
                 List(calls) { call in
                     CallRow(call: call)
@@ -166,6 +186,13 @@ struct CallRow: View {
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
                 Text(verbatim: call.tool).bold()
+                if call.isRemote {
+                    Text("Remote")
+                        .font(.caption)
+                        .padding(.horizontal, 4)
+                        .background(.purple.opacity(0.2), in: Capsule())
+                    Text(verbatim: call.caller).foregroundStyle(.secondary)
+                }
                 if call.isWrite {
                     Text("Write")
                         .font(.caption)

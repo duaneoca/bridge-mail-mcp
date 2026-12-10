@@ -20,7 +20,7 @@ public enum StatusLevel: Int, Sendable, Comparable {
 public struct StatusLine: Sendable, Equatable {
     /// Which part of the setup a line is about.
     public enum Kind: Sendable, Equatable {
-        case aiApp, settings, bridge, certificate, refusals
+        case aiApp, settings, bridge, certificate, refusals, remote
     }
 
     /// What the line is about.
@@ -76,9 +76,11 @@ public enum StatusModel {
     static let settingsProblem =
         "bridge-mail-mcp's settings file has a problem, so every tool refuses until it's fixed"
 
-    /// The status for what was read, at `now`.
+    /// The status for what was read, at `now`. `remoteStartedAt` and
+    /// `remoteStoppedAt` are when the app last switched remote access on and off.
     public static func evaluate(
-        feed: ActivityFeed, settings: LoadedSettings, now: Date
+        feed: ActivityFeed, settings: LoadedSettings, now: Date, remoteStartedAt: Date? = nil,
+        remoteStoppedAt: Date? = nil
     ) -> AppStatus {
         var lines: [StatusLine] = []
         let fresh = feed.heartbeats.filter { beat in
@@ -87,16 +89,22 @@ public enum StatusModel {
             return abs(seen.timeIntervalSince(now)) <= freshSeconds
         }
 
-        // AI app
+        // AI app: the servers AI apps start. The remote server has its own line.
+        let local = fresh.filter { $0.transport == "stdio" }
         if let problem = feed.shownProblem {
             lines.append(StatusLine(.aiApp, .problem, problem.message))
-        } else if fresh.isEmpty {
+        } else if local.isEmpty && fresh.contains(where: { $0.transport == "http" }) {
+            // Remote use alone is normal: don't keep the icon red for it,
+            // which would hide every other red line.
+            lines.append(
+                StatusLine(.aiApp, .unknown, "No AI app on this Mac is running bridge-mail-mcp"))
+        } else if local.isEmpty {
             lines.append(StatusLine(.aiApp, .problem, "No AI app is running bridge-mail-mcp"))
-        } else if fresh.count == 1 {
+        } else if local.count == 1 {
             lines.append(StatusLine(.aiApp, .good, "An AI app is running bridge-mail-mcp"))
         } else {
             lines.append(
-                StatusLine(.aiApp, .good, "\(fresh.count) AI apps are running bridge-mail-mcp"))
+                StatusLine(.aiApp, .good, "\(local.count) AI apps are running bridge-mail-mcp"))
         }
 
         // Settings: the app's own read of settings.json, unless a running
@@ -174,6 +182,12 @@ public enum StatusModel {
             lines.append(StatusLine(.certificate, .unknown, "Not checked yet"))
         }
 
+        if let remote = RemoteStatus.line(
+            feed: feed, settings: settings, startedAt: remoteStartedAt,
+            stoppedAt: remoteStoppedAt, now: now)
+        {
+            lines.append(remote)
+        }
         if feed.refusedRecently {
             lines.append(StatusLine(.refusals, .notice, "A call was refused in the last 5 minutes"))
         }

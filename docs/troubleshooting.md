@@ -641,7 +641,7 @@ These appear in `logs/server.log` when the remote server can't start, or refuses
 
 ### The remote server isn't registered with macOS yet
 
-`remote start` needs the service registered first. Run `uv run bridge-mail-mcp remote register` from the server folder, then `remote start` again.
+`remote start`, and the app's **Remote access** switch, need the service registered first. Run `uv run bridge-mail-mcp remote register` from the server folder, then `remote start` again or switch it on in the app.
 
 ### launchctl bootstrap failed (or bootout, print)
 
@@ -664,7 +664,7 @@ bridge-mail-mcp couldn't write its service file in `~/Library/LaunchAgents`, or 
 
 ### Remote access is on, but the remote server didn't start
 
-`remote start` turned remote access on, then macOS refused to start the server. The line above it says why; see [launchctl bootstrap failed](#launchctl-bootstrap-failed-or-bootout-print). Fix that, then run `uv run bridge-mail-mcp remote start` again. Remote access is put back the way it was, and the line says which.
+`remote start`, or the app's **Remote access** switch, turned remote access on, then macOS refused to start the server. The line above it says why; see [launchctl bootstrap failed](#launchctl-bootstrap-failed-or-bootout-print). Fix that, then run `uv run bridge-mail-mcp remote start` again, or switch it on again in the app. Remote access is put back the way it was, and the message says which: **Remote access was left off**, or **Remote access was already on and stays on**.
 
 ### Don't run the remote commands with sudo
 
@@ -688,7 +688,7 @@ The remote server was registered with a different data folder than the one this 
 
 ### Remote access wasn't turned off in the settings
 
-`remote stop` stopped the server, but couldn't change the settings file, because it's missing or invalid. The server isn't running, so nothing is reachable remotely. Run `uv run bridge-mail-mcp settings show` to see what's wrong with the file.
+`remote stop`, or the app's switch, couldn't change the settings file, because it's missing or invalid. It still stopped the server, unless the message also says [it may still be running](#the-remote-server-may-still-be-running), and with a broken file every remote call is refused anyway. Run `uv run bridge-mail-mcp settings show` to see what's wrong with the file.
 
 ### Server: not running
 
@@ -849,6 +849,38 @@ If **Pause** fails, for example because the settings file has a problem or anoth
 ```bash
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp pause
 ```
+
+### Remote access is on, but the remote server isn't running
+
+Remote access is switched on, but the app sees no running remote server, so remote agents can't connect. Run this in Terminal to see why:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp remote status
+```
+
+Then follow the entry for what it says, usually [Server: not running](#server-not-running). Common causes: the server refused to start because of the settings or the port, you just logged in and the server is still starting, or the remote server was stopped with `launchctl` directly. Switching **Remote access** off and on again in the app restarts it.
+
+### Remote access is off, but a remote server is still running
+
+Remote access is switched off, or the settings file can't be used, so every remote call is refused. But the app still sees a running remote server, so something on your Mac is listening for the tunnel. Usually a stop didn't finish. Stop it:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp remote stop
+```
+
+Or click **Stop the remote server** on the Remote tab. If the line stays yellow, run `uv run bridge-mail-mcp remote status`; if the server isn't registered, it was started some other way, such as `serve --http` in a Terminal window. Close that window.
+
+### Remote access is on. The app can't tell whether the remote server is running
+
+The app can't read the activity log, so it can't see the remote server's heartbeat. The AI app line says why the log can't be read; fix that first, such as [the activity log was made by a newer version](#the-activity-log-was-made-by-a-newer-version-of-bridge-mail-mcp). Meanwhile `uv run bridge-mail-mcp remote status` shows whether the server is running.
+
+### No AI app on this Mac is running bridge-mail-mcp
+
+Shown in grey while the remote server is running and no AI app on this Mac is. That's normal if you use bridge-mail-mcp only from a remote agent. If you also expect a local AI app to use it, see [no AI app is running bridge-mail-mcp](#no-ai-app-is-running-bridge-mail-mcp).
+
+### Remote access isn't set up yet
+
+The **Remote access** switch can't turn remote access on until the public address, the issuer, and at least one allowed subject are set. The message lists the ones missing. Set them as in [step 3 of remote access](remote.md#step-3-tell-bridge-mail-mcp-about-it), then switch it on again. The switch stays dimmed while anything is missing; you'd see this message only if the settings changed while you were switching.
 
 ### Couldn't save the settings
 

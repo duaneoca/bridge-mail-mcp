@@ -412,6 +412,24 @@ def test_under_launchd_a_start_refusal_exits_0(
     assert serve.main() == 2
 
 
+def test_stop_clears_the_setting_before_bootout(home: Path) -> None:
+    write(replace(REMOTE, enabled=True))
+    service.register()
+    seen: list[bool] = []
+    fake = FakeLaunchctl(loaded=True)
+
+    def launchctl(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        if arguments[0] == "bootout":
+            remote = load(paths.settings_path()).settings.remote
+            seen.append(bool(remote and remote.enabled))
+        return fake(arguments)
+
+    out = io.StringIO()
+    cli._run_service(paths.settings_path(), "stop", out, launchctl)
+    assert seen == [False]
+    assert out.getvalue().index("Remote access is off.") < out.getvalue().index("stopped")
+
+
 def test_stop_stops_the_server_even_with_broken_settings(home: Path) -> None:
     service.register()
     paths.settings_path().write_text("{")

@@ -9,7 +9,7 @@ The remote server runs as a launchd agent. Its plist must name the absolute path
 ## Decision
 
 - `bridge-mail-mcp remote register` writes `~/Library/LaunchAgents/io.github.duaneoca.bridge-mail-mcp.remote.plist` with the absolute path of the Python that ran it, running `-m bridge_mail_mcp serve --http --service`. It doesn't start the service. (Built in step 7 of M3: the Python path is used rather than the `bridge-mail-mcp` script, because `sys.executable` is always absolute, while the script's path depends on how it was started.)
-- The menu bar app's **Remote access** switch sets `remote.enabled` and runs `/bin/launchctl bootstrap` or `bootout` on that fixed plist path, with fixed arguments. If the plist isn't there, the app shows the `remote register` command instead.
+- The menu bar app's **Remote access** switch sets `remote.enabled` and runs `/bin/launchctl bootstrap` or `bootout` on that fixed plist path, with fixed arguments, plus `print` to see whether the agent is loaded. It follows the CLI's steps exactly: unloading waits until launchd lets the agent go, a loaded agent that isn't running is reloaded rather than kickstarted, a failed start puts the switch back, and stopping tries both steps. If the plist isn't there, the app shows the `remote register` command instead. (Built in step 8 of M3.)
 - The CLI also has `remote start` and `remote stop`, which do exactly what the switch does (set `remote.enabled`, then load or unload the agent), plus `remote status` and `remote unregister`, for users without the app.
 - The switch and `remote start` refuse until `remote.public_url`, `remote.issuer`, and at least one allowed subject are set.
 

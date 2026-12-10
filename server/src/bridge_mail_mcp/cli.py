@@ -482,8 +482,17 @@ def _start(path: Path, out: TextIO, launchctl: service.Runner) -> None:
 
 
 def _stop(path: Path, out: TextIO, launchctl: service.Runner) -> None:
-    """Stop the server and turn remote access off: each is tried even if the other fails."""
+    """Turn remote access off, then stop the server: each is tried even if the other fails.
+
+    The setting goes first: it is what refuses remote calls, at once and at the
+    next login, even if this command is interrupted while launchctl waits.
+    """
     problems: list[str] = []
+    try:
+        _edit(path, remote_switch(on=False))
+        print("Remote access is off.", file=out)
+    except (CommandError, SettingsError, OSError) as exc:
+        problems.append(f"{exc}\nRemote access wasn't turned off in the settings.")
     try:
         stopped = service.unload(launchctl)
         print(
@@ -492,11 +501,6 @@ def _stop(path: Path, out: TextIO, launchctl: service.Runner) -> None:
         )
     except service.ServiceError as exc:
         problems.append(f"{exc}\nThe remote server may still be running.")
-    try:
-        _edit(path, remote_switch(on=False))
-        print("Remote access is off.", file=out)
-    except (CommandError, SettingsError, OSError) as exc:
-        problems.append(f"{exc}\nRemote access wasn't turned off in the settings.")
     if problems:
         raise CommandError("\n".join(problems))
 
