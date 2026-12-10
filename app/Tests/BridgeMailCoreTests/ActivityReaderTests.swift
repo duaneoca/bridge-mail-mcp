@@ -237,6 +237,47 @@ struct ActivityReaderTests {
         #expect(beats[1].remoteRejectedAt == nil)
     }
 
+    @Test func hostileRejectionValuesAreDropped() throws {
+        // No types or checks, as a hostile writer could make the table.
+        let log = try TestLog(
+            schema: """
+                CREATE TABLE calls (id INTEGER PRIMARY KEY, started_at, transport, caller, tool,
+                    allowed, reason, is_write, folder, message_count, subject, outcome, summary,
+                    duration_ms);
+                CREATE TABLE heartbeat (pid, started_at, last_seen, version, transport,
+                    settings_state, profile, bridge_reachable, bridge_checked_at, pin_ok,
+                    pin_checked_at, remote_rejected_count, remote_rejected_at);
+                PRAGMA user_version = 3;
+                """)
+        let values = ["-5", "'12'", "1.5", "x'00'", "7"]
+        for (index, value) in values.enumerated() {
+            let transport = index == 4 ? "stdio" : "http"
+            try log.exec(
+                "INSERT INTO heartbeat VALUES (\(index + 1), 'a', '2026-12-07T14:03:2\(index).000Z', "
+                    + "'0.3.0', '\(transport)', 'ok', NULL, NULL, NULL, NULL, NULL, \(value), "
+                    + "'not a time')")
+        }
+        let beats = try log.snapshot().heartbeats
+        #expect(beats.count == 5)
+        #expect(beats.allSatisfy { $0.remoteRejectedCount == nil && $0.remoteRejectedAt == nil })
+    }
+
+    @Test func format3WithoutTheNewColumnsShowsNoServers() throws {
+        // The heartbeat query fails, so the read falls back to the file's
+        // saved part, which a hostile writer can't make claim a server.
+        let log = try TestLog(
+            schema: TestLog.format2.replacingOccurrences(
+                of: "PRAGMA user_version = 2;", with: "PRAGMA user_version = 3;"))
+        try log.exec(
+            "INSERT INTO heartbeat (pid, started_at, last_seen, version, transport, settings_state) "
+                + "VALUES (1, 'a', '2026-12-07T14:03:22.125Z', '0.3.0', 'http', 'ok')")
+        switch log.read() {
+        case .problem: break
+        case .snapshot(let snapshot): #expect(snapshot.heartbeats.isEmpty)
+        default: Issue.record("unexpected result")
+        }
+    }
+
     @Test func newerFormatIsReported() throws {
         let log = try TestLog()
         try log.exec("PRAGMA user_version = 4")

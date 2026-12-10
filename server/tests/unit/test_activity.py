@@ -1431,6 +1431,52 @@ def test_an_old_format_with_other_tables_is_set_aside(
     assert user_version(path) == 3
 
 
+EXTRA_OBJECTS = {
+    "trigger": "CREATE TRIGGER t AFTER UPDATE ON heartbeat BEGIN DELETE FROM calls; END;",
+    "view": "CREATE VIEW v AS SELECT * FROM calls;",
+    "index": "CREATE INDEX i ON heartbeat (version);",
+    "table": "CREATE TABLE extra (x);",
+}
+
+
+@pytest.mark.parametrize("version", [*sorted(OLD_FORMATS), 3])
+@pytest.mark.parametrize("extra", sorted(EXTRA_OBJECTS))
+def test_a_file_with_extra_objects_is_set_aside(
+    tmp_path: Path, clock: FakeClock, version: int, extra: str
+) -> None:
+    path = tmp_path / "activity.db"
+    schema = OLD_FORMATS.get(version) or activity._schema_sql()
+    connection = sqlite3.connect(path)
+    connection.executescript(schema + EXTRA_OBJECTS[extra])
+    connection.close()
+    opened = ActivityLog(path, clock=clock)
+    opened.open()
+    opened.close()
+    assert len(list(tmp_path.glob("activity.db.damaged-*"))) == 1
+    assert user_version(path) == 3
+
+
+@pytest.mark.parametrize("version", sorted(OLD_FORMATS))
+def test_a_hidden_generated_column_is_set_aside(
+    tmp_path: Path, clock: FakeClock, version: int
+) -> None:
+    """A generated column is hidden from table_info; it must still count."""
+    path = tmp_path / "activity.db"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        OLD_FORMATS[version].replace(
+            "bridge_checked_at TEXT",
+            "bridge_checked_at TEXT, remote_rejected_count INTEGER AS (1)",
+        )
+    )
+    connection.close()
+    opened = ActivityLog(path, clock=clock)
+    opened.open()
+    opened.close()
+    assert len(list(tmp_path.glob("activity.db.damaged-*"))) == 1
+    assert user_version(path) == 3
+
+
 def test_a_format_2_file_with_format_3_columns_is_set_aside(
     tmp_path: Path, clock: FakeClock
 ) -> None:

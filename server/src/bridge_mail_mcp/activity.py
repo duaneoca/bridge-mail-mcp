@@ -141,10 +141,17 @@ def _schema_sql() -> str:
 
 
 def _table_shapes(connection: sqlite3.Connection) -> dict[str, list[tuple[object, ...]]]:
-    return {
-        table: [tuple(row[1:]) for row in connection.execute(f"PRAGMA table_info({table})")]
+    """Both tables' columns, hidden and generated ones included, and every
+    object in the file, so an extra trigger, view, index, or table counts as
+    damage and is never upgraded or written to."""
+    shapes: dict[str, list[tuple[object, ...]]] = {
+        table: [tuple(row[1:]) for row in connection.execute(f"PRAGMA table_xinfo({table})")]
         for table in ("calls", "heartbeat")
     }
+    shapes["objects"] = sorted(
+        tuple(row) for row in connection.execute("SELECT type, name, tbl_name FROM sqlite_master")
+    )
+    return shapes
 
 
 @cache
@@ -738,10 +745,10 @@ class Heartbeat:
         raises, because the verifier must answer 401, not 500.
         """
         try:
-            at = timestamp(self.log.clock())
             with self._rejected_lock:
+                # The clock is read under the lock, so the time never steps back.
+                self._rejected_at = timestamp(self.log.clock())
                 self._rejected_count += 1
-                self._rejected_at = at
         except Exception as exc:  # noqa: BLE001 - a lost count must not fail the request
             _log.error("Couldn't count a refused remote request (%s)", type(exc).__name__)
 

@@ -362,17 +362,21 @@ private struct Connection {
             []
         ) { row in
             guard let pid = row.integer(0) else { return }
+            let transport = row.text(4, limit: 10) ?? ""
+            // Only an HTTP server counts rejections; a count anywhere else
+            // isn't one the server wrote.
+            let rejections = withRejections && transport == "http"
             beats.append(
                 ServerBeat(
                     pid: pid, startedAt: row.date(1), lastSeen: row.date(2),
-                    version: row.text(3, limit: 40) ?? "", transport: row.text(4, limit: 10) ?? "",
+                    version: row.text(3, limit: 40) ?? "", transport: transport,
                     settingsState: row.text(5, limit: 10).flatMap(
                         ServerSettingsState.init(rawValue:)),
                     profile: row.text(6, limit: 20), bridgeReachable: row.flag(7),
                     bridgeCheckedAt: row.date(8), pinOK: withPin ? row.flag(9) : nil,
                     pinCheckedAt: withPin ? row.date(10) : nil,
-                    remoteRejectedCount: withRejections ? row.count(11) : nil,
-                    remoteRejectedAt: withRejections ? row.date(12) : nil))
+                    remoteRejectedCount: rejections ? row.count(11) : nil,
+                    remoteRejectedAt: rejections ? row.date(12) : nil))
         }
         return beats
     }
