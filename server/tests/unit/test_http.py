@@ -1017,7 +1017,9 @@ async def test_streams_end_at_expiry_and_on_sweep() -> None:
 
     async with anyio.create_task_group() as group:
         for name, subject, expires in [
-            ("expires", SUBJECT, int(time.time()) + 1),
+            # At least a full second away: `+ 1` can be a few ms off near a
+            # second's end, and the stream would end before it is counted.
+            ("expires", SUBJECT, int(time.time()) + 2),
             ("removed", SUBJECT, None),
             ("kept", "auth0|kept", None),
         ]:
@@ -1028,7 +1030,7 @@ async def test_streams_end_at_expiry_and_on_sweep() -> None:
         await anyio.sleep(0.1)
         assert len(streams) == 3
         assert streams.sweep() == 0
-        with anyio.fail_after(3):
+        with anyio.fail_after(4):
             while "expires" not in ended:
                 await anyio.sleep(0.05)
         remote = replace(REMOTE, allowed_subjects=("auth0|kept",))
