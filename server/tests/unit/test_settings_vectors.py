@@ -29,6 +29,9 @@ _RULES = [
     ("characters that aren't allowed", "pattern"),
     ("use 1 to 64 letters", "pattern"),
     ("control character", "control_character"),
+    ("should be an https:// address", "url"),
+    ("because the file has a remote section", "version"),
+    ("can't be true until", "incomplete"),
     ("should be ", "type"),
 ]
 
@@ -36,8 +39,6 @@ _RULES = [
 def _rule(text: str) -> str:
     # Drop the echoed value, so text from the file can't look like another rule.
     text = text.split(", but is ", 1)[0]
-    if text == "should be 1":  # schema_version's only allowed value
-        return "const"
     for marker, rule in _RULES:
         if marker in text:
             return rule
@@ -95,6 +96,19 @@ def test_valid_vector(name: str) -> None:
     assert list(settings.blocked_folders) == want["blocked_folders"]
     assert settings.include_subjects is want["include_subjects"]
     assert (settings.account is not None) is want["has_account"]
+    remote = settings.remote
+    if want["remote"] is None:
+        assert remote is None
+    else:
+        assert remote is not None
+        assert {
+            "enabled": remote.enabled,
+            "public_url": remote.public_url,
+            "issuer": remote.issuer,
+            "allowed_subjects": list(remote.allowed_subjects),
+            "max_profile": remote.max_profile,
+            "port": remote.port,
+        } == want["remote"]
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED["invalid"]))
