@@ -5,9 +5,12 @@ description = "MCP server that gives an AI assistant read, search, draft, and or
 license = "MIT"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "cryptography>=51.0.1",
+    "httpx2>=2.18.1",
     "imapclient>=4.3.0",
     "jsonschema>=4.26.0",
     "mcp>=2.3.0",
+    "pyjwt[crypto]>=2.15.1",
 ]
 
 [project.scripts]
