@@ -639,6 +639,28 @@ You tried to switch on `download_attachment`. It is reserved for a later release
 
 These appear in `logs/server.log` when the remote server can't start, or refuses a request before it reaches any tool. The remote agent sees only that it isn't authorized, or an HTTP error. The token and its contents are never logged.
 
+### The remote server isn't registered with macOS yet
+
+`remote start` needs the service registered first. Run `uv run bridge-mail-mcp remote register` from the server folder, then `remote start` again.
+
+### launchctl bootstrap failed (or kickstart, bootout, print)
+
+macOS refused to load or unload the remote server. The line includes macOS's own reason.
+
+- **Bootstrap failed: 5: Input/output error**: often a leftover registration. Run `uv run bridge-mail-mcp remote unregister`, then `remote register` and `remote start`.
+- **Domain does not support specified action**, or a failure only when you're connected over SSH: launchd starts per-user services only in a logged-in session. Run the command in Terminal on the Mac itself.
+
+### Server: not running
+
+`remote status` shows the server is registered but not running. The status line ends with the last exit status:
+
+- **last exit status 0**: the server refused to start. Its reason is the last "The remote server can't start" line in `server.log`; the entries below say how to fix each one. Then run `uv run bridge-mail-mcp remote start` again.
+- **any other number**: the server stopped unexpectedly. macOS starts it again after 30 seconds. If it keeps stopping, look at the end of `server.log` and `logs/remote-stderr.log`, and report it as a bug with those lines.
+
+### The registered program is gone
+
+You moved or reinstalled bridge-mail-mcp after registering, so macOS would try to run a Python that's no longer there. Run `uv run bridge-mail-mcp remote register` from the server folder where it's installed now, then `remote stop` and `remote start`.
+
 ### The remote server can't start: the settings file is missing (or invalid)
 
 The remote server reads `settings.json` before it starts, and won't start with a missing or broken file. Run `uv run bridge-mail-mcp settings show` to see what's wrong, fix it, and start the remote server again.

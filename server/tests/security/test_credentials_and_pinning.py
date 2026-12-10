@@ -29,9 +29,33 @@ def test_only_keychain_runs_security() -> None:
     assert users == ["keychain.py"]
 
 
-def test_only_keychain_starts_programs() -> None:
+def test_only_keychain_and_service_start_programs() -> None:
+    """keychain.py runs `security`; service.py runs only /bin/launchctl (decision 0019)."""
     users = sorted(name for name, text in sources().items() if "subprocess" in text)
-    assert users == ["keychain.py"]
+    assert users == ["keychain.py", "service.py"]
+
+
+def test_service_runs_only_launchctl_by_its_fixed_path() -> None:
+    tree = ast.parse(sources()["service.py"])
+    runs = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "subprocess"
+    ]
+    assert len(runs) == 1
+    (call,) = runs
+    assert call.func.attr == "run"  # type: ignore[attr-defined]
+    command = call.args[0]
+    assert isinstance(command, ast.List)
+    assert isinstance(command.elts[0], ast.Name)
+    assert command.elts[0].id == "LAUNCHCTL"
+    assert not any(k.arg == "shell" for k in call.keywords)
+    from bridge_mail_mcp import service  # noqa: PLC0415
+
+    assert service.LAUNCHCTL == "/bin/launchctl"
 
 
 def test_no_module_passes_a_password_option_with_a_value() -> None:

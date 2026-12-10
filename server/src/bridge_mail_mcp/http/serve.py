@@ -295,8 +295,13 @@ def build_server(
     return uvicorn.Server(uvicorn_config(asgi))
 
 
-def main() -> int:
-    """`bridge-mail-mcp serve --http`. Returns 2 if it can't start."""
+def main(*, service: bool = False) -> int:
+    """`bridge-mail-mcp serve --http`. Returns 2 if it can't start.
+
+    With `service` (launchd's `--service`) it returns 0 instead, so launchd,
+    which restarts the server only after a failure, doesn't start it again
+    every few seconds while the settings or the port are wrong.
+    """
     logs.setup_logging()
     paths.ensure_data_dir()
     store = SettingsStore(paths.settings_path())
@@ -305,7 +310,7 @@ def main() -> int:
         sock = bind(address.port)
     except StartError as exc:
         _log.error("The remote server can't start: %s", exc)
-        return 2
+        return 0 if service else 2
     log = ActivityLog(paths.activity_db_path())
     try:
         log.open()
