@@ -74,7 +74,12 @@ def build_parser() -> argparse.ArgumentParser:
     setup.add_argument(
         "--repin", action="store_true", help="only trust Bridge's new certificate after it changed"
     )
-    commands.add_parser("serve", help="run the MCP server over stdio (what MCP apps start)")
+    serve = commands.add_parser("serve", help="run the MCP server over stdio (what MCP apps start)")
+    serve.add_argument(
+        "--http",
+        action="store_true",
+        help="run the remote server on 127.0.0.1 instead (what launchd starts; see docs/remote.md)",
+    )
     commands.add_parser("check", help="check every part of the setup")
     commands.add_parser("client-config", help="print the settings an MCP app needs")
 
@@ -408,6 +413,10 @@ def _run_setup(args: argparse.Namespace, out: TextIO) -> int:
 def _run(args: argparse.Namespace, out: TextIO) -> int:  # noqa: PLR0911, PLR0912 - one branch per command
     path = paths.settings_path()
     if args.command == "serve":
+        if args.http:
+            from bridge_mail_mcp.http import serve  # noqa: PLC0415 - only `serve` needs the SDK
+
+            return serve.main()
         from bridge_mail_mcp import server  # noqa: PLC0415 - only `serve` needs the MCP SDK
 
         return server.main()

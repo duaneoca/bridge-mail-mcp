@@ -192,6 +192,8 @@ The remote ceiling starts at `read_only`. To let remote agents draft, move, and 
 uv run bridge-mail-mcp settings remote max-profile organize
 ```
 
+Changes to subjects, the ceiling, the issuer, and the on or off switch apply to the next request. If the remote server is already running when you change the address or the port, restart it (step 4) so it listens on the new ones. Until then it refuses requests for the new address.
+
 ## Step 4: start the remote server
 
 Register it with macOS once. This records where bridge-mail-mcp is installed:

@@ -12,7 +12,10 @@ SOURCE = Path(keychain.__file__).parent
 
 
 def sources() -> dict[str, str]:
-    return {path.name: path.read_text(encoding="utf-8") for path in SOURCE.glob("*.py")}
+    return {
+        path.relative_to(SOURCE).as_posix(): path.read_text(encoding="utf-8")
+        for path in SOURCE.rglob("*.py")
+    }
 
 
 def test_storing_takes_no_password() -> None:

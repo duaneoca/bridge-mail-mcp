@@ -1,6 +1,6 @@
 # Architecture
 
-Status: milestone 1 sections are current. The menu bar app (M2) section is being built in M2. The remote access (M3) section describes the plan and is completed in M3.
+Status: milestone 1 and 2 sections are current. The remote access (M3) section describes the server side as built; the launchd and app parts are completed later in M3.
 
 ## Processes
 
@@ -67,7 +67,7 @@ See SPEC section 3. The schemas in `shared/` are the contract between the Python
 
 ## Dependencies
 
-The `mcp` package brings HTTP libraries (starlette, uvicorn, httpx) with it. In M1 the server must never import or start the HTTP transport; only stdio exists until M3.
+The `mcp` package brings HTTP libraries (starlette, uvicorn, httpx2) with it. From M3, starlette and uvicorn are direct dependencies, used only by the `http` package, which `serve` imports only with `--http`; the stdio server never starts a listener.
 
 ## Menu bar app (M2)
 
@@ -108,4 +108,24 @@ The app's only writes are to `settings.json`. In M2 it has no Keychain, IMAP, SM
 
 ## Remote access (M3)
 
-Planned. A launchd agent runs the server with the Streamable HTTP transport on `127.0.0.1`. A tunnel (Cloudflare Tunnel or Tailscale Funnel) gives it a public URL. Requests are checked as OAuth bearer tokens before any MCP handling. See SPEC section 2 and `decisions/0006-remote-access.md`.
+A launchd agent runs `bridge-mail-mcp serve --http`, the Streamable HTTP transport on `127.0.0.1`. A tunnel (Cloudflare Tunnel or Tailscale Funnel) gives it a public URL. See SPEC section 6, "HTTP server", and `decisions/0006-remote-access.md`.
+
+```text
+uvicorn (socket bound by http/serve.py on 127.0.0.1)
+  -> HostCheck        Host and Origin, exact            421 / 403
+  -> Routes           two exact paths                   404
+       metadata       from the current settings         404 while off
+       MCP endpoint
+         -> bearer auth (auth/verify.py)                401, rejection counted
+         -> BodyDeadline  1 MB, 10 s                    413 / 408
+         -> SDK session manager (sessions bound to the token)
+              -> McpApp -> Guard.run(tool, args, caller from the token)
+```
+
+| Module | Role |
+|---|---|
+| `http/app.py` | The ASGI layers above, the fixed `Address`, and the lifespan that runs the session manager and the heartbeat |
+| `http/serve.py` | `serve --http`: start checks, binding, uvicorn settings, library log levels, clean shutdown |
+| `auth/` | The token checks (step 4 of M3); the HTTP server passes each rejection to the heartbeat's count |
+
+The guard, tools, policy, and activity log are the ones stdio uses. `McpApp` takes the caller from the stdio guard's fixed context, or for HTTP from the verified token on the request that carried each message.

@@ -227,17 +227,17 @@ class RemoteTokenVerifier:
     remote: Callable[[], Remote | None]
     on_rejected: Callable[[Reason], None] | None = None
     transport: httpx2.AsyncBaseTransport | None = None
-    _client: httpx2.AsyncClient | None = field(default=None, init=False)
+    _http: httpx2.AsyncClient | None = field(default=None, init=False)
     _keys: ProviderKeys | None = field(default=None, init=False)
 
     def _keys_for(self, remote: Remote | None) -> ProviderKeys | None:
         issuer = remote.issuer if remote is not None else None
         if issuer is None:
             return None
-        if self._client is None:
-            self._client = new_client(self.transport)
+        if self._http is None:
+            self._http = new_client(self.transport)
         if self._keys is None or self._keys.issuer != issuer:
-            self._keys = ProviderKeys(issuer, self._client)
+            self._keys = ProviderKeys(issuer, self._http)
         return self._keys
 
     async def verify_token(self, token: str) -> AccessToken | None:
@@ -271,7 +271,7 @@ class RemoteTokenVerifier:
             _log.error("Counting a refused remote request failed (%s)", type(exc).__name__)
 
     async def close(self) -> None:
-        if self._client is not None:
-            await self._client.aclose()
-            self._client = None
+        if self._http is not None:
+            await self._http.aclose()
+            self._http = None
             self._keys = None

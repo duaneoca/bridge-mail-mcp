@@ -41,8 +41,8 @@ def test_the_tool_sets_agree() -> None:
 
 def test_only_the_guard_holds_the_tool_handlers() -> None:
     """`TOOLS` is used only by server.py, and only as the guard's default handlers."""
-    for path in SRC.glob("*.py"):
-        if path.name in {"tools.py", "server.py"}:
+    for path in SRC.rglob("*.py"):
+        if path.relative_to(SRC).as_posix() in {"tools.py", "server.py"}:
             continue
         assert "TOOLS" not in names_used(ast.parse(path.read_text(encoding="utf-8"))), path.name
     tree = parse("server.py")
@@ -57,8 +57,8 @@ def test_no_other_module_imports_a_tool_handler() -> None:
     """`from bridge_mail_mcp.tools import move_message` or `tools.move_message(...)` elsewhere
     would be a route around the guard."""
     handlers = set(tools.TOOLS)
-    for path in SRC.glob("*.py"):
-        if path.name in {"tools.py", "server.py"}:
+    for path in SRC.rglob("*.py"):
+        if path.relative_to(SRC).as_posix() in {"tools.py", "server.py"}:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
@@ -108,3 +108,21 @@ def test_the_server_answers_only_the_methods_it_means_to() -> None:
         "tools/call",
         "tools/list",
     ]
+
+
+def test_the_http_server_reaches_tools_only_through_the_mcp_layer() -> None:
+    """The http package builds a Guard and an McpApp and never touches the
+    guard's handlers or its inner steps."""
+    for path in (SRC / "http").rglob("*.py"):
+        used = names_used(ast.parse(path.read_text(encoding="utf-8")))
+        assert not used & {"handlers", "_run", "_call", "run_sync"}, path.name
+        assert not used & set(tools.TOOLS), path.name
+
+
+def test_the_http_server_answers_the_same_methods() -> None:
+    from bridge_mail_mcp.http import serve  # noqa: PLC0415
+
+    built = serve.mcp_server(server.McpApp(None))  # type: ignore[arg-type]
+    assert sorted(built._request_handlers) == sorted(
+        server.McpApp(None).build()._request_handlers  # type: ignore[arg-type]
+    )

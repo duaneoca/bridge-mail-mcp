@@ -633,7 +633,41 @@ You tried to switch on `download_attachment`. It is reserved for a later release
 
 ## Remote access
 
-These appear in `logs/server.log` when the remote server refuses a request before it reaches any tool. The remote agent sees only that it isn't authorized. The token and its contents are never logged.
+These appear in `logs/server.log` when the remote server can't start, or refuses a request before it reaches any tool. The remote agent sees only that it isn't authorized, or an HTTP error. The token and its contents are never logged.
+
+### The remote server can't start: the settings file is missing (or invalid)
+
+The remote server reads `settings.json` before it starts, and won't start with a missing or broken file. Run `uv run bridge-mail-mcp settings show` to see what's wrong, fix it, and start the remote server again.
+
+### The remote server can't start: remote access isn't set up
+
+The settings have no `remote.public_url` or no `remote.issuer`. Set both as in [step 3 of remote access](remote.md#step-3-tell-bridge-mail-mcp-about-it), then start the remote server again.
+
+### The remote server can't start: port 8765 on 127.0.0.1 can't be used
+
+Another program is using that port, or another copy of the remote server is already running. Check with:
+
+```bash
+lsof -nP -iTCP:8765 -sTCP:LISTEN
+```
+
+Use your port number in place of 8765. If it's another program, choose another port, point your tunnel at it, and start the remote server again:
+
+```bash
+uv run bridge-mail-mcp settings remote port 8766
+```
+
+### Refused a request for another host name
+
+A request reached the remote server with a `Host` that is neither your public address's host nor `127.0.0.1:PORT`, so it got error 421. If your agent gets 421 through the tunnel, the tunnel is rewriting the host name: in Cloudflare Tunnel, leave **HTTP Host Header** empty in the public hostname's settings. If you changed `remote.public_url` while the remote server was running, restart it. Otherwise someone is probing the port, and nothing reached any tool.
+
+### Refused a request from another web origin
+
+A web page in a browser tried to call the remote server, and got error 403. bridge-mail-mcp allows no cross-site requests, so a web page can't use your token. Agents that run as programs don't send an origin and aren't affected.
+
+### A request body took longer than 10.0 seconds; dropped
+
+A client started a request and sent the rest too slowly, so it got error 408. A bad connection can cause this now and then. If it happens all the time, someone may be trying to tie up the server; it frees the connection each time.
 
 ### Refused a remote request
 

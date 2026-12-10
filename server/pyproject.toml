@@ -11,6 +11,8 @@ dependencies = [
     "jsonschema>=4.26.0",
     "mcp>=2.3.0",
     "pyjwt[crypto]>=2.15.1",
+    "starlette>=1.10.0",
+    "uvicorn>=0.56.0",
 ]
 
 [project.scripts]
