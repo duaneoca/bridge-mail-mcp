@@ -102,6 +102,16 @@ def plist_document() -> dict[str, object]:
 
 def register() -> Path:
     """Write the plist, replacing any earlier one. Doesn't load it."""
+    try:
+        return _write_plist()
+    except OSError as exc:
+        raise ServiceError(
+            f"The remote server couldn't be registered ({exc.strerror or type(exc).__name__}). "
+            f"Check that you can write to {plist_path().parent} and {paths.log_dir()}"
+        ) from exc
+
+
+def _write_plist() -> Path:
     paths.ensure_data_dir()
     folder = paths.log_dir()
     paths.ensure_private_dir(folder)
@@ -132,7 +142,9 @@ def registered_program() -> list[str] | None:
     except (OSError, plistlib.InvalidFileException, ValueError):
         return None
     arguments = document.get("ProgramArguments") if isinstance(document, dict) else None
-    if not isinstance(arguments, list) or not all(isinstance(a, str) for a in arguments):
+    if not isinstance(arguments, list) or not arguments:
+        return None
+    if not all(isinstance(a, str) for a in arguments):
         return None
     return arguments
 

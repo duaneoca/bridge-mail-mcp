@@ -650,6 +650,26 @@ macOS refused to load or unload the remote server. The line includes macOS's own
 - **Bootstrap failed: 5: Input/output error**: often a leftover registration. Run `uv run bridge-mail-mcp remote unregister`, then `remote register` and `remote start`.
 - **Domain does not support specified action**, or a failure only when you're connected over SSH: launchd starts per-user services only in a logged-in session. Run the command in Terminal on the Mac itself.
 
+### launchctl couldn't be run
+
+macOS's `/bin/launchctl` didn't start or didn't answer within 15 seconds. Try the command again. If it keeps happening, restart the Mac; launchd itself may be stuck.
+
+### bridge-mail-mcp couldn't find the absolute path of its own Python
+
+`remote register` records the Python that runs bridge-mail-mcp, and couldn't tell where it is. Run it the way the guide shows, from the server folder: `uv run bridge-mail-mcp remote register`.
+
+### The remote server couldn't be registered
+
+bridge-mail-mcp couldn't write its service file in `~/Library/LaunchAgents`, or its log file. The line names both folders. Check that they belong to you: `ls -ld ~/Library/LaunchAgents`. If the folder belongs to another user, fix it with `sudo chown "$USER" ~/Library/LaunchAgents`.
+
+### Remote access is on, but the remote server didn't start
+
+`remote start` turned remote access on, then macOS refused to start the server. The line above it says why; see [launchctl bootstrap failed](#launchctl-bootstrap-failed-or-kickstart-bootout-print). Fix that, then run `uv run bridge-mail-mcp remote start` again.
+
+### Remote access wasn't turned off in the settings
+
+`remote stop` stopped the server, but couldn't change the settings file, because it's missing or invalid. The server isn't running, so nothing is reachable remotely. Run `uv run bridge-mail-mcp settings show` to see what's wrong with the file.
+
 ### Server: not running
 
 `remote status` shows the server is registered but not running. The status line ends with the last exit status:

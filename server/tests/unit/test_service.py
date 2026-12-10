@@ -137,6 +137,8 @@ def test_registered_program_reads_back_or_is_none(home: Path) -> None:
     assert service.registered_program() is None
     service.plist_path().write_bytes(plistlib.dumps({"ProgramArguments": [1, 2]}))
     assert service.registered_program() is None
+    service.plist_path().write_bytes(plistlib.dumps({"ProgramArguments": []}))
+    assert service.registered_program() is None
 
 
 # launchctl.
@@ -257,7 +259,7 @@ def test_stop_turns_remote_off_then_unloads(home: Path) -> None:
     write(replace(REMOTE, enabled=True))
     service.register()
     fake = FakeLaunchctl(loaded=True)
-    assert "the remote server is stopped" in command("stop", fake)
+    assert "The remote server is stopped" in command("stop", fake)
     assert not load(paths.settings_path()).settings.remote.enabled  # type: ignore[union-attr]
     assert "wasn't running" in command("stop", fake)
 
@@ -369,3 +371,43 @@ def test_under_launchd_a_start_refusal_exits_0(
     monkeypatch.setattr("bridge_mail_mcp.logs.setup_logging", lambda: None)
     assert serve.main(service=True) == 0
     assert serve.main() == 2
+
+
+def test_stop_stops_the_server_even_with_broken_settings(home: Path) -> None:
+    service.register()
+    paths.settings_path().write_text("{")
+    fake = FakeLaunchctl(loaded=True)
+    out = io.StringIO()
+    with pytest.raises(cli.CommandError, match="wasn't turned off in the settings"):
+        cli._run_service(paths.settings_path(), "stop", out, fake)
+    assert not fake.loaded
+    assert "The remote server is stopped." in out.getvalue()
+
+
+def test_a_failed_start_says_remote_access_is_on(home: Path) -> None:
+    write()
+    service.register()
+    fake = FakeLaunchctl()
+    fake.fail = "bootstrap"
+    with pytest.raises(cli.CommandError, match="Remote access is on, but the remote server didn't"):
+        command("start", fake)
+
+
+def test_register_that_cant_write_names_the_folder(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def denied(*_args: object, **_kwargs: object) -> int:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(os, "open", denied)
+    with pytest.raises(service.ServiceError, match="LaunchAgents"):
+        service.register()
+
+
+def test_a_failed_bootout_is_a_refused_stop(home: Path) -> None:
+    write(replace(REMOTE, enabled=True))
+    service.register()
+    fake = FakeLaunchctl(loaded=True)
+    fake.fail = "bootout"
+    with pytest.raises(cli.CommandError, match="launchctl bootout failed"):
+        command("stop", fake)

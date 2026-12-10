@@ -439,15 +439,29 @@ def _run_service(path: Path, action: str, out: TextIO, run: service.Runner | Non
                 )
         elif action == "start":
             _edit(path, remote_switch(on=True))
-            service.load(launchctl)
+            try:
+                service.load(launchctl)
+            except service.ServiceError as exc:
+                raise CommandError(
+                    f"{exc}\nRemote access is on, but the remote server didn't start. "
+                    "Fix the problem above, then run bridge-mail-mcp remote start again."
+                ) from exc
             print("Remote access is on, and the remote server is starting.", file=out)
             print("Check it with: bridge-mail-mcp remote status", file=out)
         elif action == "stop":
-            _edit(path, remote_switch(on=False))
-            if service.unload(launchctl):
-                print("Remote access is off, and the remote server is stopped.", file=out)
-            else:
-                print("Remote access is off. The remote server wasn't running.", file=out)
+            # Stop the server first: a broken settings file mustn't keep it running.
+            stopped = service.unload(launchctl)
+            server = (
+                "The remote server is stopped." if stopped else "The remote server wasn't running."
+            )
+            try:
+                _edit(path, remote_switch(on=False))
+            except (CommandError, SettingsError) as exc:
+                print(server, file=out)
+                raise CommandError(
+                    f"{exc}\nRemote access wasn't turned off in the settings."
+                ) from exc
+            print(f"Remote access is off. {server}", file=out)
         else:
             return _service_status(path, out, launchctl)
     except service.ServiceError as exc:
