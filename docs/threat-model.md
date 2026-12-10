@@ -121,7 +121,7 @@ From 0.3.0, you can let an AI agent in the cloud reach your mail through a publi
 
 The identity provider (Auth0 in the guide) decides who gets a token. Anyone who can sign in as your user there, or who controls the provider, can get a token that bridge-mail-mcp accepts, up to your remote limit.
 
-- Turn on multi-factor authentication for your provider account and for the user you allow.
+- Turn on multi-factor authentication for your provider account and for the user you allow, if your plan includes it. Otherwise give both long, unique passwords.
 - Keep the allowed list to your own user's subject.
 - If you turn on dynamic client registration, anyone can register an application in your tenant. That doesn't get them a token for your user, but it's one more thing to watch in the provider's logs.
 - bridge-mail-mcp trusts the keys published at your issuer's address. Someone who controls that address, or your DNS for it, could sign tokens. Use your provider's own domain, not a custom one you don't fully control.
@@ -130,7 +130,7 @@ The identity provider (Auth0 in the guide) decides who gets a token. Anyone who 
 
 - **Cloudflare Tunnel** ends HTTPS at Cloudflare's edge. Cloudflare can read every request and response, including mail the agent reads and the tokens it sends. You're trusting Cloudflare with that.
 - **Tailscale Funnel** relays the encrypted connection, and HTTPS ends on your Mac. Tailscale can see that a connection happened, not what's in it.
-- Either provider can stop forwarding requests, or forward them somewhere else. That can deny you remote access, but it can't produce a valid token.
+- Either provider can stop forwarding requests, or forward them somewhere else, which can deny you remote access. Neither can make a new token. But Cloudflare sees the tokens it relays, so it, or anyone who broke into its edge, could reuse one until it expires, within your remote limit. Funnel never sees them.
 
 ### Stolen tokens
 

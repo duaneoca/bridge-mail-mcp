@@ -139,7 +139,7 @@ Follow `docs/remote.md` word for word, as a new user would, and fix the guide wh
 
 1. Auth0: every screen, field, and toggle named in the guide exists with that name. Record anything renamed or moved.
 2. Each tunnel in turn, Cloudflare Tunnel and Tailscale Funnel: `remote status` says running and listening; the public address with no token gives 401 with a `WWW-Authenticate` header naming the metadata; the metadata URL gives JSON with the issuer and `scopes_supported`. With the Cloudflare address rule on, a request from elsewhere gets Cloudflare's 403.
-3. MCP Inspector over HTTP: the sign-in completes, the tool list matches the remote limit, and `list_folders` and `search` work. The calls show in the app's Activity tab marked Remote, with the subject.
+3. MCP Inspector over HTTP, before adding the Cloudflare address rule (it blocks this Mac) or over Funnel: the sign-in completes, the tool list matches the remote limit, and `list_folders` and `search` work. The calls show in the app's Activity tab marked Remote, with the subject.
 4. One cloud agent (Claude custom connector): sign in, list folders, search. Leave it overnight with the Mac awake and check it still works the next day (refresh token).
 5. A token with a subject not on the list, an expired token, and a token for another audience are each refused with 401, counted on the app's Remote tab, and logged with a fixed reason, with no token text in `server.log` or `remote-stderr.log`.
 6. Remote limit: with `read_only`, `create_draft` from the cloud agent is refused with the remote limit's reason; `mark_as_read` too.

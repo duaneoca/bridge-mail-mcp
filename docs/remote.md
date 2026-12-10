@@ -87,7 +87,7 @@ Check the vendor's list now and then, and update the rule when it changes. If yo
    alias tailscale="/Applications/Tailscale.app/Contents/MacOS/Tailscale"
    ```
 
-   With the standalone version from Tailscale's site, open Tailscale's **Settings**, find **CLI integration**, and choose **Install Now** instead.
+   That lasts until you close the Terminal window. To keep it, add the same line to the file `~/.zshrc`. With the standalone version from Tailscale's site, open Tailscale's **Settings**, find **CLI integration**, and choose **Install Now** instead.
 
 3. Start the funnel in the background:
 
