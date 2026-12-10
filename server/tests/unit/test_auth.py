@@ -385,7 +385,8 @@ async def test_an_untrusted_key_set_gives_no_keys(setup: Setup, key_set: Any) ->
     ],
 )
 async def test_unusable_keys_are_skipped(setup: Setup, key_set: Any) -> None:
-    setup.provider.key_set = key_set
+    """Each set below has one good key, "other", so only the unusable ones are skipped."""
+    setup.provider.key_set = {"keys": [*key_set["keys"], public_jwk(EC_KEY, "other")]}
     assert await reason(setup, token()) == "unknown_key"
 
 
@@ -630,3 +631,78 @@ async def test_requests_waiting_on_a_fetch_share_it() -> None:
     assert all(key is not None for key in found)
     assert len(provider.requests) == 2  # one discovery, one key set
     await client.aclose()
+
+
+@pytest.mark.anyio
+async def test_a_set_with_no_usable_keys_keeps_the_old_ones() -> None:
+    provider = Provider()
+    clock = Clock()
+    client = fetch.new_client(httpx2.MockTransport(provider.handle))
+    cache = keys.ProviderKeys(ISSUER, client, monotonic=clock)
+    assert await cache.key("rsa") is not None
+    provider.key_set = {"keys": []}
+    clock.now += keys.KEYS_FRESH_FOR
+    assert await cache.key("rsa") is not None
+    assert len(provider.requests) == 4
+    await client.aclose()
+
+
+def test_key_ages_count_time_asleep() -> None:
+    """time.monotonic stops while a Mac sleeps; CLOCK_MONOTONIC doesn't."""
+    assert keys.ProviderKeys(ISSUER, fetch.new_client()).monotonic is keys.awake_or_asleep
+    assert keys.awake_or_asleep() == pytest.approx(time.clock_gettime(time.CLOCK_MONOTONIC), abs=1)
+
+
+@pytest.mark.anyio
+async def test_a_token_lasting_over_thirty_days_is_refused(setup: Setup) -> None:
+    far = int(time.time()) + 31 * 24 * 3600
+    assert await reason(setup, token(claims(exp=far))) == "invalid_claim"
+    assert await reason(setup, token(claims(exp=10**40))) == "invalid_claim"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ({"client_id": "app-1", "azp": "app-2"}, "app-1"),
+        ({"client_id": 7, "azp": "app-2"}, "app-2"),
+        ({"client_id": "bad\nid", "azp": None}, "unknown"),
+        ({"client_id": "x" * 256, "azp": None}, "unknown"),
+        ({"azp": None}, "unknown"),
+    ],
+)
+async def test_the_client_id_is_short_printable_text(
+    setup: Setup, given: dict[str, Any], expected: str
+) -> None:
+    access = await setup.verifier.verify_token(token(claims(**given)))
+    assert access is not None
+    assert access.client_id == expected
+
+
+@pytest.mark.anyio
+async def test_unreadable_settings_refuse(setup: Setup) -> None:
+    def unreadable() -> Remote | None:
+        raise OSError("disk")
+
+    setup.verifier.remote = unreadable
+    assert await reason(setup, token()) == "internal_error"
+
+
+@pytest.mark.anyio
+async def test_an_unexpected_fetch_failure_keeps_the_cache_working(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(*_args: Any) -> Any:
+        raise RuntimeError("odd")
+
+    monkeypatch.setattr(keys, "fetch_json", broken)
+    assert await reason(setup, token()) == "provider_unreachable"
+
+
+@pytest.mark.anyio
+async def test_closing_forgets_the_keys(setup: Setup) -> None:
+    assert await setup.verifier.verify_token(token()) is not None
+    await setup.verifier.close()
+    assert await setup.verifier.verify_token(token()) is not None  # a new client and fetch
+    assert len(setup.provider.requests) == 4
+    await setup.verifier.close()

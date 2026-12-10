@@ -10,6 +10,7 @@ its claims are never logged.
 
 import logging
 import re
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
@@ -35,6 +36,9 @@ REQUIRED_CLAIMS: Final = ("iss", "aud", "exp", "sub")
 REFUSED_HEADERS: Final = frozenset({"crit", "b64", "jku", "jwk", "x5u", "x5c"})
 MAX_SCOPES: Final = 64
 MAX_SCOPE_LENGTH: Final = 128
+MAX_CLIENT_ID: Final = 255
+# Auth0 allows access tokens to last at most 30 days; nothing longer is accepted.
+MAX_LIFETIME_SECONDS: Final = 30 * 24 * 3600
 _COMPACT_JWT: Final = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
 
 Reason = Literal[
@@ -191,14 +195,23 @@ async def check_token(
         or not isinstance(expires, int | float)
     ):
         raise Rejected("invalid_claim")
+    if expires > time.time() + MAX_LIFETIME_SECONDS:
+        raise Rejected("invalid_claim")
     if subject not in remote.allowed_subjects:
         raise Rejected("subject_not_allowed")
-    client_id = claims.get("client_id", claims.get("azp"))
+    client_id = next(
+        (
+            value
+            for value in (claims.get("client_id"), claims.get("azp"))
+            if isinstance(value, str) and 0 < len(value) <= MAX_CLIENT_ID and value.isprintable()
+        ),
+        "unknown",
+    )
     return VerifiedToken(
         subject=subject,
         scopes=scopes_of(claims),
         expires_at=int(expires),
-        client_id=client_id if isinstance(client_id, str) and client_id else "unknown",
+        client_id=client_id,
     )
 
 
@@ -229,8 +242,8 @@ class RemoteTokenVerifier:
 
     async def verify_token(self, token: str) -> AccessToken | None:
         """Never raises: the SDK turns an exception into a 500, not a 401."""
-        remote = self.remote()
         try:
+            remote = self.remote()
             verified = await check_token(token, remote, self._keys_for(remote))
         except Rejected as rejected:
             self._refused(rejected.reason)
@@ -257,3 +270,4 @@ class RemoteTokenVerifier:
         if self._client is not None:
             await self._client.aclose()
             self._client = None
+            self._keys = None

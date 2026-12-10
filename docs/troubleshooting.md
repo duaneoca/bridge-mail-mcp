@@ -651,7 +651,7 @@ The line ends with a reason. Find it here:
 | `unknown_key` | The token was signed with a key your provider doesn't publish | If it happens once after a provider key change, it fixes itself within a minute. Otherwise the token didn't come from your provider |
 | `bad_signature` | The token's signature doesn't match | The token was changed or forged. Nothing to fix on your side |
 | `algorithm`, `header`, `key_mismatch` | The token uses a signing method bridge-mail-mcp doesn't accept | Use RS256 (Auth0's default for APIs). Don't use HS256 |
-| `missing_claim`, `invalid_claim` | The token lacks something bridge-mail-mcp needs, such as an audience or a subject | For Auth0, make sure the agent asks for your API (step 2.3) |
+| `missing_claim`, `invalid_claim` | The token lacks something bridge-mail-mcp needs, such as an audience or a subject, or lasts more than 30 days | For Auth0, make sure the agent asks for your API (step 2.3) |
 | `malformed`, `too_large` | What was sent isn't a token bridge-mail-mcp can read | Usually a misbehaving client or someone probing your address. Nothing to fix on your side |
 | `internal_error` | Checking the token failed in a way bridge-mail-mcp didn't expect. The request was refused | Look for "Checking a remote token failed unexpectedly" just before it in `server.log`, and report it as a bug with that line |
 
@@ -668,7 +668,7 @@ bridge-mail-mcp reads your provider's discovery document and keys over HTTPS. Th
 - **the key set contains a private or symmetric key**: the provider published a key it shouldn't have. bridge-mail-mcp won't use any of its keys. Contact the provider.
 - Anything else: the provider's answer wasn't usable. Try again later.
 
-Keys that were already fetched keep working for up to a day while the provider is unreachable.
+Keys that were already fetched keep working for up to four hours while the provider is unreachable.
 
 ## Your AI app
 
