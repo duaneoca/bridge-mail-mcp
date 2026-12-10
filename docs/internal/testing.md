@@ -132,3 +132,17 @@ Run before every release, with the owner present.
 14. Menu bar app: block a folder, and a move into it shows as a highlighted refusal in Activity with its reason. Adding `trash` or the same folder in other capitals is refused with its message.
 15. Menu bar app: edit `settings.json` by hand into an invalid file. The icon turns red, Permissions shows the problem and the commands, and Pause shows the Terminal command. While that alert is open, the menu's Pause can still be chosen.
 16. Menu bar app: Open at Login on, log out and in, the app starts; off again.
+
+### Remote access (from 0.3.0)
+
+Follow `docs/remote.md` word for word, as a new user would, and fix the guide wherever it differs from what you see. Use the read-only profile against the real mailbox; anything that writes goes to GreenMail.
+
+1. Auth0: every screen, field, and toggle named in the guide exists with that name. Record anything renamed or moved.
+2. Each tunnel in turn, Cloudflare Tunnel and Tailscale Funnel: `remote status` says running and listening; the public address with no token gives 401 with a `WWW-Authenticate` header naming the metadata; the metadata URL gives JSON with the issuer and `scopes_supported`. With the Cloudflare address rule on, a request from elsewhere gets Cloudflare's 403.
+3. MCP Inspector over HTTP, before adding the Cloudflare address rule (it blocks this Mac) or over Funnel: the sign-in completes, the tool list matches the remote limit, and `list_folders` and `search` work. The calls show in the app's Activity tab marked Remote, with the subject.
+4. One cloud agent (Claude custom connector): sign in, list folders, search. Leave it overnight with the Mac awake and check it still works the next day (refresh token).
+5. A token with a subject not on the list, an expired token, and a token for another audience are each refused with 401, counted on the app's Remote tab, and logged with a fixed reason, with no token text in `server.log` or `remote-stderr.log`.
+6. Remote limit: with `read_only`, `create_draft` from the cloud agent is refused with the remote limit's reason; `mark_as_read` too.
+7. App switch: off, and the next remote call refuses at once, the agent is unloaded, and after logging out and in it stays off. On again, and it works within 20 seconds. `remote stop` and `remote start` do the same.
+8. Remove the subject while a request is open: the request ends within 5 seconds and the next call is refused.
+9. Log out and in with remote access on: the remote server starts by itself, and the Remote line turns green.

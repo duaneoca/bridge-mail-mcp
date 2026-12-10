@@ -24,6 +24,7 @@ A PR touching any of these needs the security review:
 - `server/tests/security/` (weakening a security test is a security change)
 - From M3: everything under `server/src/bridge_mail_mcp/http/` and `server/src/bridge_mail_mcp/auth/`, and `server/src/bridge_mail_mcp/service.py` (it writes a LaunchAgent and runs launchctl)
 - From M2: any Swift code that parses or writes `settings.json`, reads `activity.db`, writes the Keychain, or edits MCP client configs, and `shared/settings-vectors/` (weakening a vector is a security change)
+- From M3: `app/Sources/BridgeMailCore/Remote/` and `UserHome.swift` (they run launchctl and pick the paths it gets), and `AppModel.swift` (the switch's order of steps)
 - `app/project.yml` and `app/Config/` (code signing, hardened runtime, entitlements, and the build settings every user's build gets)
 - `scripts/` (release signing and notarization decide what users run)
 - `.github/workflows/` and dependency changes in `server/pyproject.toml` or `server/uv.lock`, including Dependabot PRs
