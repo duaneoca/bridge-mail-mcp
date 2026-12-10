@@ -31,6 +31,7 @@ _RULES = [
     ("control character", "control_character"),
     ("should be an https:// address", "url"),
     ("because the file has a remote section", "version"),
+    ("can't be true until", "incomplete"),
     ("should be ", "type"),
 ]
 

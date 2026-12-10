@@ -7,7 +7,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Added
 
 - The plan for remote access in 0.3.0: a draft guide, [docs/remote.md](docs/remote.md), and the `remote` settings in [docs/configuration.md](docs/configuration.md#remote). Remote access itself isn't built yet.
-- A `remote` section in `settings.json` and the `settings remote` commands to fill it in: `url`, `issuer`, `allow-subject`, `disallow-subject`, `max-profile`, `port`, `on`, and `off`. `on` refuses until the address, issuer, and a subject are set. Nothing uses these settings until the remote server arrives later in 0.3.0. See [configuration](docs/configuration.md#remote).
+- A `remote` section in `settings.json` and the `settings remote` commands to fill it in: `url`, `issuer`, `allow-subject`, `disallow-subject`, `max-profile`, `port`, `on`, and `off`. Addresses must be `https://` with a lower-case host name, in one spelling only, because the server will compare them exactly. `on` refuses until the address, issuer, and a subject are set, and a file with remote access switched on but incomplete is invalid. Subjects with a space at either end are refused, and the last subject can't be removed while remote access is on. `pause` on a broken file now says it switched remote access off. Nothing uses these settings until the remote server arrives later in 0.3.0. See [configuration](docs/configuration.md#remote).
 
 ### Changed
 

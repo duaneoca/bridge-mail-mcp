@@ -167,7 +167,11 @@ def _show(loaded: LoadedSettings, path: Path, out: TextIO) -> None:
     if remote is None or not remote.enabled:
         print("Remote access: off.", file=out)
     else:
-        print(f"Remote access: on, at most {remote.max_profile}.", file=out)
+        print(
+            f"Remote access: on. Remote callers can do at most what {remote.max_profile} "
+            f"allows, and never more than the profile above.",
+            file=out,
+        )
     print(json.dumps(to_document(loaded.settings), indent=2), file=out)
 
 
@@ -265,6 +269,12 @@ def _port_change(value: int) -> Callable[[Settings], Settings]:
 
 
 def _allow_subject(subject: str) -> Callable[[Settings], Settings]:
+    if subject != subject.strip():
+        raise CommandError(
+            "That subject starts or ends with a space, so it could never match a token, "
+            "and nothing was changed. Copy it again without the spaces."
+        )
+
     def change(settings: Settings) -> Settings:
         remote = _remote_of(settings)
         if subject in remote.allowed_subjects:
@@ -281,6 +291,11 @@ def _disallow_subject(subject: str) -> Callable[[Settings], Settings]:
         if settings.remote is None:
             return settings
         kept = tuple(name for name in settings.remote.allowed_subjects if name != subject)
+        if settings.remote.enabled and not kept and settings.remote.allowed_subjects:
+            raise CommandError(
+                "That's the last allowed subject, and remote access is on, so nothing was "
+                "changed. Turn remote access off first: bridge-mail-mcp settings remote off"
+            )
         return replace(settings, remote=replace(settings.remote, allowed_subjects=kept))
 
     return change
@@ -290,9 +305,18 @@ def _run_remote_settings(path: Path, args: argparse.Namespace, out: TextIO) -> N
     action = args.remote_action
     value: Any = getattr(args, "value", None)
     if action in ("on", "off"):
-        _edit(path, remote_switch(action == "on"))
+        updated = _edit(path, remote_switch(action == "on"))
         if action == "on":
-            print("Remote access is on. Remote calls are allowed by your settings.", file=out)
+            ceiling = _remote_of(updated).max_profile
+            print(
+                f"Remote access is on. Remote callers can do at most what {ceiling} allows, "
+                f"and never more than your profile ({updated.profile}).",
+                file=out,
+            )
+            if updated.kill_switch:
+                print(
+                    "bridge-mail-mcp is paused, so every call refuses until you resume.", file=out
+                )
         else:
             print("Remote access is off. Every remote call now refuses.", file=out)
         return
@@ -359,8 +383,9 @@ def _pause(path: Path, out: TextIO) -> None:
                 )
             print(
                 "Everything else was reset to the defaults: read-only profile, no tool "
-                "switches, no blocked folders, subjects off. To restore them, copy them "
-                "from the saved copy or set them again with bridge-mail-mcp settings.",
+                "switches, no blocked folders, subjects off, remote access off. To restore "
+                "them, copy them from the saved copy or set them again with "
+                "bridge-mail-mcp settings.",
                 file=out,
             )
         _save(path, replace(loaded.settings, kill_switch=True, locked=None))

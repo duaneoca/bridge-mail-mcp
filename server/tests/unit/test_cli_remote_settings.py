@@ -129,10 +129,11 @@ def test_on_and_off() -> None:
         run("settings", "remote", *argv)
     code, out = run("settings", "remote", "on")
     assert code == EXIT_OK
-    assert "Remote access is on" in out
+    assert "at most what read_only allows, and never more than your profile (read_only)" in out
+    assert "paused" not in out
     assert remote().enabled is True
     code, out = run("settings", "show")
-    assert "Remote access: on, at most read_only." in out
+    assert "Remote access: on. Remote callers can do at most what read_only allows" in out
     code, out = run("settings", "remote", "off")
     assert code == EXIT_OK
     assert "Every remote call now refuses" in out
@@ -159,6 +160,11 @@ def test_off_without_a_remote_section_changes_nothing() -> None:
         "https://mäil.example.com/",
         "https://mail.example.com/mcp\n",
         "",
+        "https://Mail.example.com/mcp",
+        "https://127.0.0.1/mcp",
+        "https://localhost/mcp",
+        "https://mail.example.com:443/mcp",
+        "https://mail.example.com/a/../mcp",
     ],
 )
 @pytest.mark.parametrize("setting", ["url", "issuer"])
@@ -248,3 +254,53 @@ def test_pause_drops_remote_from_an_invalid_file(data_home: object) -> None:
     assert loaded.problem is None
     assert loaded.settings.remote is None
     assert saved_document()["schema_version"] == SCHEMA_VERSION
+
+
+def ready() -> None:
+    for argv in (("url", URL), ("issuer", ISSUER), ("allow-subject", "auth0|1")):
+        assert run("settings", "remote", *argv)[0] == EXIT_OK
+
+
+@pytest.mark.usefixtures("settings_file")
+def test_on_while_paused_says_so() -> None:
+    ready()
+    assert run("pause")[0] == EXIT_OK
+    code, out = run("settings", "remote", "on")
+    assert code == EXIT_OK
+    assert "paused, so every call refuses until you resume" in out
+
+
+@pytest.mark.usefixtures("settings_file")
+@pytest.mark.parametrize("subject", [" auth0|1", "auth0|1 ", "auth0|1\u00a0"])
+def test_subjects_with_edge_spaces_are_refused(
+    subject: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run("settings", "remote", "allow-subject", subject)[0] == EXIT_REFUSED
+    assert "starts or ends with a space" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("settings_file")
+def test_the_last_subject_stays_while_remote_is_on(capsys: pytest.CaptureFixture[str]) -> None:
+    ready()
+    run("settings", "remote", "on")
+    assert run("settings", "remote", "disallow-subject", "auth0|1")[0] == EXIT_REFUSED
+    assert "Turn remote access off first" in capsys.readouterr().err
+    assert remote().allowed_subjects == ("auth0|1",)
+    run("settings", "remote", "off")
+    assert run("settings", "remote", "disallow-subject", "auth0|1")[0] == EXIT_OK
+    assert remote().allowed_subjects == ()
+
+
+def test_a_file_switched_on_but_incomplete_locks(data_home: object) -> None:
+    del data_home
+    path = paths.settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        '{"schema_version": 2, "kill_switch": false, "profile": "read_only", '
+        '"remote": {"enabled": true}}',
+        encoding="utf-8",
+    )
+    loaded = load(path)
+    assert loaded.settings.locked == "invalid"
+    assert loaded.problem is not None
+    assert "remote.enabled: can't be true until" in loaded.problem

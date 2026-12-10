@@ -198,10 +198,11 @@ Settings file is invalid, so every tool refuses until it's fixed.
 - If you edited the file by hand, open it in a plain text editor and look for curly quotes, a missing or extra comma, a number written with quotes or a decimal point, or a misspelled setting name. See [configuration](configuration.md).
 - If the problem is in the `account` section, run `uv run bridge-mail-mcp setup` again to rewrite it.
 - If it says `remote.public_url` or `remote.issuer` should be an `https://` address, the address must start with `https://` and can't contain a user name, `?`, `#`, spaces, or letters outside A to Z. Copy it again from your tunnel or identity provider. See [remote access](remote.md).
+- If it says `remote.enabled` can't be true until the other remote settings are set, either set them (see [remote access](remote.md)) or change `"enabled": true` to `false`.
 - If it says `schema_version` should be 2 because the file has a remote section, change `"schema_version": 1` to `"schema_version": 2`. The `settings remote` commands do this for you.
 - If it says the file has a `\u` escape for half of a character pair, search the file for `\ud8`, `\ud9`, `\uda`, `\udb`, `\udc`, `\udd`, `\ude`, and `\udf`. Each one must be part of a pair (such as `\ud83d\udceb`, one emoji). Delete any that stands alone, or type the character itself instead of the escape.
 - The `settings` commands can't repair a broken file. They refuse to change it, so they can't make it worse.
-- To start over from a clean file, run `uv run bridge-mail-mcp pause`. It saves a copy of the broken file and writes a new, paused, read-only file that keeps a correct `account` section. Everything else goes back to the defaults, including blocked folders, and `pause` lists what it reset. Copy back what you want from the saved copy or set it again with the `settings` commands, then run `uv run bridge-mail-mcp resume`.
+- To start over from a clean file, run `uv run bridge-mail-mcp pause`. It saves a copy of the broken file and writes a new, paused, read-only file that keeps a correct `account` section. Everything else goes back to the defaults, including blocked folders and remote access (switched off and its settings removed), and `pause` lists what it reset. Copy back what you want from the saved copy or set it again with the `settings` commands, then run `uv run bridge-mail-mcp resume`.
 
 ### bridge-mail-mcp isn't set up yet
 
@@ -249,13 +250,21 @@ The same as above, but bridge-mail-mcp couldn't even open the settings folder to
 
 You named a tool that `settings tool` can't switch. The tools you can switch are `create_draft`, `move_message`, and `set_flags`.
 
-### Remote access wasn't turned on, because a setting isn't set yet
+### Remote access wasn't turned on, because remote.public_url, remote.issuer, remote.allowed_subjects isn't set yet
 
-`settings remote on` (and later the app's **Remote access** switch) needs the public address, the issuer, and at least one allowed subject first. The message names what's missing. Set each one as [remote access step 3](remote.md#step-3-tell-bridge-mail-mcp-about-it) shows, then try again.
+The message lists only what's missing, so you may see one or two of these names. `settings remote on` (and later the app's **Remote access** switch) needs the public address, the issuer, and at least one allowed subject first. Set each one as [remote access step 3](remote.md#step-3-tell-bridge-mail-mcp-about-it) shows, then try again.
 
 ### That isn't a usable address, so nothing was changed
 
-The address given to `settings remote url` or `settings remote issuer` must start with `https://` and can't contain a user name, `?`, `#`, spaces, or letters outside A to Z. Copy the address again from your tunnel (for `url`) or your identity provider (for `issuer`), and put it in single quotes if it has unusual characters.
+The address given to `settings remote url` or `settings remote issuer` must start with `https://`, use a lower-case host name (not an IP address or `localhost`), and can't contain a user name, `?`, `#`, spaces, letters outside A to Z, `:443`, or `.` and `..` in the path. The full rule is under [`remote`](configuration.md#remote). Copy the address again from your tunnel (for `url`) or your identity provider (for `issuer`), and put it in single quotes if it has unusual characters.
+
+### That subject starts or ends with a space
+
+A subject with a space at either end can never match a token, so it isn't saved. Copy the subject again from your identity provider, without spaces. For Auth0 it's the **user_id**, such as `auth0|65f1...`, and goes in single quotes.
+
+### That's the last allowed subject, and remote access is on
+
+Removing it would leave remote access on with nobody allowed in. Run `uv run bridge-mail-mcp settings remote off` first, then remove the subject.
 
 ### The port must be from 1024 to 65535, so nothing was changed
 

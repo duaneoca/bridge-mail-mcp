@@ -38,6 +38,7 @@ enum SettingsRule: String, Sendable {
     case controlCharacter = "control_character"
     case url
     case version
+    case incomplete
 }
 
 /// A valid JSON document that breaks a settings rule.
@@ -153,8 +154,8 @@ enum SettingsRules {
     }
 
     static let urlProblem =
-        "should be an https:// address with no user name, ? or #, "
-        + "and only letters, digits, and URL punctuation"
+        "should be an https:// address with a lower-case host name, no user name, ? or #, "
+        + "and only letters, digits, and URL punctuation. See docs/configuration.md"
 
     /// The checks the schema can't express for `remote`, in the server's order:
     /// both addresses, then each subject with a control character.
@@ -180,38 +181,94 @@ enum SettingsRules {
                 }
             }
         }
+        let enabled = remote["enabled"].map { SettingsRules.equal($0, .bool(true)) } ?? false
+        var hasSubjects = false
+        if case .array(let subjects) = remote["allowed_subjects"] {
+            hasSubjects = !subjects.isEmpty
+        }
+        if enabled, remote["public_url"] == nil || remote["issuer"] == nil || !hasSubjects {
+            problems.append(
+                SchemaProblem(
+                    path: [.key("remote"), .key("enabled")], rule: .incomplete,
+                    text:
+                        "can't be true until remote.public_url, remote.issuer, "
+                        + "and remote.allowed_subjects are set"))
+        }
         return problems
     }
 
     /// The rule for `remote.public_url` and `remote.issuer`, the same as the
-    /// server's `is_https_url`: `https://`, a host of ASCII letters, digits, dots,
-    /// and dashes starting with a letter or digit, an optional port from 1 to
-    /// 65535 written with 1 to 5 digits, and an optional path starting with `/`
-    /// of URL path characters. Nothing else: no user name, query, or fragment.
+    /// server's `is_https_url`: `https://`, a lower-case host name (two or more
+    /// labels of 1 to 63 of `a-z 0-9 -`, none starting or ending with `-`, the
+    /// last starting with a letter, so never an IP address), an optional port
+    /// from 1 to 65535 with no leading zero and never 443, and an optional path
+    /// starting with `/` of URL path characters, with no `//`, no `.` or `..`
+    /// segment, and every `%` followed by two hex digits other than `2e`.
     static func isHTTPSURL(_ codePoints: [UInt32]) -> Bool {
         let scheme = Array("https://".unicodeScalars.map(\.value))
         guard codePoints.starts(with: scheme) else { return false }
-        var rest = codePoints.dropFirst(scheme.count)
-        func isAlphanumeric(_ value: UInt32) -> Bool {
-            (0x41...0x5A).contains(value) || (0x61...0x7A).contains(value)
-                || (0x30...0x39).contains(value)
+        let rest = Array(codePoints.dropFirst(scheme.count))
+        let slash: UInt32 = 0x2F
+        let authorityEnd = rest.firstIndex(of: slash) ?? rest.endIndex
+        let authority = Array(rest[..<authorityEnd])
+        let path = Array(rest[authorityEnd...])
+        let colon: UInt32 = 0x3A
+        let hostEnd = authority.firstIndex(of: colon) ?? authority.endIndex
+        guard isURLHost(Array(authority[..<hostEnd])) else { return false }
+        if hostEnd < authority.endIndex,
+            !isURLPort(Array(authority[authority.index(after: hostEnd)...]))
+        {
+            return false
         }
-        guard let first = rest.first, isAlphanumeric(first) else { return false }
-        while let next = rest.first, isAlphanumeric(next) || next == 0x2E || next == 0x2D {
-            rest.removeFirst()
+        return path.isEmpty || isURLPath(path)
+    }
+
+    private static func isLowerOrDigit(_ value: UInt32) -> Bool {
+        (0x61...0x7A).contains(value) || (0x30...0x39).contains(value)
+    }
+
+    private static func isURLHost(_ host: [UInt32]) -> Bool {
+        let labels = host.split(separator: 0x2E, omittingEmptySubsequences: false)
+        guard labels.count >= 2 else { return false }
+        for label in labels {
+            guard (1...63).contains(label.count),
+                label.allSatisfy({ isLowerOrDigit($0) || $0 == 0x2D }),
+                label.first != 0x2D, label.last != 0x2D
+            else { return false }
         }
-        if rest.first == 0x3A {  // ":" and a port
-            rest.removeFirst()
-            let digits = rest.prefix { (0x30...0x39).contains($0) }
-            guard (1...5).contains(digits.count) else { return false }
-            let port = digits.reduce(0) { $0 * 10 + Int($1 - 0x30) }
-            guard (1...65535).contains(port) else { return false }
-            rest.removeFirst(digits.count)
+        guard let first = labels.last?.first else { return false }
+        return (0x61...0x7A).contains(first)
+    }
+
+    private static func isURLPort(_ port: [UInt32]) -> Bool {
+        guard (1...5).contains(port.count), port.allSatisfy({ (0x30...0x39).contains($0) }),
+            port.first != 0x30
+        else { return false }
+        let value = port.reduce(0) { $0 * 10 + Int($1 - 0x30) }
+        return (1...65535).contains(value) && value != 443
+    }
+
+    private static func isURLPath(_ path: [UInt32]) -> Bool {
+        let allowed = Set(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~!$&'()*+,;=:@%/-"
+                .unicodeScalars.map(\.value))
+        let hex = Set("0123456789abcdefABCDEF".unicodeScalars.map(\.value))
+        guard path.allSatisfy({ allowed.contains($0) }) else { return false }
+        for index in path.indices.dropLast() where path[index] == 0x2F && path[index + 1] == 0x2F {
+            return false
         }
-        guard let slash = rest.first else { return true }
-        guard slash == 0x2F else { return false }
-        let pathPunctuation: Set<UInt32> = Set("._~!$&'()*+,;=:@%/-".unicodeScalars.map(\.value))
-        return rest.allSatisfy { isAlphanumeric($0) || pathPunctuation.contains($0) }
+        for index in path.indices where path[index] == 0x25 {
+            guard index + 2 < path.count, hex.contains(path[index + 1]),
+                hex.contains(path[index + 2])
+            else { return false }
+            let escaped = [path[index + 1] | 0x20, path[index + 2] | 0x20]
+            if escaped == [0x32, 0x65] { return false }  // %2e, an escaped dot
+        }
+        let dot: [UInt32] = [0x2E]
+        let dots: [UInt32] = [0x2E, 0x2E]
+        return path.split(separator: 0x2F, omittingEmptySubsequences: false).allSatisfy {
+            Array($0) != dot && Array($0) != dots
+        }
     }
 
     /// Checks the schema can't express exactly: control characters in

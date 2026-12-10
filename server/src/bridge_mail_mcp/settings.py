@@ -54,15 +54,19 @@ _MAX_PROBLEM_CHARS: Final = 200
 RESERVED_TOOLS: Final = frozenset({"download_attachment"})
 _KEYCHAIN_SERVICE: Final = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 _CONTROL_CHARACTER: Final = re.compile(r"[\x00-\x1f\x7f]")
-# remote.public_url and remote.issuer: https, a host of ASCII letters, digits,
-# dots, and dashes starting with a letter or digit, an optional port, and an
-# optional path of URL path characters. No user name (there's no @ before the
-# path), no query, no fragment, nothing outside ASCII. fullmatch, so a trailing
-# line break can't slip through. The Swift app checks the same rule by hand.
-_HTTPS_URL: Final = re.compile(
-    r"https://[A-Za-z0-9][A-Za-z0-9.-]*(?::([0-9]{1,5}))?(?:/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*)?"
+# remote.public_url and remote.issuer are compared exactly, as text, with the
+# token's audience and issuer and the Host header, so the rule only accepts
+# one spelling of each address. See is_https_url. The Swift app checks the
+# same rule code point by code point.
+_URL_HOST_CHARACTERS: Final = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-")
+_URL_PATH_CHARACTERS: Final = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~!$&'()*+,;=:@%/-"
 )
+_HEX_DIGITS: Final = frozenset("0123456789abcdefABCDEF")
 _MAX_URL_PORT: Final = 65535
+_DEFAULT_HTTPS_PORT: Final = 443
+_MAX_LABEL: Final = 63
+_MAX_PORT_DIGITS: Final = 5
 # JSON can spell half of a UTF-16 pair as an escape such as \ud800. Python
 # keeps it as a lone surrogate, which isn't a real character: it can't be
 # encoded as UTF-8, and the Swift app can't hold it. Treated like bytes that
@@ -248,18 +252,68 @@ def _shorten(message: str) -> str:
     return message
 
 
-def is_https_url(text: str) -> bool:
-    """Whether `text` meets the rule for remote.public_url and remote.issuer."""
-    match = _HTTPS_URL.fullmatch(text)
-    if match is None:
+def _is_url_host(host: str) -> bool:
+    """A lower-case DNS name: two or more labels, never an IP address."""
+    labels = host.split(".")
+    if len(labels) < 2:  # noqa: PLR2004 - a name with at least one dot
         return False
-    port = match.group(1)
-    return port is None or 1 <= int(port) <= _MAX_URL_PORT
+    for label in labels:
+        if not 1 <= len(label) <= _MAX_LABEL or not set(label) <= _URL_HOST_CHARACTERS:
+            return False
+        if label[0] == "-" or label[-1] == "-":
+            return False
+    # Every top-level domain starts with a letter. This refuses 127.0.0.1,
+    # 2130706433, and 0x7f.1, which resolvers read as addresses.
+    return labels[-1][0].isalpha()
+
+
+def _is_url_port(port: str) -> bool:
+    """1 to 65535 without leading zeros, and never 443, which is the default."""
+    if not 1 <= len(port) <= _MAX_PORT_DIGITS or not port.isascii() or not port.isdigit():
+        return False
+    if port[0] == "0":
+        return False
+    return 1 <= int(port) <= _MAX_URL_PORT and int(port) != _DEFAULT_HTTPS_PORT
+
+
+def _is_url_path(path: str) -> bool:
+    """A path in one spelling only: no dot segments, no //, only valid escapes."""
+    if not set(path) <= _URL_PATH_CHARACTERS or "//" in path:
+        return False
+    for index, char in enumerate(path):
+        if char == "%":
+            escape = path[index + 1 : index + 3]
+            if len(escape) != 2 or not set(escape) <= _HEX_DIGITS:  # noqa: PLR2004
+                return False
+            if escape.lower() == "2e":  # an escaped dot could make a dot segment
+                return False
+    return all(segment not in (".", "..") for segment in path.split("/"))
+
+
+def is_https_url(text: str) -> bool:
+    """Whether `text` meets the rule for remote.public_url and remote.issuer.
+
+    `https://`, a lower-case host name (not an IP address), an optional port
+    other than 443, and an optional path. No user name, query, or fragment,
+    and nothing outside ASCII. See shared/settings-vectors/README.md.
+    """
+    scheme = "https://"
+    if not text.startswith(scheme):
+        return False
+    rest = text[len(scheme) :]
+    authority, slash, path = rest.partition("/")
+    host, colon, port = authority.partition(":")
+    if not _is_url_host(host) or (colon and not _is_url_port(port)):
+        return False
+    return not slash or _is_url_path(slash + path)
 
 
 _URL_PROBLEM: Final = (
-    "should be an https:// address with no user name, ? or #, "
-    "and only letters, digits, and URL punctuation"
+    "should be an https:// address with a lower-case host name, no user name, ? or #, "
+    "and only letters, digits, and URL punctuation. See docs/configuration.md"
+)
+_INCOMPLETE_PROBLEM: Final = (
+    "can't be true until remote.public_url, remote.issuer, and remote.allowed_subjects are set"
 )
 
 
@@ -275,6 +329,11 @@ def _remote_text_problems(remote: Mapping[str, Any]) -> list[str]:
         for index, subject in enumerate(remote.get("allowed_subjects", []))
         if _CONTROL_CHARACTER.search(subject)
     )
+    incomplete = (
+        "public_url" not in remote or "issuer" not in remote or not remote.get("allowed_subjects")
+    )
+    if remote.get("enabled") is True and incomplete:
+        problems.append(f"remote.enabled: {_INCOMPLETE_PROBLEM}")
     return problems
 
 

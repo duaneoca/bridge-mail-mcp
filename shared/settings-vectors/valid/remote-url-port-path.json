@@ -3,7 +3,7 @@
   "kill_switch": false,
   "profile": "read_only",
   "remote": {
-    "public_url": "https://Host-1.example.net:65535/a/b_c~d.e%20f!$&'()*+,;=:@-",
+    "public_url": "https://host-1.example.net:65535/a/b_c~d.e%20f!$&'()*+,;=:@-",
     "issuer": "https://idp.example.com"
   }
 }
