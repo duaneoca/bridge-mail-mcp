@@ -16,6 +16,9 @@ final class FakeLaunchctl: @unchecked Sendable {
     var lingers = 0
     /// Throw instead of running, as when launchctl can't be started.
     var cannotRun = false
+    /// Called at bootout, to see what the settings said then.
+    var onBootout: (@Sendable () -> Bool?)?
+    private(set) var enabledAtBootout: Bool?
 
     init(loaded: Bool = false, running: Bool = false) {
         self.loaded = loaded
@@ -51,6 +54,7 @@ final class FakeLaunchctl: @unchecked Sendable {
                     text: "gui/501/x = {\n\t\tstate = active\n\tstate = \(state)\n\(pid)"
                         + "\tlast exit code = 0\n\t\tpid = 9\n}\n")
             case "bootout":
+                if let onBootout { enabledAtBootout = onBootout() }
                 guard loaded else { return RemoteService.Output(status: 3, text: "") }
                 loaded = false
                 running = false
@@ -263,7 +267,8 @@ struct RemoteStatusTests {
         #expect(Self.line([], Self.remote(enabled: false)) == StatusLine(.remote, .unknown, "Off"))
         #expect(
             Self.line([Self.beat()], Self.remote(enabled: false))
-                == StatusLine(.remote, .unknown, "Off"))
+                == StatusLine(
+                    .remote, .notice, "Remote access is off, but a remote server is still running"))
         #expect(
             Self.line([Self.beat()], Self.remote(enabled: true))
                 == StatusLine(.remote, .good, "On, and the remote server is running"))
@@ -286,17 +291,46 @@ struct RemoteStatusTests {
         let status = StatusModel.evaluate(
             feed: StatusModelTests.feed([Self.beat()]), settings: Self.remote(enabled: true),
             now: Self.now)
+        // Remote-only use is normal: grey, so the icon stays green.
         #expect(
             status.lines.first
-                == StatusLine(.aiApp, .problem, "No AI app is running bridge-mail-mcp"))
-        #expect(
-            status.lines.contains(
-                StatusLine(.remote, .good, "On, and the remote server is running")))
+                == StatusLine(.aiApp, .unknown, "No AI app on this Mac is running bridge-mail-mcp"))
+        #expect(status.level < .problem)
         let both = StatusModel.evaluate(
             feed: StatusModelTests.feed([Self.beat(), Self.beat(transport: "stdio")]),
             settings: Self.remote(enabled: true), now: Self.now)
         #expect(
             both.lines.first == StatusLine(.aiApp, .good, "An AI app is running bridge-mail-mcp"))
+        // Only stdio servers are AI apps: an unknown transport isn't one.
+        let odd = StatusModel.evaluate(
+            feed: StatusModelTests.feed([Self.beat(transport: "")]),
+            settings: Self.remote(enabled: true), now: Self.now)
+        #expect(odd.lines.first?.level == .problem)
+    }
+
+    @Test func aServerStillRunningWhileOffIsShown() {
+        let notice = StatusLine(
+            .remote, .notice, "Remote access is off, but a remote server is still running")
+        // Unusable settings, or no remote section at all.
+        #expect(Self.line([Self.beat()], .missing) == notice)
+        #expect(Self.line([Self.beat()], StatusModelTests.organize) == notice)
+        // Not while the app's own stop lets the last heartbeat age out.
+        let stopped = RemoteStatus.line(
+            feed: StatusModelTests.feed([Self.beat()]), settings: Self.remote(enabled: false),
+            startedAt: nil, stoppedAt: Self.now.addingTimeInterval(-5), now: Self.now)
+        #expect(stopped == StatusLine(.remote, .unknown, "Off"))
+        let later = RemoteStatus.line(
+            feed: StatusModelTests.feed([Self.beat()]), settings: Self.remote(enabled: false),
+            startedAt: nil, stoppedAt: Self.now.addingTimeInterval(-60), now: Self.now)
+        #expect(later == notice)
+    }
+
+    @Test func anUnreadableLogIsntANotRunningServer() {
+        let feed = StatusModelTests.feed([], problem: ActivityProblem(.newerFormat))
+        let line = RemoteStatus.line(
+            feed: feed, settings: Self.remote(enabled: true), startedAt: nil, now: Self.now)
+        #expect(line?.level == .notice)
+        #expect(line?.text.hasPrefix("Remote access is on. The app can't tell") == true)
     }
 
     @Test func aProblemTurnsTheIconRed() {
@@ -408,6 +442,16 @@ struct LastRemoteCallTests {
             return
         }
         #expect(found.lastRemoteCall?.id == 1)
+        // One row the call checks refuse can't stand in for the real one.
+        try log.exec(
+            "INSERT INTO calls (id, started_at, transport, caller, tool, allowed, is_write, outcome) "
+                + "VALUES (\(ActivityReader.maxCallID + 1), '2026-12-07T14:00:00.000Z', 'http', 'x', "
+                + "'search', 1, 0, 'ok')")
+        guard case .snapshot(let again) = log.reader.read(request) else {
+            Issue.record("expected a snapshot")
+            return
+        }
+        #expect(again.lastRemoteCall?.id == 1)
         #expect(found.lastRemoteCall?.caller == "auth0|1")
         #expect(found.lastRemoteCall?.isRemote == true)
         // Not asked for, not looked up.
@@ -463,12 +507,21 @@ struct RemoteSwitchTests {
                 StatusLine(.remote, .notice, "The remote server is starting")))
     }
 
-    @Test func switchingOffUnloadsThenClears() async throws {
-        let test = try RemoteSwitchTests(
-            fake: FakeLaunchctl(loaded: true, running: true), file: Self.settings(enabled: true))
-        #expect(await test.model.setRemote(false) == nil)
+    @Test func switchingOffClearsTheSettingBeforeUnloading() async throws {
+        let fake = FakeLaunchctl(loaded: true, running: true)
+        let test = try RemoteSwitchTests(fake: fake, file: Self.settings(enabled: true))
+        let store = test.data.store
+        fake.onBootout = {
+            if case .valid(let settings) = store.load() { return settings.remote?.enabled }
+            return nil
+        }
+        let model = test.model
+        #expect(await model.setRemote(false) == nil)
         #expect(test.enabled == false)
-        #expect(test.setup.fake.actions == ["bootout", "print"])
+        #expect(fake.enabledAtBootout == false)
+        #expect(fake.actions == ["bootout", "print"])
+        // The last heartbeat isn't reported as a server still running.
+        #expect(model.remoteStoppedAt == StatusModelTests.now)
     }
 
     @Test func withoutARegistrationNothingChanges() async throws {
@@ -505,6 +558,8 @@ struct RemoteSwitchTests {
         #expect(message.contains("\nRemote access was left off."))
         #expect(test.enabled == false)
         #expect(model.remoteStartedAt == nil)
+        // And nothing stays loaded while the switch says off.
+        #expect(fake.actions.suffix(1) == ["bootout"])
     }
 
     @Test func aFailedStartKeepsItOnIfItWasOn() async throws {
@@ -550,5 +605,95 @@ struct RemoteSwitchTests {
         #expect(try test.data.read().contains("\"max_profile\": \"organize\""))
         #expect(test.enabled == false)
         #expect(test.setup.fake.calls.isEmpty)
+    }
+}
+
+struct FutureHeartbeatTests {
+    @Test func futureRowsCantPushTheRealOneOut() throws {
+        let log = try TestLog()
+        for pid in 1...150 {
+            try log.exec(
+                "INSERT INTO heartbeat (pid, started_at, last_seen, version, transport, "
+                    + "settings_state) VALUES (\(1000 + pid), '9999-01-01T00:00:00.000Z', "
+                    + "'9999-01-01T00:00:00.000Z', 'x', 'http', 'ok')")
+        }
+        try log.exec(
+            "INSERT INTO heartbeat (pid, started_at, last_seen, version, transport, settings_state) "
+                + "VALUES (7, '2026-12-07T14:00:00.000Z', '2026-12-07T14:03:22.125Z', '0.3.0', "
+                + "'http', 'ok')")
+        let upTo = try #require(DisplayText.date("2026-12-07T14:03:32.000Z"))
+        let request = ActivityReader.Request(
+            afterID: nil, refresh: [], refusalsSince: .distantPast, heartbeatsUpTo: upTo)
+        guard case .snapshot(let found) = log.reader.read(request) else {
+            Issue.record("expected a snapshot")
+            return
+        }
+        #expect(found.heartbeats.map(\.pid) == [7])
+        // The feed asks for that limit.
+        let asked = ActivityFeed().request(now: upTo).heartbeatsUpTo
+        #expect(asked == upTo.addingTimeInterval(StatusModel.freshSeconds))
+    }
+
+    @Test func aFullReadLooksForTheRemoteCallAgain() {
+        var feed = ActivityFeed()
+        let many = (1...Int64(ActivityReader.callLimit)).reversed().map {
+            LastRemoteCallTests.call($0, remote: false)
+        }
+        feed.apply(LastRemoteCallTests.snapshot(many))
+        #expect(feed.request(now: StatusModelTests.now).findLastRemote)
+        feed.apply(LastRemoteCallTests.snapshot([LastRemoteCallTests.call(501, remote: false)]))
+        #expect(!feed.request(now: StatusModelTests.now).findLastRemote)
+    }
+}
+
+struct LaunchEdgeTests {
+    @Test func aSignalIsntAnExitStatus() {
+        // SIGQUIT is 3, which would read as launchctl's "not loaded".
+        #expect(throws: RemoteServiceError.self) {
+            try RemoteService.execute("/bin/sh", ["-c", "kill -QUIT $$"], seconds: 5)
+        }
+    }
+
+    @Test func onSuccessTheOutputWinsOverWarnings() throws {
+        let output = try RemoteService.execute(
+            "/bin/sh", ["-c", "echo 'warning' >&2; printf '\\tstate = running\\n'"], seconds: 5)
+        #expect(output.status == 0)
+        #expect(RemoteService.parse(output.text).running)
+        let failed = try RemoteService.execute(
+            "/bin/sh", ["-c", "echo out; echo 'Bootstrap failed' >&2; exit 5"], seconds: 5)
+        #expect(failed.text.hasPrefix("Bootstrap failed"))
+    }
+
+    @Test func aProgramThatIgnoresTermIsKilled() {
+        let start = Date()
+        #expect(throws: RemoteServiceError.couldNotRun("it took longer than 1 seconds")) {
+            try RemoteService.execute(
+                "/bin/sh", ["-c", "trap '' TERM; sleep 30 & wait; sleep 30"], seconds: 1)
+        }
+        #expect(Date().timeIntervalSince(start) < 10)
+    }
+
+    @Test func theEnvironmentIsEmpty() throws {
+        let output = try RemoteService.execute("/usr/bin/env", [], seconds: 5)
+        #expect(output.text.isEmpty)
+    }
+
+    @Test func onlyRemoteServiceStartsPrograms() throws {
+        let sources = TestLog.repoRoot.appendingPathComponent("app/Sources")
+        var starters: [String] = []
+        let files = FileManager.default.enumerator(atPath: sources.path)
+        while let name = files?.nextObject() as? String {
+            guard name.hasSuffix(".swift") else { continue }
+            let text = try String(
+                contentsOf: sources.appendingPathComponent(name), encoding: .utf8)
+            if ["Process(", "posix_spawn", "NSTask", " system(", "popen(", "execv"].contains(
+                where: {
+                    text.contains($0)
+                })
+            {
+                starters.append(name)
+            }
+        }
+        #expect(starters == ["BridgeMailCore/Remote/RemoteService.swift"])
     }
 }

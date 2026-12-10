@@ -20,6 +20,9 @@ public struct RemoteRejections: Sendable, Equatable {
 public enum RemoteStatus {
     /// How long after the switch is turned on a missing server counts as starting.
     public static let startingSeconds: TimeInterval = 20
+    /// How long after the switch is turned off a server's last heartbeat is
+    /// expected to linger, since rows stay fresh for 10 seconds.
+    public static let stoppingSeconds: TimeInterval = 15
 
     /// Remote servers with a fresh heartbeat. A row from the future by more
     /// than a few seconds isn't trusted.
@@ -45,15 +48,34 @@ public enum RemoteStatus {
         return RemoteRejections(count: total, latest: total == 0 ? nil : latest)
     }
 
-    /// The Status section's Remote line, or nil when the settings have no
-    /// remote section (remote access was never set up).
+    /// The Status section's Remote line, or nil when remote access was never
+    /// set up and no remote server runs.
     ///
-    /// `startedAt` is when the app last switched remote access on.
+    /// `startedAt` and `stoppedAt` are when the app last switched remote access
+    /// on and off.
     public static func line(
-        feed: ActivityFeed, settings: LoadedSettings, startedAt: Date?, now: Date
+        feed: ActivityFeed, settings: LoadedSettings, startedAt: Date?, stoppedAt: Date? = nil,
+        now: Date
     ) -> StatusLine? {
-        guard case .valid(let current) = settings, let remote = current.remote else { return nil }
-        guard remote.enabled else { return StatusLine(.remote, .unknown, "Off") }
+        var remote: RemoteSettings?
+        if case .valid(let current) = settings { remote = current.remote }
+        guard let remote, remote.enabled else {
+            // Off, or the settings can't be used: the server refuses every
+            // call, but a listener that is still up should be seen.
+            let justStopped =
+                stoppedAt.map { now >= $0 && now.timeIntervalSince($0) < stoppingSeconds } ?? false
+            if !freshServers(feed, now: now).isEmpty && !justStopped {
+                return StatusLine(
+                    .remote, .notice, "Remote access is off, but a remote server is still running")
+            }
+            return remote == nil ? nil : StatusLine(.remote, .unknown, "Off")
+        }
+        if feed.shownProblem != nil {
+            return StatusLine(
+                .remote, .notice,
+                "Remote access is on. The app can't tell whether the remote server is running, "
+                    + "because the activity log can't be read")
+        }
         if !freshServers(feed, now: now).isEmpty {
             return StatusLine(.remote, .good, "On, and the remote server is running")
         }

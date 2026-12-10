@@ -69,8 +69,7 @@ public struct SettingsStore: Sendable {
                 return SettingsStore(folder: (override as NSString).expandingTildeInPath)
             }
         #endif
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return SettingsStore(folder: home + "/Library/Application Support/BridgeMailMCP")
+        return SettingsStore(folder: UserHome.path + "/Library/Application Support/BridgeMailMCP")
     }
 
     /// The settings file's path.

@@ -25,6 +25,9 @@ public struct ActivityFeed: Sendable, Equatable {
     /// The newest call over the remote transport, however old. Found once per
     /// file, then kept current from the calls each read brings.
     public private(set) var lastRemoteCall: ActivityCall?
+    /// Whether the last read brought a full 500 new calls, so a remote call
+    /// may have been passed over.
+    private var lastReadWasFull = false
     /// The last problem, until a read succeeds.
     public private(set) var problem: ActivityProblem?
     /// How many reads in a row had a passing problem. After a few, the
@@ -55,8 +58,10 @@ public struct ActivityFeed: Sendable, Equatable {
             refresh: running,
             refusalsSince: now.addingTimeInterval(-Self.refusalWindow),
             // With no calls kept, the next read starts from the newest calls,
-            // so it looks for the newest remote one too.
-            findLastRemote: calls.isEmpty)
+            // so it looks for the newest remote one too; and again after a
+            // read so full that calls between two reads may have been missed.
+            findLastRemote: calls.isEmpty || lastReadWasFull,
+            heartbeatsUpTo: now.addingTimeInterval(StatusModel.freshSeconds))
     }
 
     /// Take in one read's result.
@@ -101,6 +106,7 @@ public struct ActivityFeed: Sendable, Equatable {
             + merged.filter { $0.transport == "http" })
             .max { $0.id < $1.id }
         lastRemoteCall = remote.map { updates[$0.id] ?? $0 }
+        lastReadWasFull = snapshot.newCalls.count >= ActivityReader.callLimit
         merged += calls.map { updates[$0.id] ?? $0 }
         calls = Array(merged.prefix(ActivityReader.callLimit))
     }

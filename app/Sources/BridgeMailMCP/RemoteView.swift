@@ -15,6 +15,7 @@ struct RemoteView: View {
                 Text("Remote access can't be set up until bridge-mail-mcp is set up.")
                 Text("Run setup in Terminal first:")
                 CommandText(command: Links.setupCommand)
+                StopWithoutSettings(model: model)
             }
             .formStyle(.grouped)
         case .invalid:
@@ -22,8 +23,31 @@ struct RemoteView: View {
                 Text(
                     "The settings file has a problem, so the app won't change it. See Permissions.")
                 Text("Every tool refuses until it's fixed, remote calls included.")
+                StopWithoutSettings(model: model)
             }
             .formStyle(.grouped)
+        }
+    }
+}
+
+/// Without usable settings every call refuses, but the remote server can
+/// still be listening: offer to stop it.
+private struct StopWithoutSettings: View {
+    let model: AppModel
+
+    var body: some View {
+        if model.remoteRegistered {
+            Section {
+                if let line = model.status.lines.first(where: { $0.kind == .remote }) {
+                    Text(verbatim: line.text)
+                }
+                Button("Stop the remote server") {
+                    Alerts.saving { await model.setRemote(false) }
+                }
+                .disabled(model.isSwitchingRemote)
+                Text("Or run this in Terminal:")
+                CommandText(command: RemoteForm.command + " remote stop")
+            }
         }
     }
 }
@@ -105,7 +129,7 @@ private struct RemoteForm: View {
                 CommandText(command: RemoteService.registerCommand)
             }
             Text(
-                "Switching it off stops the remote server and refuses remote calls at once. While it's on, the remote server starts when you log in."
+                "Switching it off saves the setting first, so remote calls are refused at once, then stops the remote server. While it's on, the remote server starts when you log in."
             )
             .font(.caption).foregroundStyle(.secondary)
         }
@@ -164,7 +188,12 @@ private struct RemoteForm: View {
                         }
                     }
                 } else {
-                    Text("The remote server isn't running").foregroundStyle(.secondary)
+                    Text(
+                        model.feed.shownProblem == nil
+                            ? "The remote server isn't running"
+                            : "Unknown: the activity log can't be read"
+                    )
+                    .foregroundStyle(.secondary)
                 }
             }
             Text(

@@ -60,15 +60,20 @@ public struct ActivityReader: Sendable {
         public var refusalsSince: Date
         /// Also find the newest call over the remote transport, however old.
         public var findLastRemote: Bool
+        /// Read only heartbeat rows seen at or before this time, so rows
+        /// dated in the future can't push the real ones out of the read.
+        public var heartbeatsUpTo: Date?
 
         /// A request.
         public init(
-            afterID: Int64?, refresh: [Int64], refusalsSince: Date, findLastRemote: Bool = false
+            afterID: Int64?, refresh: [Int64], refusalsSince: Date, findLastRemote: Bool = false,
+            heartbeatsUpTo: Date? = nil
         ) {
             self.afterID = afterID
             self.refresh = refresh
             self.refusalsSince = refusalsSince
             self.findLastRemote = findLastRemote
+            self.heartbeatsUpTo = heartbeatsUpTo
         }
     }
 
@@ -242,7 +247,7 @@ public struct ActivityReader: Sendable {
             if shape != 1 {
                 return .problem(ActivityProblem(.wrongShape, "its tables aren't the server's"))
             }
-            let beats = try connection.heartbeats(format: format)
+            let beats = try connection.heartbeats(format: format, upTo: request.heartbeatsUpTo)
             let newCalls: [ActivityCall]
             if let after = request.afterID {
                 newCalls = try connection.calls(
@@ -265,8 +270,12 @@ public struct ActivityReader: Sendable {
                 file: identity, format: Int(format), heartbeats: beats, newCalls: newCalls,
                 updatedCalls: updated, refusedRecently: refused != 0)
             if request.findLastRemote {
+                // The row checks `calls` applies, in SQL, so one row that
+                // fails them can't stand in for the real newest remote call.
                 snapshot.lastRemoteCall = try connection.calls(
-                    "WHERE transport = 'http' ORDER BY id DESC LIMIT 1", []
+                    "WHERE transport = 'http' AND typeof(id) = 'integer' AND id BETWEEN 1 AND "
+                        + "\(maxCallID) AND typeof(tool) = 'text' AND (outcome IS NULL OR "
+                        + "outcome IN ('ok', 'refused', 'error')) ORDER BY id DESC LIMIT 1", []
                 ).first
             }
             return .snapshot(snapshot)
@@ -359,7 +368,7 @@ private struct Connection {
 
     /// Every server's row. Columns a format doesn't have are read as nil: the
     /// certificate status from format 2, the rejection count from format 3.
-    func heartbeats(format: Int64) throws -> [ServerBeat] {
+    func heartbeats(format: Int64, upTo: Date?) throws -> [ServerBeat] {
         let withPin = format >= 2
         let withRejections = format >= 3
         let pin = withPin ? ", pin_ok, pin_checked_at" : ", NULL, NULL"
@@ -368,8 +377,9 @@ private struct Connection {
         try query(
             "SELECT pid, started_at, last_seen, version, transport, settings_state, profile, "
                 + "bridge_reachable, bridge_checked_at\(pin)\(rejections) FROM heartbeat "
+                + (upTo == nil ? "" : "WHERE last_seen <= ? ")
                 + "ORDER BY last_seen DESC LIMIT 100",
-            []
+            upTo.map { [.text(ActivityReader.timestamp($0))] } ?? []
         ) { row in
             guard let pid = row.integer(0) else { return }
             let transport = row.text(4, limit: 10) ?? ""

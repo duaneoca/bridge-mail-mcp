@@ -27,6 +27,9 @@ public final class AppModel {
     /// When the app last turned remote access on, so the status says
     /// "starting" rather than "not running" for a few seconds.
     public private(set) var remoteStartedAt: Date?
+    /// When the app last turned remote access off, so a server's last
+    /// heartbeat isn't reported as a server still running.
+    public private(set) var remoteStoppedAt: Date?
 
     private var savesInProgress = 0
     /// Reads are numbered, so one that finishes after a newer one is dropped.
@@ -72,7 +75,8 @@ public final class AppModel {
         settings = loaded
         remoteRegistered = registered
         status = StatusModel.evaluate(
-            feed: feed, settings: loaded, now: clock(), remoteStartedAt: remoteStartedAt)
+            feed: feed, settings: loaded, now: clock(), remoteStartedAt: remoteStartedAt,
+            remoteStoppedAt: remoteStoppedAt)
         hasRead = true
     }
 
@@ -143,6 +147,8 @@ public final class AppModel {
     /// server running and a launchctl failure can't keep remote access on.
     public func setRemote(_ on: Bool) async -> String? {
         guard !isSwitchingRemote else { return nil }
+        // Root's launchd domain isn't the user's; the CLI refuses the same way.
+        guard geteuid() != 0 else { return RemoteServiceError.runningAsRoot.message }
         isSwitchingRemote = true
         defer { isSwitchingRemote = false }
         return on ? await startRemote() : await stopRemote()
@@ -183,6 +189,10 @@ public final class AppModel {
             note = "Remote access was already on and stays on, but the server isn't running."
         } else if await change({ $0.remote?.enabled = false }) == nil {
             note = "Remote access was left off."
+            // launchd may have loaded it after all, for example after a slow
+            // bootstrap: don't leave it loaded while the switch says off.
+            _ = await Self.offPool { try? service.unload() }
+            remoteStoppedAt = clock()
         } else {
             note = "Remote access is on, but the remote server didn't start."
         }
@@ -204,14 +214,17 @@ public final class AppModel {
         let service = service
         var problems: [String] = []
         remoteStartedAt = nil
+        // The setting first: it is what refuses remote calls, at once and at
+        // the next login, even if the app quits while launchctl is waiting.
+        if let message = await change({ $0.remote?.enabled = false }) {
+            problems.append(message + "\nRemote access wasn't turned off in the settings.")
+        }
         let result = await Self.offPool { Result { try service.unload() } }
         if case .failure(let error) = result {
             let problem = (error as? RemoteServiceError)?.message ?? "\(error)"
             problems.append(problem + "\nThe remote server may still be running.")
         }
-        if let message = await change({ $0.remote?.enabled = false }) {
-            problems.append(message + "\nRemote access wasn't turned off in the settings.")
-        }
+        remoteStoppedAt = clock()
         await refresh()
         return problems.isEmpty ? nil : problems.joined(separator: "\n\n")
     }

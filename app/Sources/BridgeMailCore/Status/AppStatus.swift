@@ -76,10 +76,11 @@ public enum StatusModel {
     static let settingsProblem =
         "bridge-mail-mcp's settings file has a problem, so every tool refuses until it's fixed"
 
-    /// The status for what was read, at `now`. `remoteStartedAt` is when the
-    /// app last switched remote access on.
+    /// The status for what was read, at `now`. `remoteStartedAt` and
+    /// `remoteStoppedAt` are when the app last switched remote access on and off.
     public static func evaluate(
-        feed: ActivityFeed, settings: LoadedSettings, now: Date, remoteStartedAt: Date? = nil
+        feed: ActivityFeed, settings: LoadedSettings, now: Date, remoteStartedAt: Date? = nil,
+        remoteStoppedAt: Date? = nil
     ) -> AppStatus {
         var lines: [StatusLine] = []
         let fresh = feed.heartbeats.filter { beat in
@@ -89,9 +90,14 @@ public enum StatusModel {
         }
 
         // AI app: the servers AI apps start. The remote server has its own line.
-        let local = fresh.filter { $0.transport != "http" }
+        let local = fresh.filter { $0.transport == "stdio" }
         if let problem = feed.shownProblem {
             lines.append(StatusLine(.aiApp, .problem, problem.message))
+        } else if local.isEmpty && fresh.contains(where: { $0.transport == "http" }) {
+            // Remote use alone is normal: don't keep the icon red for it,
+            // which would hide every other red line.
+            lines.append(
+                StatusLine(.aiApp, .unknown, "No AI app on this Mac is running bridge-mail-mcp"))
         } else if local.isEmpty {
             lines.append(StatusLine(.aiApp, .problem, "No AI app is running bridge-mail-mcp"))
         } else if local.count == 1 {
@@ -177,7 +183,8 @@ public enum StatusModel {
         }
 
         if let remote = RemoteStatus.line(
-            feed: feed, settings: settings, startedAt: remoteStartedAt, now: now)
+            feed: feed, settings: settings, startedAt: remoteStartedAt,
+            stoppedAt: remoteStoppedAt, now: now)
         {
             lines.append(remote)
         }

@@ -74,10 +74,10 @@ public struct RemoteService: Sendable {
         self.sleep = sleep
     }
 
-    /// The service for this user: `~/Library/LaunchAgents/<label>.plist`.
+    /// The service for this user: `~/Library/LaunchAgents/<label>.plist`,
+    /// with the home folder from the user database (see `UserHome`).
     public static func standard() -> RemoteService {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return RemoteService(plistPath: home + "/Library/LaunchAgents/\(label).plist")
+        RemoteService(plistPath: UserHome.path + "/Library/LaunchAgents/\(label).plist")
     }
 
     var domain: String { "gui/\(uid)" }
@@ -157,8 +157,16 @@ public struct RemoteService: Sendable {
     /// Run `/bin/launchctl` with `arguments`, with no shell and an empty
     /// environment, giving up after 15 seconds.
     public static func launch(_ arguments: [String]) throws -> Output {
+        try execute(launchctl, arguments, seconds: commandSeconds)
+    }
+
+    /// `launch` for any program, so tests can check the edge cases with one
+    /// that misbehaves. The app itself only ever runs launchctl.
+    static func execute(_ program: String, _ arguments: [String], seconds: TimeInterval) throws
+        -> Output
+    {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: launchctl)
+        process.executableURL = URL(fileURLWithPath: program)
         process.arguments = arguments
         process.environment = [:]
         process.standardInput = FileHandle.nullDevice
@@ -185,18 +193,28 @@ public struct RemoteService: Sendable {
                 reading.leave()
             }
         }
-        if finished.wait(timeout: .now() + commandSeconds) == .timedOut {
+        if finished.wait(timeout: .now() + seconds) == .timedOut {
             process.terminate()
-            _ = finished.wait(timeout: .now() + 2)
-            throw RemoteServiceError.couldNotRun("it took longer than 15 seconds")
+            if finished.wait(timeout: .now() + 2) == .timedOut {
+                kill(process.processIdentifier, SIGKILL)
+                _ = finished.wait(timeout: .now() + 2)
+            }
+            throw RemoteServiceError.couldNotRun("it took longer than \(Int(seconds)) seconds")
         }
         _ = reading.wait(timeout: .now() + 2)
+        // A signal's number would read as an exit status: 3 would mean "not loaded".
+        guard process.terminationReason == .exit else {
+            throw RemoteServiceError.couldNotRun(
+                "it was stopped by signal \(process.terminationStatus)")
+        }
         let (out, err) = collected.get()
+        let status = process.terminationStatus
+        // On success the answer is the output, whatever warnings went to errors.
         let said = String(decoding: err, as: UTF8.self)
         let text =
-            said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            status == 0 || said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? String(decoding: out, as: UTF8.self) : said
-        return Output(status: process.terminationStatus, text: text)
+        return Output(status: status, text: text)
     }
 }
 
@@ -227,6 +245,8 @@ public enum RemoteServiceError: Error, Equatable, Sendable {
     case didNotStop
     /// Remote access is missing settings it needs before it can be switched on.
     case notSetUp([String])
+    /// The app is running as root, whose launchd domain isn't the user's.
+    case runningAsRoot
 
     static func failed(_ action: String, _ result: RemoteService.Output) -> RemoteServiceError {
         let first = result.text.split(whereSeparator: \.isNewline)
@@ -247,6 +267,8 @@ public enum RemoteServiceError: Error, Equatable, Sendable {
         case .didNotStop:
             return "The remote server didn't stop within "
                 + "\(Int(RemoteService.unloadSeconds)) seconds."
+        case .runningAsRoot:
+            return "Don't run bridge-mail-mcp as root. Quit it and open it as yourself."
         case .notSetUp(let missing):
             return "Remote access isn't set up yet. Not set yet: "
                 + missing.joined(separator: ", ")

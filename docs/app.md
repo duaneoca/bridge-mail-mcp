@@ -24,11 +24,11 @@ Click the icon for a menu with a one-line status, **Pause** or **Resume**, **Ope
 
 Each line has a colored dot: green when it's fine, yellow for something to know, red when something needs fixing, and grey when the result isn't known or isn't current, such as before the server's first check.
 
-- **AI app.** Whether an AI app is running bridge-mail-mcp right now. Your AI app starts the server when it opens and stops it when it quits, so this is red while the AI app is closed. If two AI apps both use bridge-mail-mcp, it says so.
+- **AI app.** Whether an AI app on this Mac is running bridge-mail-mcp right now. While only the remote server runs, this is grey, not red, so using bridge-mail-mcp only remotely doesn't keep the icon red. Your AI app starts the server when it opens and stops it when it quits, so this is red while the AI app is closed. If two AI apps both use bridge-mail-mcp, it says so.
 - **Settings.** Your profile, or why every tool refuses: not set up, a problem in the settings file, or paused.
 - **Bridge.** Whether Proton Mail Bridge answers on the port in your settings. The server checks this every 10 seconds without logging in.
 - **Certificate.** Whether Bridge's certificate matched the one you trusted during setup, the last time the server connected. Until the assistant uses a tool, and again right after you trust a new certificate with `setup --repin`, this says **Not checked yet**. If the trusted certificate is missing or can't be used, it shows the problem straight away, without waiting for a tool. While Bridge can't be reached, an earlier match says **Not checked since Bridge became unreachable**, because it says nothing about whatever answers now.
-- **Remote.** Shown only once you've started setting up [remote access](remote.md). **Off** (grey) while it's switched off. **On, and the remote server is running** (green) while the remote server is running. **The remote server is starting** (yellow) for a few seconds after you switch it on. **Remote access is on, but the remote server isn't running** (red) otherwise; see [troubleshooting](troubleshooting.md#remote-access-is-on-but-the-remote-server-isnt-running).
+- **Remote.** Shown only once you've started setting up [remote access](remote.md). **Off** (grey) while it's switched off. **On, and the remote server is running** (green) while the remote server is running. **The remote server is starting** (yellow) for a few seconds after you switch it on. **Remote access is on, but the remote server isn't running** (red) otherwise; see [troubleshooting](troubleshooting.md#remote-access-is-on-but-the-remote-server-isnt-running). **Remote access is off, but a remote server is still running** (yellow) means remote calls are refused but something is still listening; see [troubleshooting](troubleshooting.md#remote-access-is-off-but-a-remote-server-is-still-running). If the activity log can't be read, the line says the app can't tell whether the remote server is running.
 - **Activity.** Shown only when there's something to know: a call was refused in the last 5 minutes, or the activity list may be missing the newest calls.
 
 The Bridge and certificate lines show the time the server found that result.
@@ -61,13 +61,13 @@ Changes save at once and apply to the assistant's next tool call. You don't need
 
 The app saves your change the same careful way the `settings` commands do: it checks the result first, so it never writes a broken file, and it waits for any other program that is changing the settings at the same moment.
 
-If the settings file is missing or has a problem, the app won't change it, so it can't make things worse. Permissions shows the command that fixes it instead.
+If the settings file is missing or has a problem, the app won't change it, so it can't make things worse. Permissions shows the command that fixes it instead. Every call refuses meanwhile, remote ones included, and the Remote tab still offers **Stop the remote server** if it's registered.
 
 ## Remote
 
 Remote access lets an AI agent in the cloud use your mail tools through a web address. Set it up first with the [remote access guide](remote.md). Until the settings have a `remote` section, this tab only links to the guide.
 
-- **Remote access.** The switch turns the remote server on and off. It does the same as `bridge-mail-mcp remote start` and `remote stop`: switching on saves `remote.enabled` and starts the server, and if the server can't start, the switch goes back to how it was. Switching off stops the server and saves `remote.enabled` as false, and tries both even if one fails, so remote calls are refused either way. While remote access is on, the remote server starts by itself when you log in.
+- **Remote access.** The switch turns the remote server on and off. It does the same as `bridge-mail-mcp remote start` and `remote stop`: switching on saves `remote.enabled` and starts the server, and if the server can't start, the switch goes back to how it was. Switching off saves `remote.enabled` as false first, so remote calls are refused at once and the server stays off at the next login, then stops the server. It tries both even if one fails. While remote access is on, the remote server starts by itself when you log in.
 - The switch can't be turned on until the public address, the issuer, and at least one allowed subject are set, and the remote server is registered with macOS. The tab shows the commands for whatever is missing. Registering is a one-time step in Terminal:
 
   ```bash
