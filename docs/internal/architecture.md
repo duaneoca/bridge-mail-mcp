@@ -126,6 +126,7 @@ uvicorn (socket bound by http/serve.py on 127.0.0.1)
 |---|---|
 | `http/app.py` | The ASGI layers above, the fixed `Address`, and the lifespan that runs the session manager and the heartbeat |
 | `http/serve.py` | `serve --http`: start checks, binding, uvicorn settings, library log levels, clean shutdown |
+| `service.py` | The launchd agent: writes its plist, and loads, unloads, and reads it with `/bin/launchctl` |
 | `auth/` | The token checks (step 4 of M3); the HTTP server passes each rejection to the heartbeat's count |
 
 The guard, tools, policy, and activity log are the ones stdio uses. `McpApp` takes the caller from the stdio guard's fixed context, or for HTTP from the verified token on the request that carried each message.

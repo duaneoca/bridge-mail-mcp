@@ -196,7 +196,7 @@ Changes to subjects, the ceiling, the issuer, and the on or off switch apply to 
 
 ## Step 4: start the remote server
 
-Register it with macOS once. This records where bridge-mail-mcp is installed:
+Register it with macOS once. This records where bridge-mail-mcp is installed, so run it again if you move or reinstall bridge-mail-mcp:
 
 ```bash
 uv run bridge-mail-mcp remote register
@@ -214,7 +214,7 @@ Check it:
 uv run bridge-mail-mcp remote status
 ```
 
-It should say the server is listening on `127.0.0.1:8765`. From any computer, opening your public address with no token should give an error 401. That's correct: it means the tunnel works and the server is refusing requests without a token. If you added the Cloudflare address rule in step 1, you'll get Cloudflare's block page (error 403) instead, which is also correct; check from your agent in step 5.
+It should say `Server: running` and `Listening on 127.0.0.1:8765`. From now on the remote server starts by itself when you log in to your Mac, as long as remote access is on. After `remote stop` it stays stopped. If the status says `not running`, the [troubleshooting](troubleshooting.md#server-not-running) entry says what to check. From any computer, opening your public address with no token should give an error 401. That's correct: it means the tunnel works and the server is refusing requests without a token. If you added the Cloudflare address rule in step 1, you'll get Cloudflare's block page (error 403) instead, which is also correct; check from your agent in step 5.
 
 ## Step 5: connect your AI agent
 

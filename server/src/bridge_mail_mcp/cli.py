@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from bridge_mail_mcp import __version__, keychain, paths, policy, setup_flow
+from bridge_mail_mcp import __version__, keychain, paths, policy, service, setup_flow
 from bridge_mail_mcp.context import LOCAL_STDIO
 from bridge_mail_mcp.settings import (
     LoadedSettings,
@@ -78,8 +78,20 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument(
         "--http",
         action="store_true",
-        help="run the remote server on 127.0.0.1 instead (what launchd starts; see docs/remote.md)",
+        help="run the remote server on 127.0.0.1 instead (see docs/remote.md)",
     )
+    serve.add_argument(
+        "--service",
+        action="store_true",
+        help="with --http: exit 0 if it can't start, so launchd doesn't retry (what launchd runs)",
+    )
+    remote = commands.add_parser("remote", help="the remote server's macOS service")
+    service_actions = remote.add_subparsers(dest="service_action", metavar="action", required=True)
+    service_actions.add_parser("register", help="register the remote server with macOS")
+    service_actions.add_parser("unregister", help="stop the remote server and remove it")
+    service_actions.add_parser("start", help="turn remote access on and start the server")
+    service_actions.add_parser("stop", help="turn remote access off and stop the server")
+    service_actions.add_parser("status", help="show whether the remote server is running")
     commands.add_parser("check", help="check every part of the setup")
     commands.add_parser("client-config", help="print the settings an MCP app needs")
 
@@ -402,6 +414,180 @@ def _console(out: TextIO) -> setup_flow.Console:
     return setup_flow.Console(ask=input, say=lambda text: print(text, file=out, flush=True))
 
 
+def _run_service(path: Path, action: str, out: TextIO, run: service.Runner | None = None) -> int:
+    """`bridge-mail-mcp remote ...`: the launchd agent, as decision 0019 describes."""
+    launchctl = run or service.run_launchctl
+    try:
+        service.refuse_root()
+        if action == "register":
+            plist = service.register()
+            print(f"Registered the remote server with macOS: {plist}", file=out)
+            print(f"It runs: {' '.join(service.program())}", file=out)
+            if service.registered_data_dir() is not None:
+                print(f"It uses the data folder {paths.data_dir()}", file=out)
+            if service.loaded(launchctl) is not None:
+                print(
+                    "The remote server is loaded; restart it to use this registration: "
+                    "bridge-mail-mcp remote stop, then bridge-mail-mcp remote start",
+                    file=out,
+                )
+            else:
+                print("Start it with: bridge-mail-mcp remote start", file=out)
+        elif action == "unregister":
+            if service.unregister(launchctl):
+                print("Stopped and removed the remote server's registration.", file=out)
+            else:
+                print(
+                    "The remote server wasn't registered, so there was nothing to remove.", file=out
+                )
+        elif action == "start":
+            _start(path, out, launchctl)
+        elif action == "stop":
+            _stop(path, out, launchctl)
+        else:
+            return _service_status(path, out, launchctl)
+    except service.ServiceError as exc:
+        raise CommandError(str(exc)) from exc
+    return EXIT_OK
+
+
+def _start(path: Path, out: TextIO, launchctl: service.Runner) -> None:
+    """Turn remote access on and load the agent; if loading fails, put the switch back."""
+    if not service.plist_path().exists():
+        raise service.ServiceError(
+            "The remote server isn't registered with macOS yet. "
+            "Run: bridge-mail-mcp remote register"
+        )
+    was_on = _remote_of(_load_for_edit(path)).enabled
+    _edit(path, remote_switch(on=True))
+    try:
+        started = service.load(launchctl)
+    except service.ServiceError as exc:
+        if was_on:
+            note = "Remote access was already on and stays on, but the server isn't running."
+        else:
+            try:
+                _edit(path, remote_switch(on=False))
+                note = "Remote access was left off."
+            except (CommandError, SettingsError, OSError):
+                note = "Remote access is on, but the remote server didn't start."
+        raise CommandError(
+            f"{exc}\n{note} Fix the problem above, then run bridge-mail-mcp remote start again."
+        ) from exc
+    if started:
+        print("Remote access is on, and the remote server is starting.", file=out)
+    else:
+        print("Remote access is on. The remote server was already running.", file=out)
+    print("Check it with: bridge-mail-mcp remote status", file=out)
+
+
+def _stop(path: Path, out: TextIO, launchctl: service.Runner) -> None:
+    """Stop the server and turn remote access off: each is tried even if the other fails."""
+    problems: list[str] = []
+    try:
+        stopped = service.unload(launchctl)
+        print(
+            "The remote server is stopped." if stopped else "The remote server wasn't running.",
+            file=out,
+        )
+    except service.ServiceError as exc:
+        problems.append(f"{exc}\nThe remote server may still be running.")
+    try:
+        _edit(path, remote_switch(on=False))
+        print("Remote access is off.", file=out)
+    except (CommandError, SettingsError, OSError) as exc:
+        problems.append(f"{exc}\nRemote access wasn't turned off in the settings.")
+    if problems:
+        raise CommandError("\n".join(problems))
+
+
+def _service_status(path: Path, out: TextIO, launchctl: service.Runner) -> int:
+    loaded = load(path)
+    remote = loaded.settings.remote
+    if loaded.settings.locked is not None:
+        print(
+            f"The settings file is {loaded.settings.locked}. Run: bridge-mail-mcp settings show",
+            file=out,
+        )
+    elif remote is None or not remote.enabled:
+        print("Remote access: off", file=out)
+    else:
+        print("Remote access: on", file=out)
+    if remote is not None:
+        print(f"Public address: {remote.public_url or 'not set'}", file=out)
+        missing = remote.missing_for_start
+        if missing:
+            print(f"Not set yet: {', '.join(missing)}", file=out)
+    arguments = service.registered_program()
+    if arguments is None:
+        print("Service: not registered. Run: bridge-mail-mcp remote register", file=out)
+        return EXIT_OK
+    print(f"Service: registered ({service.plist_path()})", file=out)
+    _report_data_folder(out)
+    _report_server(remote, out, launchctl)
+    return EXIT_OK
+
+
+def _report_data_folder(out: TextIO) -> None:
+    registered_home = service.registered_data_dir()
+    if registered_home is not None and registered_home != str(paths.data_dir()):
+        print(
+            f"The service uses the data folder {registered_home}, not {paths.data_dir()}. "
+            "Commands run here don't change its settings. "
+            "Run bridge-mail-mcp remote register again from here to use this one.",
+            file=out,
+        )
+    elif registered_home is None and os.environ.get(paths.HOME_ENV_VAR):
+        print(
+            f"The service uses the default data folder, not {paths.data_dir()}. "
+            "Commands run here don't change its settings.",
+            file=out,
+        )
+
+
+def _report_server(remote: Remote | None, out: TextIO, launchctl: service.Runner) -> None:
+    arguments = service.registered_program() or [""]
+    if not Path(arguments[0]).exists():
+        print(
+            f"The registered program is gone ({arguments[0]}). "
+            "Run bridge-mail-mcp remote register again from where it's installed now.",
+            file=out,
+        )
+    state = service.loaded(launchctl)
+    if state is None:
+        print("Server: stopped", file=out)
+        return
+    if state.running:
+        print(f"Server: running (process {state.pid})", file=out)
+    else:
+        print(f"Server: not running (last exit status {state.last_exit or 'unknown'})", file=out)
+        if remote is not None and not remote.enabled:
+            print(
+                "It doesn't start while remote access is off: bridge-mail-mcp remote start",
+                file=out,
+            )
+        else:
+            print(f"If it couldn't start, {_server_log()} says why.", file=out)
+    port = (remote or Remote()).port
+    listening = service.listening(port)
+    if listening and state.running:
+        print(f"Listening on {service.LISTEN_HOST}:{port}", file=out)
+    elif listening:
+        print(
+            f"Another program is using {service.LISTEN_HOST}:{port}, "
+            "so the remote server can't use it.",
+            file=out,
+        )
+    elif state.running:
+        print(
+            f"Not listening on {service.LISTEN_HOST}:{port} yet. Look in {_server_log()}", file=out
+        )
+
+
+def _server_log() -> Path:
+    return paths.log_dir() / "server.log"
+
+
 def _run_setup(args: argparse.Namespace, out: TextIO) -> int:
     if not sys.stdin.isatty():
         raise CommandError("Setup asks questions, so run it in Terminal.")
@@ -416,12 +602,16 @@ def _run(args: argparse.Namespace, out: TextIO) -> int:  # noqa: PLR0911, PLR091
         if args.http:
             from bridge_mail_mcp.http import serve  # noqa: PLC0415 - only `serve` needs the SDK
 
-            return serve.main()
+            return serve.main(service=args.service)
+        if args.service:
+            raise CommandError("--service only goes with --http.")
         from bridge_mail_mcp import server  # noqa: PLC0415 - only `serve` needs the MCP SDK
 
         return server.main()
     if args.command == "setup":
         return _run_setup(args, out)
+    if args.command == "remote":
+        return _run_service(path, args.service_action, out)
     if args.command == "check":
         ok = setup_flow.check(_console(out), path, paths.bridge_cert_path())
         return EXIT_OK if ok else EXIT_REFUSED

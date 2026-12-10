@@ -639,6 +639,69 @@ You tried to switch on `download_attachment`. It is reserved for a later release
 
 These appear in `logs/server.log` when the remote server can't start, or refuses a request before it reaches any tool. The remote agent sees only that it isn't authorized, or an HTTP error. The token and its contents are never logged.
 
+### The remote server isn't registered with macOS yet
+
+`remote start` needs the service registered first. Run `uv run bridge-mail-mcp remote register` from the server folder, then `remote start` again.
+
+### launchctl bootstrap failed (or bootout, print)
+
+macOS refused to load or unload the remote server. The line includes macOS's own reason.
+
+- **Bootstrap failed: 5: Input/output error**: often a leftover registration. Run `uv run bridge-mail-mcp remote unregister`, then `remote register` and `remote start`.
+- **Domain does not support specified action**, or a failure only when you're connected over SSH: launchd starts per-user services only in a logged-in session. Run the command in Terminal on the Mac itself.
+
+### launchctl couldn't be run
+
+macOS's `/bin/launchctl` didn't start or didn't answer within 15 seconds. Try the command again. If it keeps happening, restart the Mac; launchd itself may be stuck.
+
+### bridge-mail-mcp couldn't find the absolute path of its own Python
+
+`remote register` records the Python that runs bridge-mail-mcp, and couldn't tell where it is. Run it the way the guide shows, from the server folder: `uv run bridge-mail-mcp remote register`.
+
+### The remote server couldn't be registered
+
+bridge-mail-mcp couldn't write its service file in `~/Library/LaunchAgents`, or its log file. The line names both folders. Check that they belong to you: `ls -ld ~/Library/LaunchAgents`. If the folder belongs to another user, fix it with `sudo chown "$USER" ~/Library/LaunchAgents`.
+
+### Remote access is on, but the remote server didn't start
+
+`remote start` turned remote access on, then macOS refused to start the server. The line above it says why; see [launchctl bootstrap failed](#launchctl-bootstrap-failed-or-bootout-print). Fix that, then run `uv run bridge-mail-mcp remote start` again. Remote access is put back the way it was, and the line says which.
+
+### Don't run the remote commands with sudo
+
+The remote server runs as you, in your login session. Run the command again without `sudo`. If an earlier `sudo` run left files you can't change, fix them with `sudo chown -R "$USER" ~/Library/LaunchAgents ~/Library/Application\ Support/BridgeMailMCP`.
+
+### The remote server didn't stop within 10 seconds
+
+macOS was still stopping the server when `remote stop` gave up waiting. Wait a few seconds and run `uv run bridge-mail-mcp remote status`. If it still says running, run `remote stop` again; if that fails too, restart the Mac.
+
+### The remote server may still be running
+
+`remote stop` couldn't get macOS to stop the server; the line above says why. It still turned remote access off, so every remote call refuses. Run `remote stop` again, or restart the Mac.
+
+### Another program is using 127.0.0.1:8765
+
+`remote status` found something else on the remote server's port, so the server couldn't start there. Find it with `lsof -nP -iTCP:8765 -sTCP:LISTEN`, or choose another port as in [port can't be used](#the-remote-server-cant-start-port-8765-on-127001-cant-be-used).
+
+### The service uses a different data folder
+
+The remote server was registered with a different data folder than the one this command uses, so settings you change here don't reach it. This only happens if `BRIDGE_MAIL_MCP_HOME` was set; it's meant for tests. Run `uv run bridge-mail-mcp remote register` again from the shell you use, then `remote stop` and `remote start`.
+
+### Remote access wasn't turned off in the settings
+
+`remote stop` stopped the server, but couldn't change the settings file, because it's missing or invalid. The server isn't running, so nothing is reachable remotely. Run `uv run bridge-mail-mcp settings show` to see what's wrong with the file.
+
+### Server: not running
+
+`remote status` shows the server is registered but not running. The status line ends with the last exit status:
+
+- **last exit status 0, and the next line says remote access is off**: that's expected after `remote stop`, or after a login while remote access is off. Run `uv run bridge-mail-mcp remote start` to turn it on and start it.
+- **last exit status 0 otherwise**: the server refused to start. Its reason is the last "The remote server can't start" line in `server.log`; the entries below say how to fix each one. Then run `uv run bridge-mail-mcp remote start` again.
+- **any other number**: the server stopped unexpectedly. macOS starts it again after 30 seconds. If it keeps stopping, look at the end of `server.log` and `logs/remote-stderr.log`, and report it as a bug with those lines.
+
+### The registered program is gone
+
+You moved or reinstalled bridge-mail-mcp after registering, so macOS would try to run a Python that's no longer there. Run `uv run bridge-mail-mcp remote register` from the server folder where it's installed now, then `remote stop` and `remote start`.
+
 ### The remote server can't start: the settings file is missing (or invalid)
 
 The remote server reads `settings.json` before it starts, and won't start with a missing or broken file. Run `uv run bridge-mail-mcp settings show` to see what's wrong, fix it, and start the remote server again.
