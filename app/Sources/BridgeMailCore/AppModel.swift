@@ -152,8 +152,8 @@ public final class AppModel {
         let service = service
         guard await Task.detached(operation: { service.isRegistered }).value else {
             await refresh()
-            return RemoteServiceError.notRegistered.message
-                + "\n\nRun this in Terminal, then switch Remote access on again:\n"
+            return "The remote server isn't registered with macOS yet.\n"
+                + "Run this in Terminal, then switch Remote access on again:\n"
                 + RemoteService.registerCommand
         }
         let wasOn = OSAllocatedUnfairLock<Bool?>(initialState: nil)
@@ -171,7 +171,7 @@ public final class AppModel {
             return message
         }
         remoteStartedAt = clock()
-        let result = await Task.detached { Result { try service.load() } }.value
+        let result = await Self.offPool { Result { try service.load() } }
         guard case .failure(let error) = result else {
             await refresh()
             return nil
@@ -190,11 +190,21 @@ public final class AppModel {
         return problem + "\n" + note + " Fix the problem above, then switch Remote access on again."
     }
 
+    /// Run launchctl work on a dispatch thread: unloading can wait up to
+    /// 10 seconds, which shouldn't hold one of Swift's few concurrency threads.
+    private nonisolated static func offPool<T: Sendable>(
+        _ work: @escaping @Sendable () -> T
+    ) async -> T {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async { continuation.resume(returning: work()) }
+        }
+    }
+
     private func stopRemote() async -> String? {
         let service = service
         var problems: [String] = []
         remoteStartedAt = nil
-        let result = await Task.detached { Result { try service.unload() } }.value
+        let result = await Self.offPool { Result { try service.unload() } }
         if case .failure(let error) = result {
             let problem = (error as? RemoteServiceError)?.message ?? "\(error)"
             problems.append(problem + "\nThe remote server may still be running.")

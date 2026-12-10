@@ -858,7 +858,7 @@ Remote access is switched on, but the app sees no running remote server, so remo
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp remote status
 ```
 
-Then follow the entry for what it says, usually [Server: not running](#server-not-running). Common causes: the server refused to start because of the settings or the port, Bridge's Mac was just logged in and it's still starting, or the remote server was stopped with `launchctl` directly. Switching **Remote access** off and on again in the app restarts it.
+Then follow the entry for what it says, usually [Server: not running](#server-not-running). Common causes: the server refused to start because of the settings or the port, you just logged in and the server is still starting, or the remote server was stopped with `launchctl` directly. Switching **Remote access** off and on again in the app restarts it.
 
 ### Remote access isn't set up yet
 
