@@ -73,7 +73,7 @@ Bridge runs on your Mac and listens only on this computer. bridge-mail-mcp conne
 The [menu bar app](app.md) is part of every release from 0.2.0 on. It is optional and isn't part of how the assistant reaches your mail. The server enforces every rule whether or not the app is running.
 
 - It never connects to Bridge and never reads or stores your Bridge password.
-- Its only change to your Mac is saving `settings.json` when you change a permission, with the same checks the `settings` commands use. It won't change a missing or broken settings file.
+- Its only changes to your Mac are saving `settings.json` when you change a setting, with the same checks the `settings` commands use, and, from 0.3.0, asking macOS to start or stop the remote server when you use the **Remote access** switch. It won't change a missing or broken settings file.
 - It reads `activity.db` without changing it. Any program running as you could write to that file, so the app treats its contents as untrusted and shows them as plain text.
 - Anything that can click its controls, including an AI with control of your screen, can change your permissions. See [where the limits stop](#where-the-limits-stop).
 
@@ -83,16 +83,20 @@ Everything is in `~/Library/Application Support/BridgeMailMCP`, readable only by
 
 - `settings.json`: your profile and options. No password.
 - `bridge-cert.pem`: the Bridge certificate you trusted.
-- `activity.db`: a heartbeat from each running server (its settings state, whether Bridge answers, and whether Bridge's certificate matched the last time it connected), and one row per tool call, with how the call arrived (on this Mac, for now), the tool, whether it was allowed and the refusal code if not, the folder, how many messages, a count-only summary, and how long it took. No message text, no addresses, and no subjects unless you turn them on. Rows older than 30 days are removed, and at most 100,000 calls are kept.
+- `activity.db`: a heartbeat from each running server (its settings state, whether Bridge answers, whether Bridge's certificate matched the last time it connected, and for the remote server, how many requests it refused for authentication), and one row per tool call, with how the call arrived (on this Mac, or remote with the caller's subject from its token), the tool, whether it was allowed and the refusal code if not, the folder, how many messages, a count-only summary, and how long it took. No message text, no addresses, and no subjects unless you turn them on. Rows older than 30 days are removed, and at most 100,000 calls are kept.
 - Lock files, and backups of a settings file or activity log that was damaged.
-- `logs/server.log`: diagnostic messages. No passwords or message text. Error details can include folder names or other text from Bridge, so check it before you share it.
+- `logs/server.log`: diagnostic messages. No passwords, tokens, or message text. Error details can include folder names or other text from Bridge, so check it before you share it. With remote access, refused requests are logged with a fixed reason only, never the token or the caller's address.
+- `logs/remote-stderr.log`: anything the remote server writes to standard error, normally nothing.
+
+With remote access registered, `~/Library/LaunchAgents/io.github.duaneoca.bridge-mail-mcp.remote.plist` tells macOS how to start the remote server. It holds the path of bridge-mail-mcp's Python and nothing secret.
 
 Any program running as you can read these files.
 
 ## What leaves your Mac
 
 - Anything the assistant reads is sent to the company that runs your AI app, the same as pasting it into a chat. Choose an AI provider you are comfortable sharing your mail with.
-- bridge-mail-mcp itself makes no network connections other than to Bridge on this Mac. It has no telemetry.
+- bridge-mail-mcp itself makes no network connections other than to Bridge on this Mac, unless you set up remote access. It has no telemetry.
+- With remote access, the remote server also fetches your identity provider's public keys over HTTPS, from the issuer address in your settings, to check tokens. That's its only outgoing connection besides Bridge.
 - Bridge talks to Proton's servers, as it always does.
 
 ## What you are trusting
@@ -100,11 +104,46 @@ Any program running as you can read these files.
 - **Proton Mail Bridge**, which holds your decrypted mail and your Proton session.
 - **macOS**, including the Keychain and file permissions.
 - **Your AI app and its provider**, which see everything the assistant reads.
+- **With remote access: your identity provider and your tunnel provider.** See [remote access](#remote-access).
 - **This code and its dependencies.** It is open source under the MIT license. Its runtime dependencies use permissive licenses and are checked for known vulnerabilities in CI.
 
-## Not covered yet
+## Remote access
 
-Remote access, so an assistant running in the cloud can reach your mail while you are away, is planned for a later release. It will add an identity provider, a tunnel provider, and stolen tokens to this page. Until then, bridge-mail-mcp has no network listener.
+From 0.3.0, you can let an AI agent in the cloud reach your mail through a public address. It's off unless you set it up with the [remote access guide](remote.md). Without it, bridge-mail-mcp has no network listener.
+
+### What changes
+
+- **An internet address that can read your mail.** The remote server listens only on `127.0.0.1`, and a tunnel you set up carries requests to it. Anyone who knows the address can send requests. Every request needs a token your identity provider signed, for your public address, for a subject on your allowed list, and not expired. Anything else is refused before it reaches a tool, and nothing about the refused token is stored.
+- **Remote callers have their own limit.** A remote call needs your settings, the remote limit (`remote.max_profile`, read-only unless you change it), and the token's permissions (`mail:read`, `mail:organize`) all to allow it. A remote caller can never do more than a local one. Every remote call is in the activity log with the caller's subject.
+- **You can switch it off at once.** The **Remote access** switch, `remote stop`, `settings remote off`, and `pause` all make every remote call refuse on the next request. Removing a subject from the allowed list stops that caller on its next call, and also ends its requests that are still running.
+
+### Your identity provider
+
+The identity provider (Auth0 in the guide) decides who gets a token. Anyone who can sign in as your user there, or who controls the provider, can get a token that bridge-mail-mcp accepts, up to your remote limit.
+
+- Turn on multi-factor authentication for your provider account and for the user you allow.
+- Keep the allowed list to your own user's subject.
+- If you turn on dynamic client registration, anyone can register an application in your tenant. That doesn't get them a token for your user, but it's one more thing to watch in the provider's logs.
+- bridge-mail-mcp trusts the keys published at your issuer's address. Someone who controls that address, or your DNS for it, could sign tokens. Use your provider's own domain, not a custom one you don't fully control.
+
+### Your tunnel provider
+
+- **Cloudflare Tunnel** ends HTTPS at Cloudflare's edge. Cloudflare can read every request and response, including mail the agent reads and the tokens it sends. You're trusting Cloudflare with that.
+- **Tailscale Funnel** relays the encrypted connection, and HTTPS ends on your Mac. Tailscale can see that a connection happened, not what's in it.
+- Either provider can stop forwarding requests, or forward them somewhere else. That can deny you remote access, but it can't produce a valid token.
+
+### Stolen tokens
+
+A token is a password for its lifetime. Someone who copies one, from the agent's provider or a log, can use it until it expires, within your remote limit and the token's permissions.
+
+- That's why the remote limit starts at read-only. With `organize`, a stolen token can also draft, move, and flag mail, all of which can be undone. No token can send or delete mail.
+- Keep token lifetimes short at your provider. The guide sets one hour.
+- If you think a token was stolen, switch off **Remote access** or remove the subject from the allowed list. Both take effect on the next request, before the token expires.
+- Tokens are never written to `activity.db` or the logs.
+
+### Your AI agent's provider
+
+The company running the cloud agent receives what the agent reads, as with a local AI app. It also holds the agent's tokens, and usually a refresh token that lets it get new ones while you're away. Revoke the agent's access at your identity provider when you stop using it.
 
 ## Reporting a security problem
 

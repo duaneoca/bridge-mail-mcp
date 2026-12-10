@@ -783,6 +783,25 @@ bridge-mail-mcp reads your provider's discovery document and keys over HTTPS. Th
 
 Keys that were already fetched keep working for up to four hours while the provider is unreachable.
 
+### Auth0 errors
+
+These appear in your browser or your agent while signing in, before bridge-mail-mcp sees anything. Each names the step of [remote access](remote.md#step-2-set-up-auth0) to check.
+
+- **Callback URL mismatch**: the agent's callback URL isn't in the application's **Allowed Callback URLs** (step 2.5). Copy it from the agent's documentation exactly. For Claude, both URLs in [the Claude example](remote.md#example-claude).
+- **Service not found**, followed by an address: no Auth0 API has that address as its **Identifier**. The identifier must equal your public address exactly: lower case, with `/mcp`, and no `/` at the end (step 2.3). An identifier can't be edited, so create a new API with the right one and delete the old one.
+- **`wrong_audience` in `server.log`** after a sign-in that seemed to work: Auth0 issued a token for something other than your server. Turn on **Resource Parameter Compatibility Profile** (step 2.2), then have the agent sign in again.
+- **The agent works for a day, then asks you to sign in again**: it isn't getting refresh tokens. Turn on **Allow Offline Access** on the API (step 2.3) and tick **Refresh Token** under the application's grant types (step 2.5), then sign in again.
+- **The token has no `mail:read` permission**: see [the remote caller's sign-in token doesn't grant mail:read](#the-remote-callers-sign-in-token-doesnt-grant-mailread).
+- **An agent that registered itself can't sign in, or says no connection is available**: promote the sign-in connection to domain level and set the API's default permissions for third-party applications, as in [agents that register themselves](remote.md#agents-that-register-themselves).
+
+### Cloudflare error 524
+
+Cloudflare closes a request that gets no answer for 125 seconds. A tool call on a very large mailbox can take that long. Try a narrower search, such as one folder or a shorter date range. Cloudflare's paid Enterprise plan is the only way to raise the limit.
+
+### Tailscale says Funnel isn't supported
+
+Some macOS versions of Tailscale can't run Funnel, and Tailscale's documentation disagrees about which. Install the open-source version of Tailscale for macOS from Tailscale's [macOS variants](https://tailscale.com/kb/1065/macos-variants) page, then run `tailscale funnel --bg 8765` again. Or use Cloudflare Tunnel instead.
+
 ## Your AI app
 
 ### Couldn't find the installed command

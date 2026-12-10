@@ -1,6 +1,6 @@
 # Architecture
 
-Status: milestone 1 and 2 sections are current. The remote access (M3) section describes the server side as built; the launchd and app parts are completed later in M3.
+Status: milestone 1, 2, and 3 sections are current.
 
 ## Processes
 
@@ -71,7 +71,7 @@ The `mcp` package brings HTTP libraries (starlette, uvicorn, httpx2) with it. Fr
 
 ## Menu bar app (M2)
 
-Planned in this milestone; this section is completed as it is built. See SPEC section 8 and decisions 0011 to 0014.
+See SPEC section 8 and decisions 0011 to 0014, and 0019 for the M3 Remote tab.
 
 ```text
   BridgeMailMCP.app (SwiftUI, macOS 15+, not sandboxed)
@@ -85,6 +85,7 @@ Planned in this milestone; this section is completed as it is built. See SPEC se
   |  BlockedFolders                           |
   |  ActivityReader (SQLite, read-only),      |<--- read every 1 s ------------- activity.db
   |  ActivityFeed, StatusModel (pure)         |
+  |  RemoteService, RemoteStatus (M3)         |---- /bin/launchctl print, bootstrap, bootout
   +-------------------------------------------+
 ```
 
@@ -98,17 +99,19 @@ Planned in this milestone; this section is completed as it is built. See SPEC se
 | `ActivityFeed` | Builds up the newest 500 calls from successive reads: new calls by id, calls that were running read again, and a fresh start when the server replaced the log. A passing problem (the file was busy) keeps the last picture; any other clears it |
 | `BlockedFolders` | Adds and removes blocked folders with the server's own comparison (`policy.normalize_folder_name`): NFKC, Python's full case folding, and the same trimming, so the app and server agree on duplicates and on Trash and Spam. The case folding is a table generated from Python's `str.casefold` (`PythonUnicode.swift`), and names with a character the server's Unicode doesn't assign are refused, because Unicode never changes how an assigned character normalizes; a Python test fails if the tables drift. Names with an empty part, which no folder has, are refused too, and `shared/folder-names.json` holds cases both sides check |
 | `AppModel` | The one object the UI watches. Started once when the app launches, it reads `settings.json` and `activity.db` off the main thread once a second, drops a read that finishes after a newer one, works out the status, and saves each change through `SettingsStore.update`, which applies just that change to the file as it is on disk under the lock. A failed Pause also gives the `bridge-mail-mcp pause` command, which works when the app can't save |
+| `RemoteService` (M3) | The Remote access switch's launchd steps, the same as `service.py`'s: `print` to read the agent's state, `bootstrap` to load it, `bootout` and a wait until launchd lets it go to unload it, never `kickstart`. Runs only `/bin/launchctl`, without a shell, with an empty environment, a 15-second limit (then SIGTERM, then SIGKILL), and arguments built from the fixed label, the user's ID, and the fixed plist path, with the home folder from `getpwuid`. Counts the plist as registered only if it's a regular file the user owns, and never reads it. It's the only code in the app that starts a program; a test checks that |
+| `RemoteStatus` (M3) | The Remote line (off, running, starting, not running, still running while off, can't tell) and the rejected-request count, summed without overflow and capped, from fresh `http` heartbeats |
 | `StatusModel` | Turns the feed, the app's own read of `settings.json`, and the time into green, yellow, or red lines with reasons, worded as the troubleshooting headings. A heartbeat counts when its `last_seen` is within 10 seconds either way. Any running server's failure counts (Bridge unreachable, certificate mismatch, or settings it can't use), whatever times the rows claim, so one server's good result can't hide another's bad one. A certificate match isn't shown as current while Bridge is unreachable. Bridge and certificate lines carry the time the server found the result, never a time in the future. No I/O, so every case is a unit test |
 
 `BridgeMailCore` is a static framework linked into the app binary. A dynamic one would be refused at launch: the hardened runtime loads only libraries signed by the app's own team, and the default ad-hoc signature has no team. The UI target stays thin; anything worth testing goes in the core, which `BridgeMailCoreTests` tests without starting the app.
 
 The UI target holds the menu (status line, Pause or Resume, open the window, Open at Login through `SMAppService`, Quit), the icon (an envelope colored by the status, plain until the first read, with a spoken label), and the window's Status, Activity, Permissions, and Account tabs. Every control writes through `AppModel`; a failed save shows its message. Text from either file is shown with `Text(verbatim:)`, after `DisplayText` escaping, so nothing in it is read as Markdown, and rows clip their contents.
 
-The app's only writes are to `settings.json`. In M2 it has no Keychain, IMAP, SMTP, or MCP client config code (decision 0014); those arrive, for Keychain and client config only, in M4.
+The app's only writes are to `settings.json`. In M2 it has no Keychain, IMAP, SMTP, or MCP client config code (decision 0014); those arrive, for Keychain and client config only, in M4. From M3 it also runs `/bin/launchctl` for the Remote access switch (decision 0019). `AppModel.setRemote` does what `remote start` and `remote stop` do, in the same order: on, it checks the registration and the setup, saves `remote.enabled`, then loads the agent, and puts the switch back (and unloads) if loading fails; off, it saves `remote.enabled = false` first, then unloads, trying both. launchctl runs on a dispatch thread, since unloading can wait 10 seconds.
 
 ## Remote access (M3)
 
-A launchd agent runs `bridge-mail-mcp serve --http`, the Streamable HTTP transport on `127.0.0.1`. A tunnel (Cloudflare Tunnel or Tailscale Funnel) gives it a public URL. See SPEC section 6, "HTTP server", and `decisions/0006-remote-access.md`.
+A launchd agent runs `bridge-mail-mcp serve --http --service`, the Streamable HTTP transport on `127.0.0.1`. `bridge-mail-mcp remote register` writes the agent's plist, and `remote start` and `remote stop`, or the app's switch, load and unload it. A tunnel (Cloudflare Tunnel or Tailscale Funnel) gives it a public URL. See SPEC section 6, "HTTP server", and `decisions/0006-remote-access.md`.
 
 ```text
 uvicorn (socket bound by http/serve.py on 127.0.0.1)
