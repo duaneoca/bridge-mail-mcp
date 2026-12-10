@@ -24,6 +24,8 @@ cd ~/bridge-mail-mcp/server
 | Block moves into a folder | `uv run bridge-mail-mcp settings block-folder "Folders/Receipts"` |
 | Unblock a folder | `uv run bridge-mail-mcp settings unblock-folder "Folders/Receipts"` |
 | Include subjects in the activity log | `uv run bridge-mail-mcp settings subjects on` |
+| Set up remote access (from 0.3.0) | `uv run bridge-mail-mcp settings remote ...`; see [remote access](remote.md#step-3-tell-bridge-mail-mcp-about-it) |
+| Turn remote access on or off | `uv run bridge-mail-mcp settings remote on` or `off` |
 | Pause everything | `uv run bridge-mail-mcp pause` |
 | Resume | `uv run bridge-mail-mcp resume` |
 
@@ -35,7 +37,7 @@ You can also edit the file in a plain text editor. If you use TextEdit, turn off
 
 bridge-mail-mcp **fails closed**. If the settings file is missing, can't be read, or has any mistake in it, **every tool refuses**, so the assistant gets no mail at all, and the server logs the reason. Nothing in a broken file is trusted, not even settings that look correct. The assistant is told the settings have a problem, and `uv run bridge-mail-mcp settings show` lists what's wrong, with the line number or setting name for each problem. See [troubleshooting](troubleshooting.md#bridge-mail-mcps-settings-file-has-a-problem-so-every-tool-refuses-until-its-fixed) for how to read it.
 
-The settings commands and the menu bar app won't edit a broken file, so they can't make it worse. The exception is `pause`: it saves a copy of the broken file (named `settings.json.invalid-` plus the date and time) and then replaces it with a new, paused, read-only file. It keeps your `account` section if that section on its own is correct, so you don't have to run setup again. It resets everything else to the defaults (read-only profile, no tool switches, no blocked folders, subjects off) and tells you so. Copy any settings you want back from the saved copy, or set them again with the `settings` commands, then run `resume`. `pause` works with a broken file as long as the settings folder can be written to. If it can't save the copy, it changes nothing and tells you why.
+The settings commands and the menu bar app won't edit a broken file, so they can't make it worse. The exception is `pause`: it saves a copy of the broken file (named `settings.json.invalid-` plus the date and time) and then replaces it with a new, paused, read-only file. It keeps your `account` section if that section on its own is correct, so you don't have to run setup again. It resets everything else to the defaults (read-only profile, no tool switches, no blocked folders, subjects off, remote access off and its settings removed) and tells you so. Copy any settings you want back from the saved copy, or set them again with the `settings` commands, then run `resume`. `pause` works with a broken file as long as the settings folder can be written to. If it can't save the copy, it changes nothing and tells you why.
 
 The file must be strict JSON: no duplicate settings, no `\u` escapes for half of a character pair (`\ud800` to `\udfff` on their own; a correct pair such as `\ud83d\udceb` is fine), `true` and `false` rather than `1` and `0`, whole numbers without quotes or a decimal point (`1143`, not `"1143"` or `1143.0`), and no settings that aren't listed on this page.
 
@@ -72,7 +74,7 @@ In the [menu bar app](app.md), choose **Pause** or **Resume** from the menu.
 | Setting | Default | What it does |
 |---|---|---|
 | `_about` | a note pointing to this page | A note for people reading the file. bridge-mail-mcp ignores it, so you can change it, as long as it stays text of up to 1,000 characters. JSON doesn't allow comments, so this is where the file explains itself. The `settings` commands and `pause` rewrite it each time they save. |
-| `schema_version` | `1` | Version of the settings format. Don't change it. From release 0.3.0 it becomes `2` when a `remote` section is added. |
+| `schema_version` | `1` | Version of the settings format: `1`, or `2` when the file has a `remote` section. A `remote` section in a version `1` file is a mistake. The `settings` commands set it for you. |
 | `kill_switch` | `false` | `true` pauses every tool. |
 | `profile` | `"read_only"` | `read_only`, `organize`, or `custom`. See [profiles](#profiles). |
 
@@ -127,9 +129,9 @@ From release 0.3.0. Remote access lets an AI agent running in the cloud reach yo
 
 | Setting | Default | What it does |
 |---|---|---|
-| `remote.enabled` | `false` | `true` lets the remote server answer tool calls. With `false`, every remote call refuses with "Remote access is turned off", even if the remote server is running. Local use doesn't change. |
-| `remote.public_url` | none | Can be left out while you set up, but remote access won't start without it. The web address your tunnel gives the server, including the path, such as `https://mail.example.com/mcp`. Must start with `https://`, with no user name, `?`, or `#`. Tokens must be issued for exactly this address. |
-| `remote.issuer` | none | Can be left out while you set up, but remote access won't start without it. Your identity provider's issuer address, such as `https://example.us.auth0.com/`. Must start with `https://`. It must match what the provider reports, including any trailing `/`. |
+| `remote.enabled` | `false` | `true` lets the remote server answer tool calls. It can only be `true` when `public_url`, `issuer`, and at least one subject are set; otherwise the file is invalid. With `false`, every remote call refuses with "Remote access is turned off", even if the remote server is running. Local use doesn't change. |
+| `remote.public_url` | none | Can be left out while you set up, but remote access won't start without it. The web address your tunnel gives the server, including the path, such as `https://mail.example.com/mcp`. Must start with `https://`, with a lower-case host name (not an IP address), no user name, `?`, or `#`, no `:443` (leave the port out), and no `.` or `..` in the path. Tokens must be issued for exactly this address, character for character. |
+| `remote.issuer` | none | Can be left out while you set up, but remote access won't start without it. Your identity provider's issuer address, such as `https://example.us.auth0.com/`. Same rules as `public_url`. It must match what the provider reports character for character, including any trailing `/`. |
 | `remote.allowed_subjects` | `[]` | The accounts allowed in, by the provider's subject ID (for Auth0, a value such as `auth0\|6571...`). Up to 20. An empty list lets nobody in. |
 | `remote.max_profile` | `"read_only"` | The most a remote caller may do: `read_only` or `organize`. Remote calls get whichever is less: this, your `profile`, and the token's scopes. |
 | `remote.port` | `8765` | The port the remote server listens on, on this Mac only (`127.0.0.1`). 1024 to 65535. Your tunnel points at it. |

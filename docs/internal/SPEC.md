@@ -192,7 +192,7 @@ Setup details:
 }
 ```
 
-`public_url` and `issuer` may be left out while the user is still setting up, so each `settings remote` command can save on its own. When present they must be `https` URLs without user info, query, or fragment, at most 2,048 characters. `settings remote on`, `remote start`, the app's switch, and `serve --http` refuse until both are set and `allowed_subjects` isn't empty. `port` is 1024 to 65535. `max_profile` is `read_only` or `organize`. `allowed_subjects` holds up to 20 strings of 1 to 255 printable characters. Like any other mistake, an invalid `remote` block locks every tool, local ones included.
+`public_url` and `issuer` may be left out while the user is still setting up, so each `settings remote` command can save on its own. When present they must be `https` URLs in one spelling only, at most 2,048 characters: a lower-case DNS host name (never an IP address or a single label), no port or a port other than 443 without leading zeros, and a path with no dot segments, no `//`, and only valid `%` escapes, with no user info, query, or fragment. The exact rule is in `shared/settings-vectors/README.md`. The server compares them exactly, as text, with the token's `aud` and `iss`, the discovery document's `issuer`, and the `Host` header; it never normalizes them. `remote.enabled: true` is invalid unless both are set and `allowed_subjects` isn't empty, so a switched-on but incomplete section locks every tool; `settings remote on` and `disallow-subject` refuse to create that state. `port` is 1024 to 65535. `max_profile` is `read_only` or `organize`. `allowed_subjects` holds up to 20 strings of 1 to 255 printable characters. Like any other mistake, an invalid `remote` block locks every tool, local ones included.
 
 ## 4. Tools
 

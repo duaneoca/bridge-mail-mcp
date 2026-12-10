@@ -155,7 +155,7 @@ def test_long_values_are_shortened() -> None:
             full_document(account=dict(ACCOUNT, bridge_user=5)),
             "account.bridge_user: should be text in double quotes, but is 5",
         ),
-        (full_document(schema_version=2), "schema_version: should be 1, but is 2"),
+        (full_document(schema_version=3), "schema_version: should be one of 1, 2, but is 3"),
         (
             full_document(account=dict(ACCOUNT, imap_port=0)),
             "account.imap_port: should be from 1 to 65535, but is 0",
@@ -195,18 +195,18 @@ def test_several_missing_settings_are_named_once() -> None:
 
 
 def test_every_problem_is_listed() -> None:
-    document = full_document(profile="readonly", kill_switch=0, schema_version=2)
+    document = full_document(profile="readonly", kill_switch=0, schema_version=3)
     assert validation_problem(document) == (
         "3 problems:\n"
         "- kill_switch: should be true or false, without quotes, but is 0\n"
         '- profile: should be one of "read_only", "organize", "custom", but is "readonly"\n'
-        "- schema_version: should be 1, but is 2"
+        "- schema_version: should be one of 1, 2, but is 3"
     )
 
 
 def test_long_problem_lists_are_capped() -> None:
     document = full_document(
-        profile="x", kill_switch=0, schema_version=2, a=1, tools={"set_flags": 1}, activity=1
+        profile="x", kill_switch=0, schema_version=3, a=1, tools={"set_flags": 1}, activity=1
     )
     problem = validation_problem(document)
     assert problem is not None
@@ -245,7 +245,7 @@ def test_non_loopback_host_is_invalid(host: str) -> None:
         full_document(account=dict(ACCOUNT, imap_port=True)),
         full_document(account=dict(ACCOUNT, imap_port=70000)),
         full_document(account=dict(ACCOUNT, keychain_service="bad name!")),
-        full_document(schema_version=2),
+        full_document(schema_version=3),
         full_document(schema_version=1.0),
         full_document(schema_version=True),
         full_document(account=dict(ACCOUNT, imap_port=1143.0)),

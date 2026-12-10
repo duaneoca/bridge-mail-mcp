@@ -1,0 +1,29 @@
+{
+  "schema_version": 2,
+  "kill_switch": false,
+  "profile": "read_only",
+  "remote": {
+    "allowed_subjects": [
+      "subject-0",
+      "subject-1",
+      "subject-2",
+      "subject-3",
+      "subject-4",
+      "subject-5",
+      "subject-6",
+      "subject-7",
+      "subject-8",
+      "subject-9",
+      "subject-10",
+      "subject-11",
+      "subject-12",
+      "subject-13",
+      "subject-14",
+      "subject-15",
+      "subject-16",
+      "subject-17",
+      "subject-18",
+      "subject-19"
+    ]
+  }
+}

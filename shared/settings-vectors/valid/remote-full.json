@@ -1,0 +1,16 @@
+{
+  "schema_version": 2,
+  "kill_switch": false,
+  "profile": "read_only",
+  "remote": {
+    "enabled": true,
+    "public_url": "https://mail.example.com/mcp",
+    "issuer": "https://example.us.auth0.com/",
+    "allowed_subjects": [
+      "auth0|0001",
+      "user-two"
+    ],
+    "max_profile": "organize",
+    "port": 1024
+  }
+}

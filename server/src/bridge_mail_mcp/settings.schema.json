@@ -13,8 +13,9 @@
       "maxLength": 1000
     },
     "schema_version": {
+      "description": "1, or 2 when the file has a remote section.",
       "type": "integer",
-      "const": 1
+      "enum": [1, 2]
     },
     "kill_switch": {
       "type": "boolean"
@@ -63,6 +64,9 @@
         "include_subjects": { "type": "boolean" }
       }
     },
+    "remote": {
+      "$ref": "#/$defs/remote"
+    },
     "attachments": {
       "type": "object",
       "additionalProperties": false,
@@ -77,6 +81,45 @@
     }
   },
   "$defs": {
+    "remote": {
+      "description": "Remote access (from 0.3.0). Missing means off. Needs schema_version 2.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "public_url": {
+          "description": "An https:// address: a host, then optionally a port and a path. No user name, ? or #. Checked in code.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "issuer": {
+          "description": "The identity provider's issuer, with the same rules as public_url.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "allowed_subjects": {
+          "description": "Token subjects allowed in. No control characters. Empty lets nobody in.",
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "max_profile": {
+          "enum": ["read_only", "organize"]
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535
+        }
+      }
+    },
     "account": {
       "type": "object",
       "additionalProperties": false,

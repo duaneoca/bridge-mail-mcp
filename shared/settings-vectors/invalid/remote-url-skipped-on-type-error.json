@@ -1,0 +1,9 @@
+{
+  "schema_version": 2,
+  "kill_switch": false,
+  "profile": "read_only",
+  "remote": {
+    "public_url": "http://a",
+    "port": "8765"
+  }
+}

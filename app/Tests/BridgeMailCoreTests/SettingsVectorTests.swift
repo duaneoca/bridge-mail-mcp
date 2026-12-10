@@ -18,6 +18,16 @@ enum Vectors {
         var blocked_folders: [String]
         var include_subjects: Bool
         var has_account: Bool
+        var remote: Remote?
+    }
+
+    struct Remote: Decodable, Sendable, Equatable {
+        var enabled: Bool
+        var public_url: String?
+        var issuer: String?
+        var allowed_subjects: [String]
+        var max_profile: String
+        var port: Int
     }
 
     struct Invalid: Decodable, Sendable {
@@ -86,6 +96,18 @@ struct SettingsVectorTests {
             settings.blockedFolders.map(JSONText.init) == want.blocked_folders.map(JSONText.init))
         #expect(settings.includeSubjects == want.include_subjects)
         #expect((settings.account != nil) == want.has_account)
+        #expect((settings.remote == nil) == (want.remote == nil))
+        if let remote = settings.remote, let wanted = want.remote {
+            #expect(remote.enabled == wanted.enabled)
+            // Compared as code points, as above.
+            #expect(remote.publicURL.map(JSONText.init) == wanted.public_url.map(JSONText.init))
+            #expect(remote.issuer.map(JSONText.init) == wanted.issuer.map(JSONText.init))
+            #expect(
+                remote.allowedSubjects.map(JSONText.init)
+                    == wanted.allowed_subjects.map(JSONText.init))
+            #expect(remote.maxProfile.rawValue == wanted.max_profile)
+            #expect(remote.port == wanted.port)
+        }
     }
 
     @Test(arguments: Vectors.names("invalid"))
@@ -152,9 +174,23 @@ struct CrossCheckOutput {
         ]
         unusual.downloadDir = "~/T\u{E9}l\u{E9}chargements"
 
+        var emptyRemote = Settings()
+        emptyRemote.remote = RemoteSettings()
+
+        var remote = Settings()
+        var section = RemoteSettings()
+        section.enabled = true
+        section.publicURL = "https://mail.example.com:8443/mcp/a~b"
+        section.issuer = "https://example.us.auth0.com/"
+        section.allowedSubjects = ["auth0|0001", "R\u{E9}my \u{202E}x", "\"q\" \\"]
+        section.maxProfile = .organize
+        section.port = 65535
+        remote.remote = section
+
         return [
             ("default", Settings()), ("paused-organize", paused), ("custom-all", custom),
-            ("account", account), ("unusual-text", unusual),
+            ("account", account), ("unusual-text", unusual), ("remote-empty", emptyRemote),
+            ("remote-full", remote),
         ]
     }
 
@@ -168,7 +204,18 @@ struct CrossCheckOutput {
                 "keychain_service": value.keychainService,
             ]
         }
+        var remote: Any = NSNull()
+        if let value = settings.remote {
+            remote = [
+                "enabled": value.enabled,
+                "public_url": value.publicURL.map { $0 as Any } ?? NSNull(),
+                "issuer": value.issuer.map { $0 as Any } ?? NSNull(),
+                "allowed_subjects": value.allowedSubjects,
+                "max_profile": value.maxProfile.rawValue, "port": value.port,
+            ]
+        }
         return [
+            "remote": remote,
             "kill_switch": settings.killSwitch, "profile": settings.profile.rawValue,
             "enabled_tools": settings.enabledTools.map(\.rawValue).sorted(),
             "account": account, "blocked_folders": settings.blockedFolders,

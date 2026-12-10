@@ -26,10 +26,15 @@ from typing import Any, Final, Literal, cast
 from jsonschema import Draft202012Validator, validators
 
 Profile = Literal["read_only", "organize", "custom"]
+RemoteProfile = Literal["read_only", "organize"]
 ImapSecurity = Literal["starttls", "ssl"]
 LockReason = Literal["missing", "invalid"]
 
 SCHEMA_VERSION: Final = 1
+# Files with a remote section are version 2, so an older server or app, which
+# doesn't know remote access, refuses them instead of misreading them.
+REMOTE_SCHEMA_VERSION: Final = 2
+DEFAULT_REMOTE_PORT: Final = 8765
 MAX_SETTINGS_BYTES: Final = 64 * 1024
 DEFAULT_KEYCHAIN_SERVICE: Final = "bridge_mail_mcp"
 DEFAULT_DOWNLOAD_DIR: Final = "~/Downloads/BridgeMailMCP"
@@ -49,6 +54,19 @@ _MAX_PROBLEM_CHARS: Final = 200
 RESERVED_TOOLS: Final = frozenset({"download_attachment"})
 _KEYCHAIN_SERVICE: Final = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 _CONTROL_CHARACTER: Final = re.compile(r"[\x00-\x1f\x7f]")
+# remote.public_url and remote.issuer are compared exactly, as text, with the
+# token's audience and issuer and the Host header, so the rule only accepts
+# one spelling of each address. See is_https_url. The Swift app checks the
+# same rule code point by code point.
+_URL_HOST_CHARACTERS: Final = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-")
+_URL_PATH_CHARACTERS: Final = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~!$&'()*+,;=:@%/-"
+)
+_HEX_DIGITS: Final = frozenset("0123456789abcdefABCDEF")
+_MAX_URL_PORT: Final = 65535
+_DEFAULT_HTTPS_PORT: Final = 443
+_MAX_LABEL: Final = 63
+_MAX_PORT_DIGITS: Final = 5
 # JSON can spell half of a UTF-16 pair as an escape such as \ud800. Python
 # keeps it as a lone surrogate, which isn't a real character: it can't be
 # encoded as UTF-8, and the Swift app can't hold it. Treated like bytes that
@@ -70,6 +88,30 @@ class Account:
 
 
 @dataclass(frozen=True)
+class Remote:
+    """Remote access settings. See docs/configuration.md#remote."""
+
+    enabled: bool = False
+    public_url: str | None = None
+    issuer: str | None = None
+    allowed_subjects: tuple[str, ...] = ()
+    max_profile: RemoteProfile = "read_only"
+    port: int = DEFAULT_REMOTE_PORT
+
+    @property
+    def missing_for_start(self) -> tuple[str, ...]:
+        """What must be set before remote access can be switched on. Empty when ready."""
+        missing = []
+        if self.public_url is None:
+            missing.append("remote.public_url")
+        if self.issuer is None:
+            missing.append("remote.issuer")
+        if not self.allowed_subjects:
+            missing.append("remote.allowed_subjects")
+        return tuple(missing)
+
+
+@dataclass(frozen=True)
 class Settings:
     kill_switch: bool = False
     profile: Profile = "read_only"
@@ -78,6 +120,8 @@ class Settings:
     blocked_folders: tuple[str, ...] = ()
     include_subjects: bool = False
     download_dir: str = DEFAULT_DOWNLOAD_DIR
+    # None when the file has no remote section: remote access is off.
+    remote: Remote | None = None
     # Set only by load() when the file is missing or bad. Never read from or
     # written to the file. A locked server refuses every tool.
     locked: LockReason | None = None
@@ -208,6 +252,91 @@ def _shorten(message: str) -> str:
     return message
 
 
+def _is_url_host(host: str) -> bool:
+    """A lower-case DNS name: two or more labels, never an IP address."""
+    labels = host.split(".")
+    if len(labels) < 2:  # noqa: PLR2004 - a name with at least one dot
+        return False
+    for label in labels:
+        if not 1 <= len(label) <= _MAX_LABEL or not set(label) <= _URL_HOST_CHARACTERS:
+            return False
+        if label[0] == "-" or label[-1] == "-":
+            return False
+    # Every top-level domain starts with a letter. This refuses 127.0.0.1,
+    # 2130706433, and 0x7f.1, which resolvers read as addresses.
+    return labels[-1][0].isalpha()
+
+
+def _is_url_port(port: str) -> bool:
+    """1 to 65535 without leading zeros, and never 443, which is the default."""
+    if not 1 <= len(port) <= _MAX_PORT_DIGITS or not port.isascii() or not port.isdigit():
+        return False
+    if port[0] == "0":
+        return False
+    return 1 <= int(port) <= _MAX_URL_PORT and int(port) != _DEFAULT_HTTPS_PORT
+
+
+def _is_url_path(path: str) -> bool:
+    """A path in one spelling only: no dot segments, no //, only valid escapes."""
+    if not set(path) <= _URL_PATH_CHARACTERS or "//" in path:
+        return False
+    for index, char in enumerate(path):
+        if char == "%":
+            escape = path[index + 1 : index + 3]
+            if len(escape) != 2 or not set(escape) <= _HEX_DIGITS:  # noqa: PLR2004
+                return False
+            if escape.lower() == "2e":  # an escaped dot could make a dot segment
+                return False
+    return all(segment not in (".", "..") for segment in path.split("/"))
+
+
+def is_https_url(text: str) -> bool:
+    """Whether `text` meets the rule for remote.public_url and remote.issuer.
+
+    `https://`, a lower-case host name (not an IP address), an optional port
+    other than 443, and an optional path. No user name, query, or fragment,
+    and nothing outside ASCII. See shared/settings-vectors/README.md.
+    """
+    scheme = "https://"
+    if not text.startswith(scheme):
+        return False
+    rest = text[len(scheme) :]
+    authority, slash, path = rest.partition("/")
+    host, colon, port = authority.partition(":")
+    if not _is_url_host(host) or (colon and not _is_url_port(port)):
+        return False
+    return not slash or _is_url_path(slash + path)
+
+
+_URL_PROBLEM: Final = (
+    "should be an https:// address with a lower-case host name, no user name, ? or #, "
+    "and only letters, digits, and URL punctuation. See docs/configuration.md"
+)
+_INCOMPLETE_PROBLEM: Final = (
+    "can't be true until remote.public_url, remote.issuer, and remote.allowed_subjects are set"
+)
+
+
+def _remote_text_problems(remote: Mapping[str, Any]) -> list[str]:
+    """Checks the schema's regex dialect can't express exactly, in the file's order."""
+    problems = [
+        f"remote.{name}: {_URL_PROBLEM}"
+        for name in ("public_url", "issuer")
+        if name in remote and not is_https_url(remote[name])
+    ]
+    problems.extend(
+        f"remote.allowed_subjects.{index}: contains a control character or line break"
+        for index, subject in enumerate(remote.get("allowed_subjects", []))
+        if _CONTROL_CHARACTER.search(subject)
+    )
+    incomplete = (
+        "public_url" not in remote or "issuer" not in remote or not remote.get("allowed_subjects")
+    )
+    if remote.get("enabled") is True and incomplete:
+        problems.append(f"remote.enabled: {_INCOMPLETE_PROBLEM}")
+    return problems
+
+
 def _account_text_problem(account: Mapping[str, Any]) -> str | None:
     """Checks the schema's regex dialect can't express exactly."""
     if _CONTROL_CHARACTER.search(account["bridge_user"]):
@@ -272,8 +401,6 @@ def _plain_error(error: Any) -> str:  # noqa: PLR0911 - one wording per rule
     if rule == "enum":
         choices = ", ".join(json.dumps(choice) for choice in expected)
         return f"should be one of {choices}, but is {_show_value(value)}"
-    if rule == "const":
-        return f"should be {json.dumps(expected)}, but is {_show_value(value)}"
     if rule in ("minimum", "maximum"):
         low, high = error.schema.get("minimum"), error.schema.get("maximum")
         return f"should be from {low} to {high}, but is {_show_value(value)}"
@@ -340,11 +467,21 @@ def validation_problems(document: Any) -> list[str]:
         if problem not in seen:  # one "required" error arrives per missing key
             seen.add(problem)
             problems.append(problem)
-    account_has_errors = any(e.absolute_path and e.absolute_path[0] == "account" for e in errors)
-    if isinstance(document, Mapping) and "account" in document and not account_has_errors:
+    if not isinstance(document, Mapping):
+        return problems
+    sections_with_errors = {e.absolute_path[0] for e in errors if e.absolute_path}
+    if "account" in document and "account" not in sections_with_errors:
         text_problem = _account_text_problem(document["account"])
         if text_problem is not None:
             problems.append(text_problem)
+    if "remote" in document and "remote" not in sections_with_errors:
+        problems.extend(_remote_text_problems(document["remote"]))
+    if (
+        "remote" in document
+        and "schema_version" not in sections_with_errors
+        and document.get("schema_version") != REMOTE_SCHEMA_VERSION
+    ):
+        problems.append("schema_version: should be 2, because the file has a remote section")
     return problems
 
 
@@ -390,6 +527,31 @@ def _account_from(document: Any) -> Account | None:
     )
 
 
+def _remote_from(raw: Mapping[str, Any] | None) -> Remote | None:
+    if raw is None:
+        return None
+    return Remote(
+        enabled=raw.get("enabled", False),
+        public_url=raw.get("public_url"),
+        issuer=raw.get("issuer"),
+        allowed_subjects=tuple(raw.get("allowed_subjects", [])),
+        max_profile=raw.get("max_profile", "read_only"),
+        port=raw.get("port", DEFAULT_REMOTE_PORT),
+    )
+
+
+def _remote_document(remote: Remote) -> dict[str, Any]:
+    document: dict[str, Any] = {"enabled": remote.enabled}
+    if remote.public_url is not None:
+        document["public_url"] = remote.public_url
+    if remote.issuer is not None:
+        document["issuer"] = remote.issuer
+    document["allowed_subjects"] = list(remote.allowed_subjects)
+    document["max_profile"] = remote.max_profile
+    document["port"] = remote.port
+    return document
+
+
 def from_document(document: Mapping[str, Any]) -> Settings:
     """Build Settings from a document that has already passed validation."""
     tools = document.get("tools", {})
@@ -403,6 +565,7 @@ def from_document(document: Mapping[str, Any]) -> Settings:
         blocked_folders=tuple(document.get("move", {}).get("blocked_folders", [])),
         include_subjects=document.get("activity", {}).get("include_subjects", False),
         download_dir=document.get("attachments", {}).get("download_dir", DEFAULT_DOWNLOAD_DIR),
+        remote=_remote_from(document.get("remote")),
     )
 
 
@@ -410,7 +573,7 @@ def to_document(settings: Settings) -> dict[str, Any]:
     """Turn Settings into the JSON document written to disk."""
     document: dict[str, Any] = {
         "_about": ABOUT,
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": SCHEMA_VERSION if settings.remote is None else REMOTE_SCHEMA_VERSION,
         "kill_switch": settings.kill_switch,
         "profile": settings.profile,
         "tools": {name: True for name in sorted(settings.enabled_tools)},
@@ -426,6 +589,8 @@ def to_document(settings: Settings) -> dict[str, Any]:
     document["move"] = {"blocked_folders": list(settings.blocked_folders)}
     document["activity"] = {"include_subjects": settings.include_subjects}
     document["attachments"] = {"download_dir": settings.download_dir}
+    if settings.remote is not None:
+        document["remote"] = _remote_document(settings.remote)
     return document
 
 
