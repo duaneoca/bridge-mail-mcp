@@ -77,7 +77,7 @@ def test_calls_table_has_no_column_for_content(log: ActivityLog) -> None:
     max_examples=200, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture]
 )
 @given(
-    caller=ANY_TEXT,
+    caller=ANY_TEXT.filter(bool),  # a call always names its caller
     tool=ANY_TEXT,
     folder=ANY_TEXT,
     summary=ANY_TEXT,
@@ -94,7 +94,7 @@ def test_stored_text_is_bounded_and_printable(  # noqa: PLR0917 - one argument p
     include_subjects: bool,
 ) -> None:
     call = log.begin_call(
-        CallContext(transport="http", caller=caller),
+        CallContext(transport="http", caller=caller, scopes=frozenset()),
         tool,
         allowed=True,
         is_write=False,

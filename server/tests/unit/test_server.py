@@ -27,8 +27,15 @@ from mcp.shared.memory import create_client_server_memory_streams
 
 from bridge_mail_mcp import logs, policy, server, tools
 from bridge_mail_mcp.activity import ActivityError, ActivityLog, Heartbeat
-from bridge_mail_mcp.context import CallContext
-from bridge_mail_mcp.settings import DEFAULT_SETTINGS, Account, Settings, SettingsStore, save
+from bridge_mail_mcp.context import LOCAL_STDIO, CallContext
+from bridge_mail_mcp.settings import (
+    DEFAULT_SETTINGS,
+    Account,
+    Remote,
+    Settings,
+    SettingsStore,
+    save,
+)
 from bridge_mail_mcp.tools import Call, RefusedError, ToolError
 
 ACCOUNT = Account("me@example.test", "127.0.0.1", 1143, "starttls")
@@ -95,7 +102,12 @@ def world(tmp_path: Path) -> Iterator[World]:
     log.open()
     spy = Spy()
     guard = server.Guard(
-        store, log, tmp_path / "bridge-cert.pem", handlers=spy.handlers(), opener=no_mailbox
+        store,
+        log,
+        tmp_path / "bridge-cert.pem",
+        handlers=spy.handlers(),
+        opener=no_mailbox,
+        context=LOCAL_STDIO,
     )
     found = World(tmp_path, store, log, spy, guard)
     found.write(replace(DEFAULT_SETTINGS, account=ACCOUNT))
@@ -264,8 +276,8 @@ def test_subjects_are_logged_only_when_switched_on(world: World) -> None:
 
 
 def test_the_call_context_is_recorded(world: World) -> None:
-    world.guard.context = CallContext(transport="http", caller="someone@example.test")
-    world.guard.run("list_folders", {})
+    remote = CallContext(transport="http", caller="someone@example.test", scopes=frozenset())
+    world.guard.run("list_folders", {}, remote)
     row = world.rows()[0]
     assert (row["transport"], row["caller"]) == ("http", "someone@example.test")
 
@@ -421,7 +433,10 @@ def test_the_tool_can_read_the_settings_again(world: World) -> None:
 
 def test_the_real_tools_get_a_bridge_opener(tmp_path: Path) -> None:
     guard = server.Guard(
-        SettingsStore(tmp_path / "s.json"), ActivityLog(tmp_path / "a.db"), tmp_path
+        SettingsStore(tmp_path / "s.json"),
+        ActivityLog(tmp_path / "a.db"),
+        tmp_path,
+        context=LOCAL_STDIO,
     )
     assert guard.handlers == tools.TOOLS
     assert guard.opener is tools.bridge_opener
@@ -726,3 +741,83 @@ async def test_a_broken_settings_read_lists_only_get_permissions(
 
 def test_calls_run_a_few_at_a_time(world: World) -> None:
     assert server.McpApp(world.guard).limiter.total_tokens == server.MAX_CALLS == 4
+
+
+# Remote callers (decision 0018)
+
+READY_REMOTE = Remote(
+    enabled=True,
+    public_url="https://mail.example.com/mcp",
+    issuer="https://idp.example.com/",
+    allowed_subjects=("auth0|1",),
+)
+REMOTE_READER = CallContext(transport="http", caller="auth0|1", scopes=frozenset({"mail:read"}))
+
+
+def test_a_remote_call_runs_under_the_ceiling(world: World) -> None:
+    world.write(replace(DEFAULT_SETTINGS, account=ACCOUNT, profile="organize", remote=READY_REMOTE))
+    assert world.guard.run("search", {}, REMOTE_READER).error is None
+    refused = world.guard.run("move_message", {}, REMOTE_READER)
+    assert refused.error is not None
+    assert "isn't allowed for remote callers" in refused.error
+    assert [call[0] for call in world.spy.calls] == ["search"]
+    rows = world.rows()
+    assert [(r["transport"], r["caller"], r["reason"]) for r in rows] == [
+        ("http", "auth0|1", None),
+        ("http", "auth0|1", "remote_not_allowed"),
+    ]
+
+
+def test_a_remote_call_refuses_when_remote_access_is_off(world: World) -> None:
+    world.write(
+        replace(DEFAULT_SETTINGS, account=ACCOUNT, remote=replace(READY_REMOTE, enabled=False))
+    )
+    assert world.guard.run("search", {}, REMOTE_READER).error == policy.REMOTE_OFF
+    assert world.spy.calls == []
+    assert world.rows()[0]["reason"] == "remote_off"
+
+
+def test_the_guard_hands_the_callers_context_to_the_tool(world: World) -> None:
+    """If the guard passed LOCAL_STDIO on, every re-check inside the tool would be local."""
+    world.write(replace(DEFAULT_SETTINGS, account=ACCOUNT, remote=READY_REMOTE))
+    world.guard.run("search", {}, REMOTE_READER)
+    assert world.spy.calls[0][1].context is REMOTE_READER
+    world.guard.run("search", {})
+    assert world.spy.calls[1][1].context is LOCAL_STDIO
+
+
+@pytest.mark.anyio
+async def test_a_call_without_a_known_caller_is_refused_end_to_end(world: World) -> None:
+    world.guard.context = None
+    async with Client(server.McpApp(world.guard).build()) as client:
+        result = await client.call_tool("search", {})
+    assert result.is_error
+    assert world.spy.calls == []
+    assert world.rows()[0]["reason"] == "no_caller"
+
+
+def test_a_guard_without_a_caller_refuses(world: World) -> None:
+    world.guard.context = None
+    outcome = world.guard.run("search", {})
+    assert outcome.error == server.INTERNAL_ERROR
+    assert world.spy.calls == []
+    row = world.rows()[0]
+    assert (row["transport"], row["caller"], row["reason"]) == ("http", "unknown", "no_caller")
+
+
+def test_the_tool_list_follows_the_caller() -> None:
+    settings = Settings(profile="organize", remote=READY_REMOTE)
+    local = {tool.name for tool in server.listed_tools(settings, LOCAL_STDIO)}
+    remote = {tool.name for tool in server.listed_tools(settings, REMOTE_READER)}
+    assert local == set(policy.SHIPPED_TOOLS)
+    assert remote == set(policy.READ_ONLY_TOOLS)
+    nothing = CallContext(transport="http", caller="auth0|1", scopes=frozenset())
+    assert {tool.name for tool in server.listed_tools(settings, nothing)} == {"get_permissions"}
+
+
+@pytest.mark.anyio
+async def test_a_list_without_a_known_caller_shows_the_minimum(world: World) -> None:
+    world.write(replace(DEFAULT_SETTINGS, account=ACCOUNT, profile="organize"))
+    world.guard.context = None
+    async with Client(server.McpApp(world.guard).build()) as client:
+        assert await tool_names(client) == ["get_permissions"]

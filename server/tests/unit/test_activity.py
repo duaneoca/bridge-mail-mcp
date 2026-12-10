@@ -14,7 +14,7 @@ from typing import Any, cast
 
 import pytest
 
-from bridge_mail_mcp import __version__, activity, paths, tls
+from bridge_mail_mcp import __version__, activity, paths, policy, tls
 from bridge_mail_mcp.activity import (
     ActivityError,
     ActivityLog,
@@ -31,6 +31,7 @@ from bridge_mail_mcp.settings import (
     DEFAULT_SETTINGS,
     Account,
     LoadedSettings,
+    Remote,
     SettingsStore,
     save,
 )
@@ -536,7 +537,7 @@ def test_reason_matches_allowed(log: ActivityLog, allowed: bool, reason: str | N
 
 
 def test_outside_text_is_escaped_and_capped(log: ActivityLog) -> None:
-    hostile = CallContext(transport="http", caller="sub\n" + "c" * 500)
+    hostile = CallContext(transport="http", caller="sub\n" + "c" * 500, scopes=frozenset())
     call = log.begin_call(
         hostile,
         "tool\x1b[2J" + "t" * 200,
@@ -1522,3 +1523,30 @@ def test_pin_read_error_is_a_failure_not_a_lost_beat(
     heartbeat, _, _ = make_heartbeat(log, settings_file, pin_path=tmp_path / "pin.pem")
     heartbeat.tick()
     assert pin_row(log) == (0, timestamp(clock()))
+
+
+def test_an_http_heartbeat_reports_the_remote_tools(log: ActivityLog, tmp_path: Path) -> None:
+    """The HTTP server announces list changes when the remote ceiling changes."""
+    settings_file = tmp_path / "settings.json"
+    ready = Remote(
+        enabled=True,
+        public_url="https://mail.example.com/mcp",
+        issuer="https://idp.example.com/",
+        allowed_subjects=("auth0|1",),
+    )
+    organize = replace(DEFAULT_SETTINGS, profile="organize", remote=ready)
+    save(settings_file, organize)
+    changes: list[frozenset[str]] = []
+    heartbeat = Heartbeat(
+        log=log,
+        store=SettingsStore(settings_file),
+        transport="http",
+        on_tools_changed=changes.append,
+    )
+    heartbeat.tick()
+    save(settings_file, replace(organize, remote=replace(ready, max_profile="organize")))
+    heartbeat.tick()
+    assert changes == [policy.SHIPPED_TOOLS]
+    save(settings_file, replace(organize, remote=replace(ready, enabled=False)))
+    heartbeat.tick()
+    assert changes[-1] == frozenset()

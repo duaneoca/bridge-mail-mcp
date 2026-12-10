@@ -237,6 +237,8 @@ A remote call may use a tool only if all three allow it:
 2. The remote ceiling, `remote.max_profile`: `read_only` (the default) or `organize`.
 3. The token's permissions: `mail:read` for reading, `mail:organize` for drafting, moving, flagging, and marking read. A token without `mail:read` can do nothing.
 
+Each refused call says which limit stopped it: your profile, or the remote limits. The assistant can call `get_permissions` to see what it may do; for a remote caller, the result includes `remote_limit`.
+
 No remote caller can send or delete mail, move mail to Trash or Spam, or change settings. Those tools don't exist.
 
 To stop all remote access at once, switch off **Remote access** in the app, or run `uv run bridge-mail-mcp settings remote off`. Calls are refused from that moment, even if the server is still running. `uv run bridge-mail-mcp pause` stops local and remote access together.

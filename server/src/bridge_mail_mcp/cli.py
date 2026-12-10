@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from bridge_mail_mcp import __version__, keychain, paths, policy, setup_flow
+from bridge_mail_mcp.context import LOCAL_STDIO
 from bridge_mail_mcp.settings import (
     LoadedSettings,
     Remote,
@@ -158,7 +159,7 @@ def _show(loaded: LoadedSettings, path: Path, out: TextIO) -> None:
         )
         return
     print("Settings are valid.", file=out)
-    allowed = sorted(policy.allowed_tools(loaded.settings))
+    allowed = sorted(policy.allowed_tools(loaded.settings, LOCAL_STDIO))
     if loaded.settings.kill_switch:
         print("Paused: every tool refuses.", file=out)
     else:
