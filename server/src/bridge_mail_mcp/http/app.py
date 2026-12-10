@@ -6,17 +6,23 @@ Every request passes, in order:
    127.0.0.1:<port>, exactly; anything else gets 421. A request carrying an
    Origin other than the public URL's gets 403. There is no CORS.
 2. The route: the protected resource metadata, or the MCP endpoint, matched
-   exactly. Every other path gets 404, before any token is looked at.
+   exactly as sent. Every other path gets 404, before any token is looked at.
 3. For the MCP endpoint only: the bearer token check. A request without a
    valid token gets 401 with WWW-Authenticate before any MCP processing.
-4. A time limit on reading the request body, then the SDK's session manager,
-   which caps the body size and binds each session to the token that opened it.
+4. Tracking: the request ends when its token expires, or when its caller
+   loses access (Streams.sweep).
+5. The body read within its size and time limits, then the SDK's session
+   manager, which binds each session to the token that opened it.
+
+Every error response closes its connection (CloseOnRefusal).
 """
 
 import json
 import logging
+import math
+import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Final
 from urllib.parse import urlsplit
 
@@ -230,7 +236,59 @@ class Metadata:
         )
 
 
-def protected(endpoint: ASGIApp, address: Address, verifier: TokenVerifier) -> ASGIApp:
+@dataclass
+class Streams:
+    """Requests in progress behind the token check, each ended when its caller
+    loses access.
+
+    A request ends by itself when its token expires. `sweep` ends every request
+    whose subject is no longer allowed, or all of them when remote access is
+    off; the server runs it every few seconds. Without this, an open event
+    stream would outlive the caller's access, holding a connection and a session.
+    """
+
+    remote: RemoteNow
+    _open: dict[anyio.CancelScope, str] = field(default_factory=dict)
+
+    def wrap(self, app: ASGIApp) -> ASGIApp:
+        async def tracked(scope: Scope, receive: Receive, send: Send) -> None:
+            token = getattr(scope.get("user"), "access_token", None)
+            subject = getattr(token, "subject", None)
+            expires = getattr(token, "expires_at", None)
+            if not isinstance(subject, str):
+                # The bearer middleware lets nothing through without a subject.
+                await _plain(send, 401, "Unauthorized")
+                return
+            left = math.inf if not isinstance(expires, int) else max(0.0, expires - time.time())
+            with anyio.CancelScope(deadline=anyio.current_time() + left) as cancel:
+                self._open[cancel] = subject
+                try:
+                    await app(scope, receive, send)
+                finally:
+                    self._open.pop(cancel, None)
+
+        return tracked
+
+    def sweep(self) -> int:
+        """End the requests of callers who no longer have access. Returns how many."""
+        remote = self.remote()
+        allowed: frozenset[str] = frozenset()
+        if remote is not None and remote.enabled and not remote.missing_for_start:
+            allowed = frozenset(remote.allowed_subjects)
+        ended = 0
+        for cancel, subject in list(self._open.items()):
+            if subject not in allowed:
+                cancel.cancel()
+                ended += 1
+        return ended
+
+    def __len__(self) -> int:
+        return len(self._open)
+
+
+def protected(
+    endpoint: ASGIApp, address: Address, verifier: TokenVerifier, streams: Streams
+) -> ASGIApp:
     """Step 3: no request reaches `endpoint` without a token the verifier accepted.
 
     The verifier checks the audience against the current remote.public_url, so
@@ -239,7 +297,7 @@ def protected(endpoint: ASGIApp, address: Address, verifier: TokenVerifier) -> A
     each call (no_read_scope), as the policy's refusal order says.
     """
     required = RequireAuthMiddleware(
-        AuthContextMiddleware(BodyDeadline(endpoint)),
+        AuthContextMiddleware(streams.wrap(BodyDeadline(endpoint))),
         required_scopes=[],
         resource_metadata_url=AnyHttpUrl(address.metadata_url),
     )
@@ -248,20 +306,50 @@ def protected(endpoint: ASGIApp, address: Address, verifier: TokenVerifier) -> A
 
 @dataclass(frozen=True)
 class Routes:
-    """Step 2: two exact paths; everything else is 404, slashes and case included."""
+    """Step 2: two exact paths; everything else is 404, slashes and case included.
+
+    The path is compared as the client sent it (`raw_path`, before
+    percent-decoding), so `/mc%70` is not `/mcp`. The query string is ignored.
+    """
 
     address: Address
     mcp: ASGIApp
     metadata: ASGIApp
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        path = scope.get("path")
+        raw = scope.get("raw_path")
+        path = raw.decode("latin-1") if isinstance(raw, bytes) else scope.get("path")
         if path == self.address.path:
             await self.mcp(scope, receive, send)
         elif path == self.address.metadata_path:
             await self.metadata(scope, receive, send)
         else:
             await _plain(send, 404, "Not found")
+
+
+@dataclass(frozen=True)
+class CloseOnRefusal:
+    """Every error response closes its connection.
+
+    Otherwise a refused client keeps its connection, and its place in the
+    connection limit, for the keep-alive time, so cheap refused requests could
+    keep the real agent out.
+    """
+
+    app: ASGIApp
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def closing(message: Message) -> None:
+            if message["type"] == "http.response.start" and message["status"] >= 400:  # noqa: PLR2004
+                headers = [h for h in message.get("headers", []) if h[0].lower() != b"connection"]
+                message = {**message, "headers": [*headers, (b"connection", b"close")]}
+            await send(message)
+
+        await self.app(scope, receive, closing)
 
 
 @dataclass(frozen=True)
@@ -302,11 +390,13 @@ def build(
     verifier: TokenVerifier,
     endpoint: ASGIApp,
     startup: Callable[[], Any],
+    *,
+    streams: Streams | None = None,
 ) -> ASGIApp:
     """The whole web app: Host check, routes, token check, MCP endpoint."""
     routes = Routes(
         address,
-        mcp=protected(endpoint, address, verifier),
+        mcp=protected(endpoint, address, verifier, Streams(remote) if streams is None else streams),
         metadata=Metadata(address, remote),
     )
-    return Lifespan(HostCheck(routes, address), startup)
+    return Lifespan(CloseOnRefusal(HostCheck(routes, address)), startup)

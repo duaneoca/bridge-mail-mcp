@@ -13,7 +13,9 @@ from pathlib import Path
 from typing import Any
 
 import anyio
+import anyio.to_thread
 import httpx2
+import mcp_types as types
 import pytest
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
@@ -21,6 +23,7 @@ from mcp.client.streamable_http import streamable_http_client
 from bridge_mail_mcp import paths, policy, server
 from bridge_mail_mcp.activity import ActivityLog, Heartbeat
 from bridge_mail_mcp.auth.verify import Reason, RemoteTokenVerifier
+from bridge_mail_mcp.context import CallContext
 from bridge_mail_mcp.http import app as web
 from bridge_mail_mcp.http import serve
 from bridge_mail_mcp.settings import (
@@ -40,6 +43,7 @@ from tests.unit.test_auth import (
 )
 from tests.unit.test_server import ACCOUNT, Spy, no_mailbox
 
+AUDIENCE_HOST = web.Address(AUDIENCE, 1).host
 REMOTE = Remote(enabled=True, public_url=AUDIENCE, issuer=ISSUER, allowed_subjects=(SUBJECT,))
 PUBLIC_HOST = "mail.example.com"
 
@@ -891,3 +895,362 @@ async def test_lifespan_reports_a_failed_shutdown_as_such() -> None:
         "lifespan.startup.complete",
         "lifespan.shutdown.failed",
     ]
+
+
+# Fable review fixes: connections, library logs, revocation, sessions, waiting calls.
+
+
+def raw_request(port: int, data: bytes, wait: float = 5.0) -> bytes:
+    """Send bytes on a fresh connection; return all the server sent before closing."""
+    import socket  # noqa: PLC0415
+
+    with socket.create_connection(("127.0.0.1", port), timeout=wait) as sock:
+        sock.sendall(data)
+        received = b""
+        while chunk := sock.recv(65536):
+            received += chunk
+    return received
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("request_line", "host", "status"),
+    [
+        (b"GET /elsewhere", AUDIENCE_HOST, b"404"),
+        (b"POST /mcp", AUDIENCE_HOST, b"401"),
+        (b"POST /mcp", "evil.example", b"421"),
+    ],
+)
+async def test_every_refusal_closes_its_connection(
+    live: Running, request_line: bytes, host: str, status: bytes
+) -> None:
+    data = request_line + b" HTTP/1.1\r\nHost: " + host.encode() + b"\r\nContent-Length: 0\r\n\r\n"
+    received = await anyio.to_thread.run_sync(raw_request, live.port, data)
+    assert received.split(b" ")[1] == status
+    assert b"connection: close" in received.lower()
+
+
+@pytest.mark.anyio
+async def test_paths_are_matched_as_sent(live: Running) -> None:
+    async with live.client() as http:
+        encoded = await http.post(f"http://127.0.0.1:{live.port}/mc%70")
+        query = await http.post(f"http://127.0.0.1:{live.port}/mcp?x=1")
+    assert encoded.status_code == 404
+    assert query.status_code == 401
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("data", [b"", b"POST /mcp HTTP/1.1\r\nHost: 127.0"])
+async def test_a_connection_that_sends_no_whole_request_is_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data: bytes
+) -> None:
+    monkeypatch.setattr(serve, "IDLE_SECONDS", 0.2)
+    async with running(tmp_path) as live:
+        started = anyio.current_time()
+        received = await anyio.to_thread.run_sync(raw_request, live.port, data)
+        assert received == b""
+        assert anyio.current_time() - started < 3
+
+
+@pytest.mark.anyio
+async def test_an_idle_kept_alive_connection_is_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a response, partial headers stop uvicorn's own keep-alive timer."""
+    monkeypatch.setattr(serve, "IDLE_SECONDS", 0.2)
+    first = b"GET /.well-known/oauth-protected-resource/mcp HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n"
+    async with running(tmp_path) as live:
+        data = (first % live.port) + b"GET /mcp HTTP/1.1\r\nHo"
+        started = anyio.current_time()
+        received = await anyio.to_thread.run_sync(raw_request, live.port, data)
+        assert received.startswith(b"HTTP/1.1 200")
+        assert anyio.current_time() - started < 3
+
+
+@pytest.mark.anyio
+async def test_a_request_ends_when_its_caller_loses_access(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A slow request (here, a body still arriving) is ended by the sweep."""
+    monkeypatch.setattr(serve, "SWEEP_SECONDS", 0.05)
+    async with running(tmp_path) as live:
+        data = (
+            b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nAuthorization: Bearer %s\r\n"
+            b"Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{"
+        ) % (live.port, good_token().encode())
+
+        async def remove_subject() -> None:
+            await anyio.sleep(0.5)
+            live.write(settings_with(remote=replace(REMOTE, allowed_subjects=("someone-else",))))
+
+        async with anyio.create_task_group() as group:
+            group.start_soon(remove_subject)
+            started = anyio.current_time()
+            received = await anyio.to_thread.run_sync(raw_request, live.port, data)
+        assert anyio.current_time() - started < web.BODY_SECONDS - 2
+        assert not received.startswith(b"HTTP/1.1 2")
+
+
+@pytest.mark.anyio
+async def test_streams_end_at_expiry_and_on_sweep() -> None:
+    remote = replace(REMOTE, allowed_subjects=(SUBJECT, "auth0|kept"))
+
+    class Token:
+        def __init__(self, subject: str, expires_at: int | None) -> None:
+            self.subject, self.expires_at = subject, expires_at
+
+    class User:
+        def __init__(self, token: Token) -> None:
+            self.access_token = token
+
+    streams = web.Streams(lambda: remote)
+    ended: list[str] = []
+
+    async def forever(scope: Any, _receive: Any, _send: Any) -> None:
+        try:
+            await anyio.sleep_forever()
+        finally:
+            ended.append(scope["name"])
+
+    tracked = streams.wrap(forever)
+    import time  # noqa: PLC0415
+
+    async with anyio.create_task_group() as group:
+        for name, subject, expires in [
+            ("expires", SUBJECT, int(time.time()) + 1),
+            ("removed", SUBJECT, None),
+            ("kept", "auth0|kept", None),
+        ]:
+            start: Any = tracked
+            group.start_soon(
+                start, {"user": User(Token(subject, expires)), "name": name}, None, None
+            )
+        await anyio.sleep(0.1)
+        assert len(streams) == 3
+        assert streams.sweep() == 0
+        with anyio.fail_after(3):
+            while "expires" not in ended:
+                await anyio.sleep(0.05)
+        remote = replace(REMOTE, allowed_subjects=("auth0|kept",))
+        assert streams.sweep() == 1
+        await anyio.sleep(0.05)
+        assert sorted(ended) == ["expires", "removed"]
+        remote = replace(REMOTE, enabled=False)
+        assert streams.sweep() == 1
+    assert sorted(ended) == ["expires", "kept", "removed"]
+    assert len(streams) == 0
+
+
+@pytest.mark.anyio
+async def test_streams_refuse_a_request_without_a_subject() -> None:
+    sent = Sent()
+    await web.Streams(lambda: REMOTE).wrap(_nothing)({"user": None}, None, sent)  # type: ignore[arg-type]
+    assert sent.messages[0]["status"] == 401
+
+
+def test_library_warnings_go_to_server_log_in_fixed_words(
+    caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import logging  # noqa: PLC0415
+
+    serve.quiet_libraries()
+    serve.quiet_libraries()  # a second start replaces the relay, not adds one
+    for name in serve.QUIET_LIBRARIES:
+        library = logging.getLogger(name)
+        assert not library.propagate
+        assert sum(isinstance(h, serve.LibraryRelay) for h in library.handlers) == 1
+    with caplog.at_level(logging.INFO, logger="bridge_mail_mcp"):
+        logging.getLogger("uvicorn.error").warning("Bad thing: %s", "SECRET-REQUEST-TEXT")
+        logging.getLogger("uvicorn.error").warning("Exceeded concurrency limit.")
+        logging.getLogger("uvicorn.error").warning("Unsupported upgrade request.")
+        try:
+            raise ValueError("SECRET-IN-EXCEPTION")  # noqa: TRY301
+        except ValueError:
+            logging.getLogger("mcp.server.streamable_http").exception("Error %s", "SECRET")
+    ours = [r for r in caplog.records if r.name.startswith("bridge_mail_mcp")]
+    assert [r.getMessage() for r in ours] == [
+        "A web library logged a warning (uvicorn.error); its text isn't kept",
+        "Too many connections at once; a request got error 503",
+        "A web library logged an error (mcp.server.streamable_http, ValueError); "
+        "its text isn't kept",
+    ]
+    assert all(r.exc_info is None for r in ours)
+    assert "SECRET" not in capsys.readouterr().err
+
+
+def test_library_lines_repeat_at_most_once_a_minute() -> None:
+    import logging  # noqa: PLC0415
+
+    now = [0.0]
+    target = logging.getLogger("bridge_mail_mcp.test_relay")
+    written: list[str] = []
+
+    class Catch(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            written.append(record.getMessage())
+
+    target.addHandler(Catch())
+    relay = serve.LibraryRelay(target, clock=lambda: now[0])
+    record = logging.LogRecord("uvicorn.error", logging.WARNING, "", 0, "x %s", ("y",), None)
+    relay.emit(record)
+    now[0] = 59.0
+    relay.emit(record)
+    now[0] = 61.0
+    relay.emit(record)
+    assert len(written) == 2
+
+
+def test_a_broken_library_record_doesnt_break_logging(monkeypatch: pytest.MonkeyPatch) -> None:
+    import logging  # noqa: PLC0415
+
+    relay = serve.LibraryRelay(logging.getLogger("bridge_mail_mcp.test_relay"), clock=_raise)
+    failed: list[logging.LogRecord] = []
+    monkeypatch.setattr(relay, "handleError", failed.append)
+    record = logging.LogRecord("mcp", logging.WARNING, "", 0, "x", None, None)
+    relay.emit(record)
+    assert failed == [record]
+
+
+def _raise() -> float:
+    raise RuntimeError
+
+
+def test_modern_requests_are_never_remembered_as_sessions(tmp_path: Path) -> None:
+    """On 2026-07-28 the session header is the client's own text; it mustn't
+    replace or push out a real session."""
+    store = SettingsStore(tmp_path / "settings.json")
+    guard = server.Guard(store, ActivityLog(tmp_path / "a.db"), tmp_path / "c", context=None)
+    app = server.McpApp(guard)
+
+    @dataclass
+    class Request:
+        headers: dict[str, str]
+
+    @dataclass
+    class Ctx:
+        request: Any
+        session: Any
+
+    app._remember(Ctx(Request({"mcp-session-id": "real"}), "victim"))  # type: ignore[arg-type]
+    modern = {"mcp-session-id": "real", "mcp-protocol-version": "2026-07-28"}
+    app._remember(Ctx(Request(modern), "attacker"))  # type: ignore[arg-type]
+    for number in range(server.MAX_LISTENERS + 5):
+        junk = {"mcp-session-id": str(number), "mcp-protocol-version": "2026-07-28"}
+        app._remember(Ctx(Request(junk), number))  # type: ignore[arg-type]
+    assert {k: str(v) for k, v in app._sessions.items()} == {"real": "victim"}
+    handshake = {"mcp-session-id": "old", "mcp-protocol-version": "2025-06-18"}
+    app._remember(Ctx(Request(handshake), "kept"))  # type: ignore[arg-type]
+    assert "old" in app._sessions
+
+
+@pytest.mark.anyio
+async def test_calls_past_the_waiting_limit_are_refused_and_logged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server, "MAX_WAITING", 2)
+    store = SettingsStore(tmp_path / "settings.json")
+    save(tmp_path / "settings.json", settings_with())
+    log = ActivityLog(tmp_path / "activity.db")
+    log.open()
+    started = 0
+
+    import threading  # noqa: PLC0415
+
+    gate = threading.Event()
+
+    def slow(_call: Any, _args: Any) -> dict[str, Any]:
+        nonlocal started
+        started += 1
+        gate.wait(5)
+        return {"folders": []}
+
+    guard = server.Guard(
+        store,
+        log,
+        tmp_path / "cert.pem",
+        handlers={"list_folders": slow},
+        opener=no_mailbox,
+        context=None,
+    )
+    app = server.McpApp(guard)
+    caller = CallContext("http", SUBJECT, frozenset({"mail:read"}))
+    monkeypatch.setattr(app, "caller", lambda _ctx: caller)
+    monkeypatch.setattr(app, "_remember", lambda _ctx: None)
+    params = types.CallToolRequestParams(name="list_folders", arguments={})
+    results: list[Any] = []
+
+    async def call() -> None:
+        results.append(await app.call_tool(None, params))  # type: ignore[arg-type]
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(call)
+        group.start_soon(call)
+        with anyio.fail_after(5):
+            while started < 2:
+                await anyio.sleep(0.01)
+        await call()  # the third is refused at once
+        assert results[0].is_error
+        gate.set()
+    assert sorted(bool(r.is_error) for r in results) == [False, False, True]
+    assert app._waiting == {}
+    with closing(sqlite3.connect(tmp_path / "activity.db")) as connection:
+        reasons = [r for (r,) in connection.execute("SELECT reason FROM calls ORDER BY id")]
+    assert reasons.count("too_many_calls") == 1
+    log.close()
+
+
+@pytest.mark.anyio
+async def test_close_on_refusal_passes_other_scope_types_through() -> None:
+    seen: list[str] = []
+
+    async def app(scope: Any, _receive: Any, _send: Any) -> None:
+        seen.append(scope["type"])
+
+    nothing: Any = _nothing
+    await web.CloseOnRefusal(app)({"type": "lifespan"}, nothing, nothing)
+    assert seen == ["lifespan"]
+
+
+@pytest.mark.anyio
+async def test_a_failed_sweep_is_logged_and_tried_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(serve, "SWEEP_SECONDS", 0.02)
+    calls = 0
+
+    def broken(_self: Any) -> int:
+        nonlocal calls
+        calls += 1
+        raise RuntimeError
+
+    monkeypatch.setattr(web.Streams, "sweep", broken)
+    async with running(tmp_path):
+        with anyio.fail_after(5):
+            while calls < 2:
+                await anyio.sleep(0.02)
+    assert "Checking open requests failed (RuntimeError)" in caplog.text
+
+
+def test_the_idle_check_stops_on_a_closing_connection() -> None:
+    class Transport:
+        def is_closing(self) -> bool:
+            return True
+
+    protocol = serve.Protocol.__new__(serve.Protocol)
+    protocol.transport = Transport()  # type: ignore[assignment]
+    protocol._check_idle()  # returns without rescheduling or closing
+
+
+def test_a_refusal_that_cant_be_logged_is_still_a_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = SettingsStore(tmp_path / "settings.json")
+    guard = server.Guard(store, ActivityLog(tmp_path / "a.db"), tmp_path / "c", context=None)
+
+    def broken(*_args: Any) -> None:
+        raise RuntimeError
+
+    monkeypatch.setattr(guard, "_record_refusal", broken)
+    caller = CallContext("http", SUBJECT, frozenset({"mail:read"}))
+    outcome = guard.refuse("list_folders", {}, caller, server.TOO_MANY_CALLS)
+    assert outcome.error == server.TOO_MANY_CALLS.message

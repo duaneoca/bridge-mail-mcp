@@ -92,6 +92,7 @@ version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
+    { name = "h11" },
     { name = "httpx2" },
     { name = "imapclient" },
     { name = "jsonschema" },
@@ -118,6 +119,7 @@ licenses = [
 [package.metadata]
 requires-dist = [
     { name = "cryptography", specifier = ">=51.0.1" },
+    { name = "h11", specifier = ">=0.16.0" },
     { name = "httpx2", specifier = ">=2.18.1" },
     { name = "imapclient", specifier = ">=4.3.0" },
     { name = "jsonschema", specifier = ">=4.26.0" },

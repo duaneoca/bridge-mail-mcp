@@ -13,16 +13,19 @@ import functools
 import logging
 import signal
 import socket
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Callable
 from typing import Any, Final
 
 import anyio
+import h11
 import uvicorn
 from mcp.server.lowlevel import NotificationOptions, Server
 from mcp.server.models import InitializationOptions
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.types import ASGIApp
+from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from bridge_mail_mcp import __version__, logs, paths
 from bridge_mail_mcp.activity import ActivityError, ActivityLog, Heartbeat
@@ -40,6 +43,105 @@ SHUTDOWN_SECONDS: Final = 5
 QUIET_LIBRARIES: Final = ("sse_starlette", "mcp", "starlette", "uvicorn", "httpx2", "httpcore2")
 
 _log = logging.getLogger(__name__)
+
+
+IDLE_SECONDS: Final = 10.0
+SWEEP_SECONDS: Final = 5.0
+LIBRARY_REPEAT_SECONDS: Final = 60.0
+
+# What a library's own warning means, said in our words. Their text can carry
+# request data, so it is never copied; anything not listed gets a generic line.
+_LIBRARY_LINES: Final = {
+    "Exceeded concurrency limit.": "Too many connections at once; a request got error 503",
+    "Invalid HTTP request received.": "Refused a request that isn't valid HTTP",
+}
+# Said for every websocket request, which the server doesn't offer.
+_LIBRARY_DROPPED: Final = ("Unsupported upgrade request.", "No supported WebSocket library")
+
+
+class LibraryRelay(logging.Handler):
+    """Puts the web libraries' warnings and errors in server.log, in fixed words.
+
+    Without it they would go, unformatted and with request text, to stderr,
+    which launchd writes to a file that never rotates. A line is written at
+    most once a minute per library and wording, so a client can't flood the log.
+    """
+
+    def __init__(self, target: logging.Logger, clock: Callable[[], float] = time.monotonic) -> None:
+        super().__init__(logging.WARNING)
+        self._target = target
+        self._clock = clock
+        self._last: dict[tuple[str, str], float] = {}
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            template = record.msg if isinstance(record.msg, str) else ""
+            if template.startswith(_LIBRARY_DROPPED):
+                return
+            text = _LIBRARY_LINES.get(template)
+            if text is None:
+                kind = "an error" if record.levelno >= logging.ERROR else "a warning"
+                problem = record.exc_info[1] if record.exc_info else None
+                detail = "" if problem is None else f", {type(problem).__name__}"
+                text = f"A web library logged {kind} ({record.name}{detail}); its text isn't kept"
+            now = self._clock()
+            key = (record.name, text)
+            last = self._last.get(key)
+            if last is not None and now - last < LIBRARY_REPEAT_SECONDS:
+                return
+            self._last[key] = now
+            self._target.log(record.levelno, "%s", text)
+        except Exception:  # noqa: BLE001 - logging must never break the server
+            self.handleError(record)
+
+
+_relay: LibraryRelay | None = None
+
+
+def quiet_libraries() -> None:
+    """Hold the web libraries at WARNING and send what's left through LibraryRelay."""
+    global _relay
+    old, _relay = _relay, LibraryRelay(_log)
+    for name in QUIET_LIBRARIES:
+        library = logging.getLogger(name)
+        library.setLevel(logging.WARNING)
+        library.propagate = False
+        if old is not None:
+            library.removeHandler(old)
+        library.addHandler(_relay)
+
+
+class Protocol(H11Protocol):
+    """uvicorn's HTTP/1.1, closing connections that sit between requests.
+
+    uvicorn times out an idle connection only after a response. A connection
+    that sends nothing, or only part of its headers, would otherwise keep its
+    place in the connection limit for good. Every IDLE_SECONDS this checks: if
+    no request is in progress and none has started since the last check, the
+    connection is closed. Open event streams are requests in progress.
+    """
+
+    def connection_made(self, transport: asyncio.Transport) -> None:  # type: ignore[override]
+        super().connection_made(transport)
+        self._seen: object = None
+        self._idle = self.loop.call_later(IDLE_SECONDS, self._check_idle)
+
+    def _check_idle(self) -> None:
+        if self.transport.is_closing():
+            return
+        cycle = self.cycle
+        between = cycle is None or cycle.response_complete
+        if between and cycle is self._seen:
+            with contextlib.suppress(h11.LocalProtocolError):
+                self.conn.send(h11.ConnectionClosed())
+            self.transport.close()
+            return
+        self._seen = cycle
+        self._idle = self.loop.call_later(IDLE_SECONDS, self._check_idle)
+
+    def connection_lost(self, exc: Exception | None) -> None:
+        self._idle.cancel()
+        super().connection_lost(exc)
 
 
 class StartError(Exception):
@@ -126,7 +228,7 @@ def uvicorn_config(asgi: ASGIApp) -> uvicorn.Config:
         asgi,
         # Unused: serve() is given the socket bound above. Kept equal to it.
         host=LISTEN_HOST,
-        http="h11",
+        http=Protocol,
         ws="none",
         lifespan="on",
         # Logs go through the server's own handlers; no access log, since a
@@ -155,9 +257,20 @@ def build_server(
 ) -> uvicorn.Server:
     """The uvicorn server. `serve(sockets=[bind(port)])` runs it until SIGTERM or
     SIGINT, which uvicorn turns into a clean shutdown."""
-    for name in QUIET_LIBRARIES:
-        logging.getLogger(name).setLevel(logging.WARNING)
+    quiet_libraries()
     manager = session_manager(mcp, address)
+    streams = web.Streams(remote)
+
+    async def sweeping() -> None:
+        while True:
+            await anyio.sleep(SWEEP_SECONDS)
+            try:
+                ended = streams.sweep()
+            except Exception as exc:  # noqa: BLE001 - try again next time
+                _log.error("Checking open requests failed (%s)", type(exc).__name__)
+                continue
+            if ended:
+                _log.info("Ended %d open requests whose caller no longer has access", ended)
 
     @contextlib.asynccontextmanager
     async def running() -> AsyncIterator[None]:
@@ -170,6 +283,7 @@ def build_server(
 
             heartbeat.on_tools_changed = announce
             heartbeat.start()
+            group.start_soon(sweeping)
             try:
                 yield
             finally:
@@ -177,7 +291,7 @@ def build_server(
                 await verifier.close()
                 group.cancel_scope.cancel()
 
-    asgi = web.build(address, remote, verifier, manager.handle_request, running)
+    asgi = web.build(address, remote, verifier, manager.handle_request, running, streams=streams)
     return uvicorn.Server(uvicorn_config(asgi))
 
 

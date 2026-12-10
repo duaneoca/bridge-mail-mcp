@@ -44,6 +44,8 @@ from mcp.server.session import ServerSession
 from mcp.server.stdio import stdio_server
 from mcp.server.streamable_http import MCP_SESSION_ID_HEADER
 from mcp.server.subscriptions import InMemorySubscriptionBus, ListenHandler, ToolsListChanged
+from mcp.shared.inbound import MCP_PROTOCOL_VERSION_HEADER
+from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
 
 from bridge_mail_mcp import __version__, logs, paths, policy, tools
 from bridge_mail_mcp.activity import ActivityError, ActivityLog, Heartbeat
@@ -57,6 +59,10 @@ ALWAYS_LISTED: Final = frozenset({"get_permissions"})
 MAX_CALLS: Final = 4
 # Connections remembered for list-changed notices.
 MAX_LISTENERS: Final = 100
+# Calls one caller may have running or waiting at once. Past this, a call is
+# refused at once (too_many_calls) rather than queued: on HTTP a client can
+# drop its connection and leave its calls waiting, so the queue needs a bound.
+MAX_WAITING: Final = 16
 
 LOG_UNAVAILABLE: Final = (
     "bridge-mail-mcp can't write its activity log, so every tool refuses until it can. "
@@ -93,6 +99,11 @@ OpenerFactory = Callable[[Settings, Path], Opener]
 # an HTTP context with no scopes, so it can never be allowed anything.
 UNKNOWN_CALLER: Final = CallContext(transport="http", caller="unknown", scopes=frozenset())
 NO_CALLER: Final = policy.Refusal("no_caller", "The call came without its caller.")
+TOO_MANY_CALLS: Final = policy.Refusal(
+    "too_many_calls",
+    "Too many calls from this caller are running or waiting. "
+    "Try again when earlier calls have finished.",
+)
 
 
 @dataclass(frozen=True)
@@ -253,6 +264,16 @@ class Guard:
             log_unexpected(shown(tool), exc)
             return Outcome(error=INTERNAL_ERROR)
 
+    def refuse(
+        self, tool: str, args: object, context: CallContext, refusal: policy.Refusal
+    ) -> Outcome:
+        """Refuse a call before it runs, logging it like any refused call. Never raises."""
+        try:
+            self._record_refusal(context, tool, is_write(tool, args), refusal.code)
+        except Exception as exc:  # noqa: BLE001 - refused either way
+            log_unexpected(shown(tool), exc)
+        return Outcome(error=refusal.message)
+
     def _record_refusal(self, context: CallContext, tool: str, writes: bool, code: str) -> None:
         try:
             self.log.begin_call(context, tool, allowed=False, is_write=writes, reason=code)
@@ -336,6 +357,7 @@ class McpApp:
     # out on that connection's own channel. Ended sessions are dropped when a
     # notice to them fails, and the oldest beyond MAX_LISTENERS.
     _sessions: dict[str, ServerSession] = field(default_factory=dict, init=False)
+    _waiting: dict[tuple[str, str], int] = field(default_factory=dict, init=False)
     # Each allowed call opens its own Bridge connection; a few at a time is plenty.
     limiter: anyio.CapacityLimiter = field(default_factory=lambda: anyio.CapacityLimiter(MAX_CALLS))
 
@@ -354,9 +376,15 @@ class McpApp:
         key = "stdio"
         request = ctx.request
         if request is not None:
+            # The SDK sends a request to a session only for the handshake
+            # versions; on later ones the Mcp-Session-Id header is the
+            # client's own text and there is no session to tell later.
+            version = request.headers.get(MCP_PROTOCOL_VERSION_HEADER)
+            if version is not None and version not in HANDSHAKE_PROTOCOL_VERSIONS:
+                return
             session_id = request.headers.get(MCP_SESSION_ID_HEADER)
             if session_id is None:
-                return  # no session to tell later, as on 2026-07-28
+                return
             key = session_id
         self._sessions.pop(key, None)
         self._sessions[key] = ctx.session
@@ -393,9 +421,24 @@ class McpApp:
         args: object = {} if params.arguments is None else params.arguments
         # The caller is read here, on the request, before the worker thread.
         context = self.caller(ctx)
-        outcome = await anyio.to_thread.run_sync(
-            self.guard.run, params.name, args, context, limiter=self.limiter
-        )
+        if context is None:
+            outcome = await anyio.to_thread.run_sync(self.guard.run, params.name, args, None)
+            return result_for(outcome)
+        who = (context.transport, context.caller)
+        if self._waiting.get(who, 0) >= MAX_WAITING:
+            outcome = await anyio.to_thread.run_sync(
+                self.guard.refuse, params.name, args, context, TOO_MANY_CALLS
+            )
+            return result_for(outcome)
+        self._waiting[who] = self._waiting.get(who, 0) + 1
+        try:
+            outcome = await anyio.to_thread.run_sync(
+                self.guard.run, params.name, args, context, limiter=self.limiter
+            )
+        finally:
+            self._waiting[who] -= 1
+            if not self._waiting[who]:
+                del self._waiting[who]
         return result_for(outcome)
 
     async def tools_changed(self) -> None:
