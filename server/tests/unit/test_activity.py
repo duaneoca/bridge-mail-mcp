@@ -272,7 +272,7 @@ def test_schema_is_all_or_nothing(
     good = activity._schema_sql()
     monkeypatch.setattr(
         "bridge_mail_mcp.activity._schema_sql",
-        lambda: good.replace("PRAGMA user_version = 2;", "CREATE TABLE broken (;"),
+        lambda: good.replace("PRAGMA user_version = 3;", "CREATE TABLE broken (;"),
     )
     with pytest.raises(ActivityError, match="can't be opened"):
         ActivityLog(path, clock=clock).open()
@@ -1328,15 +1328,21 @@ def test_failed_first_open_is_retried_on_the_next_call(
     opened.close()
 
 
-# Format 2 (decision 0013)
+# Older formats: format 2 added the pin columns (decision 0013), format 3
+# the rejection counts (decision 0020).
 
-FORMAT_1_SQL = (Path(__file__).parent / "data" / "activity-format-1.sql").read_text("utf-8")
+DATA = Path(__file__).parent / "data"
+OLD_FORMATS = {
+    1: (DATA / "activity-format-1.sql").read_text("utf-8"),
+    2: (DATA / "activity-format-2.sql").read_text("utf-8"),
+}
+FORMAT_1_SQL = OLD_FORMATS[1]
 
 
-def make_format_1(path: Path) -> None:
-    """A database as 0.1.0 made it, with a call and a heartbeat row in it."""
+def make_old(path: Path, version: int) -> None:
+    """A database as an older release made it, with a call and a heartbeat row in it."""
     connection = sqlite3.connect(path)
-    connection.executescript(FORMAT_1_SQL)
+    connection.executescript(OLD_FORMATS[version])
     connection.execute(
         "INSERT INTO calls (started_at, transport, caller, tool, allowed, is_write) "
         "VALUES ('2026-12-07T14:03:22.125Z', 'stdio', 'local', 'search', 1, 0)"
@@ -1349,6 +1355,14 @@ def make_format_1(path: Path) -> None:
     connection.close()
 
 
+def heartbeat_columns(path: Path) -> list[str]:
+    connection = sqlite3.connect(path)
+    try:
+        return [row[1] for row in connection.execute("PRAGMA table_info(heartbeat)")]
+    finally:
+        connection.close()
+
+
 def user_version(path: Path) -> int:
     connection = sqlite3.connect(path)
     try:
@@ -1357,58 +1371,87 @@ def user_version(path: Path) -> int:
         connection.close()
 
 
-def test_format_1_is_upgraded_and_keeps_its_rows(tmp_path: Path, clock: FakeClock) -> None:
+@pytest.mark.parametrize("version", sorted(OLD_FORMATS))
+def test_an_old_format_is_upgraded_and_keeps_its_rows(
+    tmp_path: Path, clock: FakeClock, version: int
+) -> None:
     path = tmp_path / "activity.db"
-    make_format_1(path)
+    make_old(path, version)
     opened = ActivityLog(path, clock=clock)
     opened.open()
     try:
         assert len(rows(opened)) == 1
+        [beat] = rows(opened, "heartbeat")
+        assert beat["remote_rejected_count"] is None
         assert activity._table_shapes(opened._db()) == activity._expected_shapes()
     finally:
         opened.close()
-    assert user_version(path) == 2
+    assert user_version(path) == activity.SCHEMA_VERSION == 3
     assert list(tmp_path.glob("activity.db.damaged-*")) == []
 
 
-def test_format_1_shapes_match_the_old_schema() -> None:
+@pytest.mark.parametrize("version", sorted(OLD_FORMATS))
+def test_old_format_shapes_match_the_old_schemas(version: int) -> None:
     reference = sqlite3.connect(":memory:")
     try:
-        reference.executescript(FORMAT_1_SQL)
-        assert activity._table_shapes(reference) == activity._format_1_shapes()
+        reference.executescript(OLD_FORMATS[version])
+        assert activity._table_shapes(reference) == activity._shapes_of_format(version)
     finally:
         reference.close()
 
 
-def test_failed_upgrade_leaves_format_1(
-    tmp_path: Path, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("version", sorted(OLD_FORMATS))
+def test_a_failed_upgrade_leaves_the_old_format(
+    tmp_path: Path, clock: FakeClock, monkeypatch: pytest.MonkeyPatch, version: int
 ) -> None:
     path = tmp_path / "activity.db"
-    make_format_1(path)
-    monkeypatch.setattr(
-        activity, "_FORMAT_2_COLUMNS", (("pin_ok", "INTEGER"), ("pin_checked_at", "BROKEN ("))
-    )
+    make_old(path, version)
+    before = heartbeat_columns(path)
+    broken = dict(activity._ADDED_COLUMNS)
+    broken[3] = (("remote_rejected_count", "INTEGER"), ("remote_rejected_at", "BROKEN ("))
+    monkeypatch.setattr(activity, "_ADDED_COLUMNS", broken)
     with pytest.raises(ActivityError, match="can't be opened"):
         ActivityLog(path, clock=clock).open()
-    assert user_version(path) == 1
-    connection = sqlite3.connect(path)
-    try:
-        columns = [row[1] for row in connection.execute("PRAGMA table_info(heartbeat)")]
-    finally:
-        connection.close()
-    assert "pin_ok" not in columns
+    assert user_version(path) == version
+    assert heartbeat_columns(path) == before
 
 
-def test_format_1_with_other_tables_is_set_aside(tmp_path: Path, clock: FakeClock) -> None:
+@pytest.mark.parametrize("version", sorted(OLD_FORMATS))
+def test_an_old_format_with_other_tables_is_set_aside(
+    tmp_path: Path, clock: FakeClock, version: int
+) -> None:
     path = tmp_path / "activity.db"
     connection = sqlite3.connect(path)
-    connection.executescript(FORMAT_1_SQL.replace("bridge_checked_at TEXT", "extra TEXT"))
+    connection.executescript(OLD_FORMATS[version].replace("bridge_checked_at TEXT", "extra TEXT"))
     connection.close()
     opened = ActivityLog(path, clock=clock)
     opened.open()
     opened.close()
     assert len(list(tmp_path.glob("activity.db.damaged-*"))) == 1
-    assert user_version(path) == 2
+    assert user_version(path) == 3
+
+
+def test_a_format_2_file_with_format_3_columns_is_set_aside(
+    tmp_path: Path, clock: FakeClock
+) -> None:
+    """A file claiming format 2 must have exactly format 2's tables."""
+    path = tmp_path / "activity.db"
+    connection = sqlite3.connect(path)
+    connection.executescript(activity._schema_sql().replace("user_version = 3", "user_version = 2"))
+    connection.close()
+    opened = ActivityLog(path, clock=clock)
+    opened.open()
+    opened.close()
+    assert len(list(tmp_path.glob("activity.db.damaged-*"))) == 1
+
+
+def test_a_newer_format_is_refused(tmp_path: Path, clock: FakeClock) -> None:
+    path = tmp_path / "activity.db"
+    connection = sqlite3.connect(path)
+    connection.executescript(activity._schema_sql().replace("user_version = 3", "user_version = 4"))
+    connection.close()
+    with pytest.raises(ActivityError, match="format 4, expected 3"):
+        ActivityLog(path, clock=clock).open()
 
 
 def test_pin_columns_are_written(log: ActivityLog) -> None:
@@ -1550,3 +1593,70 @@ def test_an_http_heartbeat_reports_the_remote_tools(log: ActivityLog, tmp_path: 
     save(settings_file, replace(organize, remote=replace(ready, enabled=False)))
     heartbeat.tick()
     assert changes[-1] == frozenset()
+
+
+def test_rejection_columns_are_written(log: ActivityLog) -> None:
+    beat = HeartbeatRow(1, "a", "0.3.0", "http", "ok", "read_only", True, "b")
+    log.write_heartbeat(replace(beat, remote_rejected_count=2, remote_rejected_at="c"))
+    [row] = rows(log, "heartbeat")
+    assert (row["remote_rejected_count"], row["remote_rejected_at"]) == (2, "c")
+    log.write_heartbeat(beat)
+    [row] = rows(log, "heartbeat")
+    assert (row["remote_rejected_count"], row["remote_rejected_at"]) == (None, None)
+
+
+def test_a_negative_rejection_count_is_refused_by_the_schema(log: ActivityLog) -> None:
+    beat = HeartbeatRow(1, "a", "0.3.0", "http", "ok", "read_only", True, "b")
+    with pytest.raises(sqlite3.IntegrityError):
+        log.write_heartbeat(replace(beat, remote_rejected_count=-1))
+
+
+def test_an_http_heartbeat_counts_rejections(
+    log: ActivityLog, tmp_path: Path, clock: FakeClock
+) -> None:
+    settings_file = tmp_path / "settings.json"
+    save(settings_file, DEFAULT_SETTINGS)
+    heartbeat = Heartbeat(log=log, store=SettingsStore(settings_file), transport="http")
+    heartbeat.tick()
+    [row] = rows(log, "heartbeat")
+    assert (row["remote_rejected_count"], row["remote_rejected_at"]) == (0, None)
+    heartbeat.record_rejection("wrong_audience")
+    clock.advance(5)
+    heartbeat.record_rejection("expired")
+    heartbeat.tick()
+    [row] = rows(log, "heartbeat")
+    assert row["remote_rejected_count"] == 2
+    assert row["remote_rejected_at"] == timestamp(clock())
+    assert "wrong_audience" not in str(row)
+    assert "expired" not in str(row)
+
+
+def test_a_stdio_heartbeat_leaves_rejections_empty(log: ActivityLog, tmp_path: Path) -> None:
+    settings_file = tmp_path / "settings.json"
+    save(settings_file, DEFAULT_SETTINGS)
+    heartbeat = Heartbeat(log=log, store=SettingsStore(settings_file), transport="stdio")
+    heartbeat.record_rejection()
+    heartbeat.tick()
+    [row] = rows(log, "heartbeat")
+    assert (row["remote_rejected_count"], row["remote_rejected_at"]) == (None, None)
+
+
+def test_rejections_from_many_threads_are_all_counted(log: ActivityLog, tmp_path: Path) -> None:
+    import threading  # noqa: PLC0415
+
+    settings_file = tmp_path / "settings.json"
+    save(settings_file, DEFAULT_SETTINGS)
+    heartbeat = Heartbeat(log=log, store=SettingsStore(settings_file), transport="http")
+
+    def reject() -> None:
+        for _ in range(500):
+            heartbeat.record_rejection()
+
+    workers = [threading.Thread(target=reject) for _ in range(8)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    heartbeat.tick()
+    [row] = rows(log, "heartbeat")
+    assert row["remote_rejected_count"] == 4000
