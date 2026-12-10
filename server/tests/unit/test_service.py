@@ -83,7 +83,7 @@ def command(action: str, fake: FakeLaunchctl) -> str:
 def test_register_writes_a_fixed_plist_running_this_python(home: Path) -> None:
     path = service.register()
     assert path == home / "user" / "Library" / "LaunchAgents" / f"{service.LABEL}.plist"
-    assert path.stat().st_mode & 0o777 == 0o644
+    assert path.stat().st_mode & 0o777 == 0o600
     document = plistlib.loads(path.read_bytes())
     assert document["Label"] == service.LABEL
     assert document["ProgramArguments"] == [sys.executable, *service.SERVE_ARGUMENTS]

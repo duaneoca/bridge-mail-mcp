@@ -152,12 +152,12 @@ def _write_plist() -> Path:
     data = plistlib.dumps(plist_document())
     temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "wb") as stream:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.chmod(temporary, 0o644)  # whatever the umask was
+        os.chmod(temporary, 0o600)  # private; launchd needs only the owner to read it
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
