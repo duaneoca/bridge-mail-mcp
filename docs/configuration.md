@@ -134,7 +134,7 @@ From release 0.3.0. Remote access lets an AI agent running in the cloud reach yo
 | `remote.issuer` | none | Can be left out while you set up, but remote access won't start without it. Your identity provider's issuer address, such as `https://example.us.auth0.com/`. Same rules as `public_url`. It must match what the provider reports character for character, including any trailing `/`. |
 | `remote.allowed_subjects` | `[]` | The accounts allowed in, by the provider's subject ID (for Auth0, a value such as `auth0\|6571...`). Up to 20. An empty list lets nobody in. |
 | `remote.max_profile` | `"read_only"` | The most a remote caller may do: `read_only` or `organize`. Remote calls get whichever is less: this, your `profile`, and the token's scopes. |
-| `remote.port` | `8765` | The port the remote server listens on, on this Mac only (`127.0.0.1`). 1024 to 65535. Your tunnel points at it. |
+| `remote.port` | `8765` | The port the remote server listens on, on this Mac only (`127.0.0.1`). 1024 to 65535. Your tunnel points at it. Restart the remote server after changing it, or after changing `public_url`. |
 
 The remote server never listens on any address but `127.0.0.1`. Only your tunnel can reach it.
 

@@ -60,7 +60,10 @@ _NEVER_MARKS = {"RFC822.SIZE", "BODYSTRUCTURE", "BODY"}
 
 
 def sources() -> dict[str, str]:
-    return {path.name: path.read_text(encoding="utf-8") for path in SOURCE.glob("*.py")}
+    return {
+        path.relative_to(SOURCE).as_posix(): path.read_text(encoding="utf-8")
+        for path in SOURCE.rglob("*.py")
+    }
 
 
 def calls_on(text: str, attribute: str) -> set[str]:

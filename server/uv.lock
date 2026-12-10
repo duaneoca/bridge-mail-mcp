@@ -92,11 +92,14 @@ version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
+    { name = "h11" },
     { name = "httpx2" },
     { name = "imapclient" },
     { name = "jsonschema" },
     { name = "mcp" },
     { name = "pyjwt", extra = ["crypto"] },
+    { name = "starlette" },
+    { name = "uvicorn" },
 ]
 
 [package.dev-dependencies]
@@ -116,11 +119,14 @@ licenses = [
 [package.metadata]
 requires-dist = [
     { name = "cryptography", specifier = ">=51.0.1" },
+    { name = "h11", specifier = ">=0.16.0" },
     { name = "httpx2", specifier = ">=2.18.1" },
     { name = "imapclient", specifier = ">=4.3.0" },
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "mcp", specifier = ">=2.3.0" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
+    { name = "starlette", specifier = ">=1.10.0" },
+    { name = "uvicorn", specifier = ">=0.56.0" },
 ]
 
 [package.metadata.requires-dev]

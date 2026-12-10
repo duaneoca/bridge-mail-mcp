@@ -19,6 +19,7 @@ public enum RefusalReasons {
         "remote_off": "Remote access is turned off",
         "settings_invalid": "The settings file has a problem",
         "subject_not_allowed": "The remote caller isn't on the allowed list",
+        "too_many_calls": "Too many calls from this caller were waiting",
         "trash_or_spam": "Moving to Trash or Spam is disabled",
         "unknown_tool": "There is no tool by that name",
     ]

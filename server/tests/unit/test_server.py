@@ -609,9 +609,26 @@ async def test_list_change_notices_survive_closed_sessions(world: World) -> None
 
     app.bus = BrokenBus()  # type: ignore[assignment]
     await app.tools_changed()  # no client yet: nothing to tell
-    app._session = Gone()  # type: ignore[assignment]
+    app._sessions["stdio"] = Gone()  # type: ignore[assignment]
     await app.tools_changed()
-    assert app._session is None
+    assert app._sessions == {}
+
+
+@pytest.mark.anyio
+async def test_every_session_hears_of_list_changes(world: World) -> None:
+    app = server.McpApp(world.guard)
+
+    class Listening:
+        heard = 0
+
+        async def send_tool_list_changed(self) -> None:
+            self.heard += 1
+
+    first, second = Listening(), Listening()
+    app._sessions["a"] = first  # type: ignore[assignment]
+    app._sessions["b"] = second  # type: ignore[assignment]
+    await app.tools_changed()
+    assert (first.heard, second.heard) == (1, 1)
 
 
 def test_main_runs_the_stdio_server_and_cleans_up(
