@@ -35,6 +35,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Fixed
 
+- The app's Remote tab offers **Stop the remote server** whenever remote access is off but a remote server is still running, and warns when the remote server uses a different data folder from the app, which its switch can't control. A failed stop no longer hides a server that is still running.
 - The remote commands, from the security review before 0.3.0:
   - Every command now refuses to run with `sudo`, not only the `remote` ones, because a root-owned settings file would stop the app from pausing.
   - Settings writers give up after waiting 5 seconds for another writer ([troubleshooting](docs/troubleshooting.md#another-program-is-changing-the-settings-and-didnt-finish-within-5-seconds)).

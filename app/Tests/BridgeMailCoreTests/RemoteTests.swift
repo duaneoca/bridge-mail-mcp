@@ -12,6 +12,8 @@ final class FakeLaunchctl: @unchecked Sendable {
     var running: Bool
     /// The action that fails, with exit status 5.
     var fail: String?
+    /// A second action that fails the same way.
+    var failToo: String?
     /// How many prints still find the agent after a bootout.
     var lingers = 0
     /// Throw instead of running, as when launchctl can't be started.
@@ -19,6 +21,8 @@ final class FakeLaunchctl: @unchecked Sendable {
     /// Called at bootout, to see what the settings said then.
     var onBootout: (@Sendable () -> Bool?)?
     private(set) var enabledAtBootout: Bool?
+    /// The service's BRIDGE_MAIL_MCP_HOME, as `print` shows it.
+    var dataFolder: String?
 
     init(loaded: Bool = false, running: Bool = false) {
         self.loaded = loaded
@@ -33,7 +37,7 @@ final class FakeLaunchctl: @unchecked Sendable {
             _calls.append(arguments)
             if cannotRun { throw RemoteServiceError.couldNotRun("NSError") }
             let action = arguments[0]
-            if action == fail {
+            if action == fail || action == failToo {
                 return RemoteService.Output(
                     status: 5, text: "\nBootstrap failed: 5: Input/output error\nmore\n")
             }
@@ -52,7 +56,10 @@ final class FakeLaunchctl: @unchecked Sendable {
                 return RemoteService.Output(
                     status: 0,
                     text: "gui/501/x = {\n\t\tstate = active\n\tstate = \(state)\n\(pid)"
-                        + "\tlast exit code = 0\n\t\tpid = 9\n}\n")
+                        + "\tlast exit code = 0\n\t\tpid = 9\n"
+                        + "\tenvironment = {\n\t\tXPC_SERVICE_NAME => x\n"
+                        + (dataFolder.map { "\t\tBRIDGE_MAIL_MCP_HOME => \($0)\n" } ?? "")
+                        + "\t}\n}\n")
             case "bootout":
                 if let onBootout { enabledAtBootout = onBootout() }
                 guard loaded else { return RemoteService.Output(status: 3, text: "") }
@@ -108,6 +115,27 @@ struct RemoteServiceTests {
         let running = RemoteService.parse("\tstate = running\n\tpid = 12\n")
         #expect(running == RemoteService.Loaded(running: true, pid: 12, lastExit: nil))
         #expect(RemoteService.parse("\tpid = -3\n").pid == nil)
+    }
+
+    @Test func printTellsTheServicesDataFolder() {
+        let text =
+            "\tstate = running\n\tenvironment = {\n\t\tXPC_SERVICE_NAME => x\n"
+            + "\t\tBRIDGE_MAIL_MCP_HOME => /else/where\n\t}\n"
+        #expect(RemoteService.parse(text).dataFolder == "/else/where")
+        #expect(RemoteService.parse(text).environmentFound)
+        #expect(RemoteService.parse("\tstate = running\n").dataFolder == nil)
+        #expect(!RemoteService.parse("\tstate = running\n").environmentFound)
+        // Only environment blocks count, and the service's own wins.
+        #expect(RemoteService.parse("BRIDGE_MAIL_MCP_HOME => /x\n").dataFolder == nil)
+        let layered =
+            "\targuments = {\n\t\tBRIDGE_MAIL_MCP_HOME => /forged\n\t}\n"
+            + "\tinherited environment = {\n\t\tBRIDGE_MAIL_MCP_HOME => /app\n\t}\n"
+            + "\tenvironment = {\n\t\tBRIDGE_MAIL_MCP_HOME => /other\n\t}\n"
+        #expect(RemoteService.parse(layered).dataFolder == "/other")
+        let inheritedOnly =
+            "\tinherited environment = {\n\t\tBRIDGE_MAIL_MCP_HOME => /set\n\t}\n"
+            + "\tenvironment = {\n\t\tXPC_SERVICE_NAME => x\n\t}\n"
+        #expect(RemoteService.parse(inheritedOnly).dataFolder == "/set")
     }
 
     @Test func loadingRunsOnlyFixedArguments() throws {
@@ -597,6 +625,65 @@ struct RemoteSwitchTests {
         #expect(!message.contains("may still be running"))
         #expect(test.setup.fake.actions == ["bootout", "print"])
         #expect(!test.setup.fake.loaded)
+    }
+
+    @Test func aFailedStopDoesntHideAStillRunningServer() async throws {
+        let fake = FakeLaunchctl(loaded: true, running: true)
+        fake.fail = "bootout"
+        let test = try RemoteSwitchTests(fake: fake, file: Self.settings(enabled: true))
+        let model = test.model
+        _ = await model.setRemote(false)
+        #expect(model.remoteStoppedAt == nil)
+        let worked = try RemoteSwitchTests(
+            fake: FakeLaunchctl(loaded: true, running: true), file: Self.settings(enabled: true))
+        let stopped = worked.model
+        #expect(await stopped.setRemote(false) == nil)
+        #expect(stopped.remoteStoppedAt != nil)
+    }
+
+    @Test func aServiceWithAnotherDataFolderIsNoticed() async throws {
+        let fake = FakeLaunchctl(loaded: true, running: true)
+        fake.dataFolder = "/else/where"
+        let test = try RemoteSwitchTests(fake: fake, file: Self.settings(enabled: true))
+        let model = test.model
+        await model.refresh()
+        await model.checkRemoteFolder()
+        #expect(model.remoteOtherFolder == "/else/where")
+
+        let same = FakeLaunchctl(loaded: true, running: true)
+        let ours = try RemoteSwitchTests(fake: same, file: Self.settings(enabled: true))
+        same.dataFolder = ours.data.store.folder + "/"
+        let matching = ours.model
+        await matching.refresh()
+        await matching.checkRemoteFolder()
+        #expect(matching.remoteOtherFolder == nil)
+
+        let plain = try RemoteSwitchTests(
+            fake: FakeLaunchctl(loaded: true, running: true), file: Self.settings(enabled: true))
+        let usual = plain.model
+        await usual.refresh()
+        await usual.checkRemoteFolder()
+        #expect(usual.remoteOtherFolder == nil)
+    }
+
+    @Test func theFolderIsCheckedEvenWithoutThePlist() async throws {
+        let fake = FakeLaunchctl(loaded: true, running: true)
+        fake.dataFolder = "/else/where"
+        let test = try RemoteSwitchTests(
+            registered: false, fake: fake, file: Self.settings(enabled: false))
+        let model = test.model
+        await model.checkRemoteFolder()
+        #expect(model.remoteOtherFolder == "/else/where")
+    }
+
+    @Test func aFailedStartThatCantUnloadDoesntHideTheServer() async throws {
+        let fake = FakeLaunchctl()
+        fake.fail = "bootstrap"
+        let test = try RemoteSwitchTests(fake: fake, file: Self.settings(enabled: false))
+        fake.failToo = "bootout"
+        let model = test.model
+        _ = await model.setRemote(true)
+        #expect(model.remoteStoppedAt == nil)
     }
 
     @Test func theCeilingSavesOnItsOwn() async throws {

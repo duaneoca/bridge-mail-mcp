@@ -30,6 +30,16 @@ public final class AppModel {
     /// When the app last turned remote access off, so a server's last
     /// heartbeat isn't reported as a server still running.
     public private(set) var remoteStoppedAt: Date?
+    /// Whether a remote server has a fresh heartbeat, as of the last read.
+    public private(set) var remoteServerRunning = false
+    /// The data folder the loaded remote service uses, when it isn't the
+    /// app's: then the app's switch can't turn that server's access off.
+    /// From launchctl, untrusted; nil when they match or it can't be told.
+    public private(set) var remoteOtherFolder: String?
+    /// How often launchctl is asked, since that runs a program.
+    static let folderCheckSeconds: TimeInterval = 10
+    private var folderCheckedAt: Date?
+    private var folderCheckRunning = false
 
     private var savesInProgress = 0
     /// Reads are numbered, so one that finishes after a newer one is dropped.
@@ -74,10 +84,42 @@ public final class AppModel {
         feed.apply(read)
         settings = loaded
         remoteRegistered = registered
+        let now = clock()
+        // As the status line does: a server's last heartbeat lingers briefly
+        // after a stop that worked.
+        let justStopped =
+            remoteStoppedAt.map {
+                now >= $0 && now.timeIntervalSince($0) < RemoteStatus.stoppingSeconds
+            } ?? false
+        remoteServerRunning = !justStopped && !RemoteStatus.freshServers(feed, now: now).isEmpty
         status = StatusModel.evaluate(
             feed: feed, settings: loaded, now: clock(), remoteStartedAt: remoteStartedAt,
             remoteStoppedAt: remoteStoppedAt)
         hasRead = true
+    }
+
+    /// Ask launchctl which data folder the remote service uses, every
+    /// `folderCheckSeconds`. A failure, or output it can't read, leaves the
+    /// last answer. It needs only the label, so it runs even when the plist
+    /// is gone: a loaded agent stays loaded until logout.
+    func checkRemoteFolder() async {
+        guard !folderCheckRunning else { return }
+        let now = clock()
+        if let last = folderCheckedAt, now >= last,
+            now.timeIntervalSince(last) < Self.folderCheckSeconds
+        {
+            return
+        }
+        folderCheckedAt = now
+        folderCheckRunning = true
+        defer { folderCheckRunning = false }
+        let service = service
+        let ours = (store.folder as NSString).standardizingPath
+        let answer = await Self.offPool { Result { try service.loaded() } }
+        guard case .success(let state) = answer else { return }
+        if let state, !state.environmentFound { return }  // a format it can't read
+        let theirs = state?.dataFolder.map { ($0 as NSString).standardizingPath }
+        remoteOtherFolder = theirs.flatMap { $0 == ours ? nil : $0 }
     }
 
     /// Start refreshing every second, once. Further calls do nothing.
@@ -87,6 +129,8 @@ public final class AppModel {
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.refresh()
+                // On its own, so a hung launchctl can't hold up the status.
+                Task { [weak self] in await self?.checkRemoteFolder() }
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -191,8 +235,9 @@ public final class AppModel {
             note = "Remote access was left off."
             // launchd may have loaded it after all, for example after a slow
             // bootstrap: don't leave it loaded while the switch says off.
-            _ = await Self.offPool { try? service.unload() }
-            remoteStoppedAt = clock()
+            if await Self.offPool({ (try? service.unload()) != nil }) {
+                remoteStoppedAt = clock()
+            }
         } else {
             note = "Remote access is on, but the remote server didn't start."
         }
@@ -223,8 +268,10 @@ public final class AppModel {
         if case .failure(let error) = result {
             let problem = (error as? RemoteServiceError)?.message ?? "\(error)"
             problems.append(problem + "\nThe remote server may still be running.")
+        } else {
+            // Only after a stop that worked: otherwise "still running" must show.
+            remoteStoppedAt = clock()
         }
-        remoteStoppedAt = clock()
         await refresh()
         return problems.isEmpty ? nil : problems.joined(separator: "\n\n")
     }

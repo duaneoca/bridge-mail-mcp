@@ -953,7 +953,7 @@ Then follow the entry for what it says, usually [Server: not running](#server-no
 
 ### Remote access is off, but a remote server is still running
 
-Remote access is switched off, or the settings file can't be used, so every remote call is refused. But the app still sees a running remote server, so something on your Mac is listening for the tunnel. Usually a stop didn't finish. Stop it:
+Remote access is switched off, or the settings file can't be used, so every remote call is refused. But the app still sees a running remote server, so something on your Mac is listening for the tunnel. Usually a stop didn't finish. Click **Stop the remote server** on the app's Remote tab, or run:
 
 ```bash
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp remote stop
