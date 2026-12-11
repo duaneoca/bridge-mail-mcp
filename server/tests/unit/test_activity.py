@@ -721,6 +721,39 @@ def test_prune_keeps_only_the_newest_rows(log: ActivityLog) -> None:
     assert log.prune(max_rows=2) == 0
 
 
+def test_prune_removes_the_least_useful_calls_first(log: ActivityLog) -> None:
+    """A flood of cheap calls can't push out the record of what was read."""
+    remote = CallContext(transport="http", caller="auth0|1", scopes=frozenset({"mail:read"}))
+
+    def call(tool: str, reason: str | None = None) -> None:
+        log.begin_call(remote, tool, allowed=reason is None, is_write=False, reason=reason)
+
+    call("read_message")
+    call("move_message", "trash_or_spam")
+    call("get_permissions")
+    call("search", "calls_too_fast")
+    call("list_folders")
+    call("search", "too_many_calls")
+    call("search")
+
+    def tools() -> list[tuple[str, str | None]]:
+        return [(row["tool"], row["reason"]) for row in rows(log)]
+
+    assert log.prune(max_rows=5) == 2  # the flood refusals
+    assert tools() == [
+        ("read_message", None),
+        ("move_message", "trash_or_spam"),
+        ("get_permissions", None),
+        ("list_folders", None),
+        ("search", None),
+    ]
+    assert log.prune(max_rows=3) == 2  # then calls that touch no mail
+    assert tools() == [("read_message", None), ("move_message", "trash_or_spam"), ("search", None)]
+    assert log.prune(max_rows=2) == 1  # then other refusals
+    assert log.prune(max_rows=1) == 1  # only then the oldest read
+    assert tools() == [("search", None)]
+
+
 def test_open_prunes_old_calls(tmp_path: Path, clock: FakeClock) -> None:
     first = ActivityLog(tmp_path / "activity.db", clock=clock)
     first.open()

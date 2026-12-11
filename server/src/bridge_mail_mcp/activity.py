@@ -39,6 +39,18 @@ from bridge_mail_mcp.settings import LoadedSettings, SettingsStore
 SCHEMA_VERSION: Final = 3
 RETENTION_DAYS: Final = 30
 MAX_CALL_ROWS: Final = 100_000
+# What goes first when there are more than MAX_CALL_ROWS calls, least useful
+# first; within each, oldest first. Calls that read or change mail go last.
+# A caller can make the early kinds far faster and more cheaply than reads,
+# so without this a flood of them would push out the record of what it read.
+PRUNE_ORDER: Final = (
+    # Refused for coming too fast or too many at once: the flood itself.
+    "allowed = 0 AND reason IN ('calls_too_fast', 'too_many_calls')",
+    # Allowed, but touching no mail.
+    "allowed = 1 AND tool IN ('get_permissions', 'list_folders')",
+    # Other refusals, such as a move to Trash.
+    "allowed = 0",
+)
 DAMAGED_COPIES_KEPT: Final = 3
 HEARTBEAT_SECONDS: Final = 2.0
 BRIDGE_CHECK_SECONDS: Final = 10.0
@@ -566,20 +578,31 @@ class ActivityLog:
             _log.error("Details: %s", exc, extra=logs.FILE_ONLY)
 
     def prune(self, days: int = RETENTION_DAYS, max_rows: int = MAX_CALL_ROWS) -> int:
-        """Remove calls older than `days`, then all but the newest `max_rows`.
+        """Remove calls older than `days`, then keep at most `max_rows`.
 
+        Over `max_rows`, calls go in PRUNE_ORDER, then the oldest of the rest.
         Returns how many were removed.
         """
         cutoff = timestamp(self.clock() - timedelta(days=days))
         with self._lock:
             database = self._db()
             old = database.execute("DELETE FROM calls WHERE started_at < ?", (cutoff,)).rowcount
+            (count,) = database.execute("SELECT COUNT(*) FROM calls").fetchone()
+            first = 0
+            for kind in PRUNE_ORDER:
+                if count - first <= max_rows:
+                    break
+                first += database.execute(
+                    f"DELETE FROM calls WHERE id IN "  # noqa: S608 - fixed text from PRUNE_ORDER
+                    f"(SELECT id FROM calls WHERE {kind} ORDER BY id LIMIT ?)",
+                    (count - first - max_rows,),
+                ).rowcount
             extra = database.execute(
                 "DELETE FROM calls WHERE id <= "
                 "(SELECT id FROM calls ORDER BY id DESC LIMIT 1 OFFSET ?)",
                 (max_rows,),
             ).rowcount
-        return old + extra
+        return old + first + extra
 
     # Heartbeat rows
 

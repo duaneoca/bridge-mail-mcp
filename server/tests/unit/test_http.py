@@ -6,6 +6,7 @@ replaced by a spy. Requests go over real HTTP.
 """
 
 import sqlite3
+import time
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass, replace
@@ -23,7 +24,7 @@ from mcp.client.streamable_http import streamable_http_client
 from bridge_mail_mcp import paths, policy, server
 from bridge_mail_mcp.activity import ActivityLog, Heartbeat
 from bridge_mail_mcp.auth.verify import Reason, RemoteTokenVerifier
-from bridge_mail_mcp.context import CallContext
+from bridge_mail_mcp.context import LOCAL_STDIO, CallContext
 from bridge_mail_mcp.http import app as web
 from bridge_mail_mcp.http import serve
 from bridge_mail_mcp.settings import (
@@ -454,7 +455,7 @@ async def test_a_call_runs_as_the_tokens_subject(live: Running, mode: str) -> No
     assert name == "search"
     assert call.context.transport == "http"
     assert call.context.caller == SUBJECT
-    assert call.context.scopes == frozenset({"openid", "mail:read"})
+    assert call.context.scopes == frozenset({"mail:read"})
     [row] = live.rows()
     assert (row["transport"], row["caller"], row["tool"], row["outcome"]) == (
         "http",
@@ -945,6 +946,7 @@ async def test_a_connection_that_sends_no_whole_request_is_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data: bytes
 ) -> None:
     monkeypatch.setattr(serve, "IDLE_SECONDS", 0.2)
+    monkeypatch.setattr(serve, "FIRST_REQUEST_SECONDS", 0.2)
     async with running(tmp_path) as live:
         started = anyio.current_time()
         received = await anyio.to_thread.run_sync(raw_request, live.port, data)
@@ -958,6 +960,7 @@ async def test_an_idle_kept_alive_connection_is_closed(
 ) -> None:
     """After a response, partial headers stop uvicorn's own keep-alive timer."""
     monkeypatch.setattr(serve, "IDLE_SECONDS", 0.2)
+    monkeypatch.setattr(serve, "FIRST_REQUEST_SECONDS", 0.2)
     first = b"GET /.well-known/oauth-protected-resource/mcp HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n"
     async with running(tmp_path) as live:
         data = (first % live.port) + b"GET /mcp HTTP/1.1\r\nHo"
@@ -1041,6 +1044,101 @@ async def test_streams_end_at_expiry_and_on_sweep() -> None:
         assert streams.sweep() == 1
     assert sorted(ended) == ["expires", "kept", "removed"]
     assert len(streams) == 0
+
+
+@pytest.mark.anyio
+async def test_a_stream_ends_by_the_wall_clock_after_the_mac_slept() -> None:
+    """The event loop's clock stops during sleep; the token's expiry doesn't."""
+    now = [time.time()]
+    streams = web.Streams(lambda: REMOTE, clock=lambda: now[0])
+    ended: list[bool] = []
+
+    class Token:
+        subject, expires_at = SUBJECT, int(now[0]) + 600
+
+    class User:
+        access_token = Token()
+
+    async def forever(_scope: Any, _receive: Any, _send: Any) -> None:
+        try:
+            await anyio.sleep_forever()
+        finally:
+            ended.append(True)
+
+    async with anyio.create_task_group() as group:
+        start: Any = streams.wrap(forever)
+        group.start_soon(start, {"user": User()}, None, None)
+        await anyio.sleep(0.05)
+        assert streams.sweep() == 0
+        now[0] += 601  # an hour asleep, as the loop's clock sees no time pass
+        assert streams.sweep() == 1
+    assert ended == [True]
+    assert len(streams) == 0
+
+
+class FakeTransport:
+    def __init__(self, broken: bool = False) -> None:
+        self.is_terminated = False
+        self.broken = broken
+
+    async def terminate(self) -> None:
+        if self.broken:
+            raise RuntimeError("stuck")
+        self.is_terminated = True
+
+
+@pytest.mark.anyio
+async def test_sessions_of_a_removed_caller_are_closed(tmp_path: Path) -> None:
+    """Uses the SDK's own session manager, so a change to its fields fails here."""
+    guard = server.Guard(
+        SettingsStore(tmp_path / "settings.json"),
+        ActivityLog(tmp_path / "activity.db"),
+        tmp_path / "cert.pem",
+        opener=no_mailbox,
+        context=None,
+    )
+    manager = serve.session_manager(server.McpApp(guard), web.Address(AUDIENCE, 8765))
+    kept, removed, done = FakeTransport(), FakeTransport(), FakeTransport()
+    done.is_terminated = True
+    for session_id, subject, transport in [
+        ("kept", SUBJECT, kept),
+        ("removed", "auth0|gone", removed),
+        ("done", "auth0|gone", done),
+    ]:
+        manager._session_owners[session_id] = {
+            "client_id": "c",
+            "issuer": ISSUER,
+            "subject": subject,
+        }
+        manager._server_instances[session_id] = transport  # type: ignore[assignment]
+    assert await serve.end_sessions(manager, frozenset({SUBJECT})) == 1
+    assert removed.is_terminated
+    assert not kept.is_terminated
+    # Remote access off: nobody is allowed.
+    assert await serve.end_sessions(manager, frozenset()) == 1
+    assert kept.is_terminated
+
+
+@pytest.mark.anyio
+async def test_one_session_that_wont_close_doesnt_keep_the_others_open(tmp_path: Path) -> None:
+    guard = server.Guard(
+        SettingsStore(tmp_path / "settings.json"),
+        ActivityLog(tmp_path / "activity.db"),
+        tmp_path / "cert.pem",
+        opener=no_mailbox,
+        context=None,
+    )
+    manager = serve.session_manager(server.McpApp(guard), web.Address(AUDIENCE, 8765))
+    broken, ownerless, other = FakeTransport(broken=True), FakeTransport(), FakeTransport()
+    manager._session_owners["broken"] = {"client_id": "c", "issuer": ISSUER, "subject": "gone"}
+    manager._session_owners["other"] = {"client_id": "c", "issuer": ISSUER, "subject": "gone"}
+    for session_id, transport in [("broken", broken), ("ownerless", ownerless), ("other", other)]:
+        manager._server_instances[session_id] = transport  # type: ignore[assignment]
+    with pytest.raises(RuntimeError):
+        await serve.end_sessions(manager, frozenset({SUBJECT}))
+    # The session without a recorded owner is closed: nobody vouches for it.
+    assert ownerless.is_terminated
+    assert other.is_terminated
 
 
 @pytest.mark.anyio
@@ -1256,3 +1354,165 @@ def test_a_refusal_that_cant_be_logged_is_still_a_refusal(
     caller = CallContext("http", SUBJECT, frozenset({"mail:read"}))
     outcome = guard.refuse("list_folders", {}, caller, server.TOO_MANY_CALLS)
     assert outcome.error == server.TOO_MANY_CALLS.message
+
+
+class Ticks:
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_a_remote_caller_gets_a_burst_then_a_call_a_second() -> None:
+    clock = Ticks()
+    rate = server.CallRate(burst=3, per_minute=60, clock=clock)
+    who, other = ("http", "a"), ("http", "b")
+    assert [rate.take(who) for _ in range(4)] == [True, True, True, False]
+    assert rate.take(other)  # each caller has its own
+    clock.now += 1
+    assert rate.take(who)
+    assert not rate.take(who)
+    clock.now += 3600  # never more than the burst saved up
+    assert [rate.take(who) for _ in range(4)] == [True, True, True, False]
+
+
+def test_only_the_first_refusal_a_minute_is_written(caplog: pytest.LogCaptureFixture) -> None:
+    clock = Ticks()
+    rate = server.CallRate(clock=clock)
+    who = ("http", "a")
+    assert rate.record(who)
+    assert not any(rate.record(who) for _ in range(500))
+    clock.now += 60
+    with caplog.at_level("INFO"):
+        assert rate.record(who)
+    assert "Refused 500 more calls from one remote caller" in caplog.text
+
+
+@pytest.mark.anyio
+async def test_remote_calls_past_the_rate_are_refused_before_the_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = SettingsStore(tmp_path / "settings.json")
+    save(tmp_path / "settings.json", settings_with())
+    log = ActivityLog(tmp_path / "activity.db")
+    log.open()
+    ran = 0
+
+    def counted(_call: Any, _args: Any) -> dict[str, Any]:
+        nonlocal ran
+        ran += 1
+        return {"folders": []}
+
+    guard = server.Guard(
+        store,
+        log,
+        tmp_path / "cert.pem",
+        handlers={"list_folders": counted},
+        opener=no_mailbox,
+        context=None,
+    )
+    app = server.McpApp(guard, rate=server.CallRate(burst=5, clock=Ticks()))
+    caller = CallContext("http", SUBJECT, frozenset({"mail:read"}))
+    monkeypatch.setattr(app, "caller", lambda _ctx: caller)
+    monkeypatch.setattr(app, "_remember", lambda _ctx: None)
+    params = types.CallToolRequestParams(name="list_folders", arguments={})
+    results = [await app.call_tool(None, params) for _ in range(50)]  # type: ignore[arg-type]
+    assert ran == 5
+    assert [bool(r.is_error) for r in results].count(True) == 45
+    with closing(sqlite3.connect(tmp_path / "activity.db")) as connection:
+        reasons = [r for (r,) in connection.execute("SELECT reason FROM calls ORDER BY id")]
+    # Five calls, and one row for the 45 refused: a flood can't fill the log.
+    assert reasons.count("calls_too_fast") == 1
+    assert len(reasons) == 6
+    log.close()
+
+
+@pytest.mark.anyio
+async def test_local_calls_have_no_rate_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    save(tmp_path / "settings.json", settings_with())
+    log = ActivityLog(tmp_path / "activity.db")
+    log.open()
+    guard = server.Guard(
+        SettingsStore(tmp_path / "settings.json"),
+        log,
+        tmp_path / "cert.pem",
+        handlers={"list_folders": lambda _c, _a: {"folders": []}},
+        opener=no_mailbox,
+        context=None,
+    )
+    app = server.McpApp(guard, rate=server.CallRate(burst=1, clock=Ticks()))
+    monkeypatch.setattr(app, "caller", lambda _ctx: LOCAL_STDIO)
+    monkeypatch.setattr(app, "_remember", lambda _ctx: None)
+    params = types.CallToolRequestParams(name="list_folders", arguments={})
+    results = [await app.call_tool(None, params) for _ in range(5)]  # type: ignore[arg-type]
+    assert not any(r.is_error for r in results)
+    log.close()
+
+
+@pytest.mark.anyio
+async def test_calls_without_a_caller_are_rate_limited_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    save(tmp_path / "settings.json", settings_with())
+    log = ActivityLog(tmp_path / "activity.db")
+    log.open()
+    guard = server.Guard(
+        SettingsStore(tmp_path / "settings.json"),
+        log,
+        tmp_path / "cert.pem",
+        opener=no_mailbox,
+        context=None,
+    )
+    app = server.McpApp(guard, rate=server.CallRate(burst=3, clock=Ticks()))
+    monkeypatch.setattr(app, "caller", lambda _ctx: None)
+    monkeypatch.setattr(app, "_remember", lambda _ctx: None)
+    params = types.CallToolRequestParams(name="list_folders", arguments={})
+    results = [await app.call_tool(None, params) for _ in range(40)]  # type: ignore[arg-type]
+    assert all(r.is_error for r in results)
+    with closing(sqlite3.connect(tmp_path / "activity.db")) as connection:
+        (count,) = connection.execute("SELECT COUNT(*) FROM calls").fetchone()
+    assert count == 4  # three within the burst, then one a minute
+    log.close()
+
+
+@pytest.mark.anyio
+async def test_a_refusal_reads_the_rest_of_the_body_before_closing(live: Running) -> None:
+    # Closing with unread data makes the kernel send a reset, which can reach
+    # the client before the 401 and lose it, so the client never learns where
+    # to get a token.
+    body = b'{"jsonrpc": "2.0", "id": 1, "method": "ping"}'
+    stream = await anyio.connect_tcp("127.0.0.1", live.port)
+    async with stream:
+        await stream.send(
+            b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nContent-Type: application/json\r\n"
+            b"Content-Length: %d\r\n\r\n" % (live.port, len(body))
+        )
+        await anyio.sleep(0.3)  # the body arrives after the headers were handled
+        await stream.send(body)
+        answer = b""
+        with anyio.fail_after(5):
+            while True:
+                try:
+                    chunk = await stream.receive()
+                except anyio.EndOfStream:
+                    break
+                answer += chunk
+    assert answer.startswith(b"HTTP/1.1 401")
+
+
+@pytest.mark.anyio
+async def test_a_refusal_waits_only_briefly_for_a_slow_body(live: Running) -> None:
+    stream = await anyio.connect_tcp("127.0.0.1", live.port)
+    async with stream:
+        await stream.send(
+            b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nContent-Length: 100000\r\n\r\n{"
+            % live.port
+        )
+        started = time.monotonic()
+        with anyio.fail_after(5):
+            answer = await stream.receive()
+    assert answer.startswith(b"HTTP/1.1 401")
+    assert time.monotonic() - started < web.DRAIN_SECONDS + 1

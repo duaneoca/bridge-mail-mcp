@@ -323,6 +323,12 @@ The assistant tried a tool that your profile doesn't allow. That's working as de
 
 One caller had 16 calls running or waiting at once, so the next was refused at once (reason `too_many_calls`). Usually an agent sent many calls in a burst, or dropped its connection and tried again while the earlier calls still waited. It clears as the earlier calls finish. If it happens often from a remote caller you don't expect to be that busy, its token may be in the wrong hands: remove the subject with `uv run bridge-mail-mcp settings remote disallow-subject 'SUBJECT'`.
 
+### This remote caller made too many calls in a short time
+
+A remote caller made more than 60 calls in a burst, or kept on at more than 60 a minute, so the next call was refused at once (reason `calls_too_fast`). It clears by itself: the caller gets one call back each second. Only the first refused call in each minute appears in the activity log; `server.log` has a line with the count of the rest. Local AI apps on this Mac have no such limit.
+
+An agent working through a big mailbox can hit this; it slows down rather than fails. If a remote caller you don't expect to be that busy hits it, its token may be in the wrong hands. See [stolen tokens](threat-model.md#stolen-tokens).
+
 ### This tool isn't allowed for remote callers
 
 A remote caller tried a tool that your profile allows but the remote limits don't. Remote callers can do at most what `remote.max_profile` allows, and only what their token's permissions grant. That's working as designed. To allow organize tools remotely, both:
@@ -817,7 +823,8 @@ The line ends with a reason. Find it here:
 | `unknown_key` | The token was signed with a key your provider doesn't publish | If it happens once after a provider key change, it fixes itself within a minute. Otherwise the token didn't come from your provider |
 | `bad_signature` | The token's signature doesn't match | The token was changed or forged. Nothing to fix on your side |
 | `algorithm`, `header`, `key_mismatch` | The token uses a signing method bridge-mail-mcp doesn't accept | Use RS256 (Auth0's default for APIs). Don't use HS256 |
-| `missing_claim`, `invalid_claim` | The token lacks something bridge-mail-mcp needs, such as an audience or a subject, or lasts more than 30 days | For Auth0, make sure the agent asks for your API (step 2.3) |
+| `missing_claim`, `invalid_claim` | The token lacks something bridge-mail-mcp needs, such as an audience, a subject, or the time it was issued | For Auth0, make sure the agent asks for your API (step 2.3) |
+| `too_long_lived` | The token was issued for more than 24 hours | Lower the API's **Maximum Access Token Lifetime** in Auth0 to `3600` (step 2.3 in [remote access](remote.md#23-create-an-api-for-the-server)), then reconnect the agent so it gets a new token |
 | `malformed`, `too_large` | What was sent isn't a token bridge-mail-mcp can read | Usually a misbehaving client or someone probing your address. Nothing to fix on your side |
 | `internal_error` | Checking the token failed in a way bridge-mail-mcp didn't expect. The request was refused | Look for "Checking a remote token failed unexpectedly" just before it in `server.log`, and report it as a bug with that line |
 
