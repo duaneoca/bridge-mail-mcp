@@ -42,6 +42,10 @@ from bridge_mail_mcp.settings import Remote
 MAX_BODY_BYTES: Final = 1024 * 1024
 MAX_HEADER_BYTES: Final = 16 * 1024
 BODY_SECONDS: Final = 10.0
+# Before an error response, at most this much of the body left is read and
+# dropped, for at most this long, so the close doesn't reset the connection.
+DRAIN_BYTES: Final = 64 * 1024
+DRAIN_SECONDS: Final = 1.0
 MAX_CONNECTIONS: Final = 64
 MAX_SESSIONS: Final = 20
 SESSION_IDLE_SECONDS: Final = 30 * 60
@@ -341,6 +345,20 @@ class Routes:
             await _plain(send, 404, "Not found")
 
 
+async def _drain(receive: Receive) -> None:
+    """Read and drop what is left of a request body, up to DRAIN_BYTES and
+    DRAIN_SECONDS."""
+    read = 0
+    with anyio.move_on_after(DRAIN_SECONDS):
+        while read <= DRAIN_BYTES:
+            message = await receive()
+            if message["type"] != "http.request":
+                return
+            read += len(message.get("body", b""))
+            if not message.get("more_body", False):
+                return
+
+
 @dataclass(frozen=True)
 class CloseOnRefusal:
     """Every error response closes its connection.
@@ -348,6 +366,11 @@ class CloseOnRefusal:
     Otherwise a refused client keeps its connection, and its place in the
     connection limit, for the keep-alive time, so cheap refused requests could
     keep the real agent out.
+
+    The rest of the request body is read first (a little, briefly): closing a
+    connection with unread data makes the kernel send a reset, which can
+    reach the client before the response and lose it. A 401 that is lost
+    leaves the client without the address of the protected resource metadata.
     """
 
     app: ASGIApp
@@ -356,14 +379,26 @@ class CloseOnRefusal:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        # A GET has no body, and on an event stream receive waits for the
+        # client to leave.
+        done = scope.get("method") == "GET"
+
+        async def watched() -> Message:
+            nonlocal done
+            message = await receive()
+            if message["type"] != "http.request" or not message.get("more_body", False):
+                done = True
+            return message
 
         async def closing(message: Message) -> None:
             if message["type"] == "http.response.start" and message["status"] >= 400:  # noqa: PLR2004
+                if not done:
+                    await _drain(watched)
                 headers = [h for h in message.get("headers", []) if h[0].lower() != b"connection"]
                 message = {**message, "headers": [*headers, (b"connection", b"close")]}
             await send(message)
 
-        await self.app(scope, receive, closing)
+        await self.app(scope, watched, closing)
 
 
 @dataclass(frozen=True)

@@ -1476,3 +1476,43 @@ async def test_calls_without_a_caller_are_rate_limited_too(
         (count,) = connection.execute("SELECT COUNT(*) FROM calls").fetchone()
     assert count == 4  # three within the burst, then one a minute
     log.close()
+
+
+@pytest.mark.anyio
+async def test_a_refusal_reads_the_rest_of_the_body_before_closing(live: Running) -> None:
+    # Closing with unread data makes the kernel send a reset, which can reach
+    # the client before the 401 and lose it, so the client never learns where
+    # to get a token.
+    body = b'{"jsonrpc": "2.0", "id": 1, "method": "ping"}'
+    stream = await anyio.connect_tcp("127.0.0.1", live.port)
+    async with stream:
+        await stream.send(
+            b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nContent-Type: application/json\r\n"
+            b"Content-Length: %d\r\n\r\n" % (live.port, len(body))
+        )
+        await anyio.sleep(0.3)  # the body arrives after the headers were handled
+        await stream.send(body)
+        answer = b""
+        with anyio.fail_after(5):
+            while True:
+                try:
+                    chunk = await stream.receive()
+                except anyio.EndOfStream:
+                    break
+                answer += chunk
+    assert answer.startswith(b"HTTP/1.1 401")
+
+
+@pytest.mark.anyio
+async def test_a_refusal_waits_only_briefly_for_a_slow_body(live: Running) -> None:
+    stream = await anyio.connect_tcp("127.0.0.1", live.port)
+    async with stream:
+        await stream.send(
+            b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nContent-Length: 100000\r\n\r\n{"
+            % live.port
+        )
+        started = time.monotonic()
+        with anyio.fail_after(5):
+            answer = await stream.receive()
+    assert answer.startswith(b"HTTP/1.1 401")
+    assert time.monotonic() - started < web.DRAIN_SECONDS + 1
