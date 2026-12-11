@@ -64,3 +64,17 @@ A PR touching a sensitive path states:
 ## Before M3 ships
 
 The remote access and authentication code gets an independent review, by a person outside the project if possible, before `v0.3.0`.
+
+### Step 10 review, December 2026
+
+An agent on Fable 5.2 reviewed the whole remote surface. It was given the source of `auth/`, `http/`, `service.py`, the remote parts of `cli.py`, `server.py`, `activity.py` and `settings.py`, the app's remote code, the hard rules, and the checklist above. It found no broken hard rule. Its findings were fixed in four PRs, and each PR then had its own Fable 5.2 review of its diff, posted in the PR:
+
+- [#36](https://github.com/duaneoca/bridge-mail-mcp/pull/36): token checks and the web server. It covers token lifetime and `iat`, scope claims, non-finite claim values, sessions and streams ended when a subject is removed or a token expires, idle connections, and repeated refusal lines in the log.
+- [#37](https://github.com/duaneoca/bridge-mail-mcp/pull/37): a per-caller rate limit for remote calls, and an activity log prune order that keeps real calls over flood rows.
+- [#38](https://github.com/duaneoca/bridge-mail-mcp/pull/38): the remote commands and the service file. It covers `sudo` for every command, the settings lock timeout, unregister and failed starts, the plist read as untrusted input, `python -I`, and warnings about the install folder and the data folder.
+- [#39](https://github.com/duaneoca/bridge-mail-mcp/pull/39): the app's Remote tab. It covers a stop button whenever a server still runs, an honest stop time, and the data folder warning.
+
+Deferred:
+
+- An optional list of allowed client IDs (the token's `azp` or `client_id`), so a token the provider issues to another application of the same user is refused. Today the audience and the allowed subjects decide, so another application of the same user that asks the provider for this API's audience gets a token the server accepts. Worth adding if a provider makes that easy to do by mistake.
+- A review by a person outside the project. The owner decides whether to arrange one before `v0.3.0`.
