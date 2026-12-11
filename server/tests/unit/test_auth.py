@@ -178,7 +178,7 @@ async def test_each_allowed_algorithm_is_accepted(
     access = await setup.verifier.verify_token(token(key=key, algorithm=algorithm, kid=kid))
     assert access is not None
     assert access.subject == SUBJECT
-    assert access.scopes == ["mail:read", "openid"]
+    assert access.scopes == ["mail:read"]  # only the mail scopes are kept
     assert access.resource == AUDIENCE
     assert access.client_id == "client-1"
     assert setup.rejected == []
@@ -499,17 +499,32 @@ async def test_a_rotated_key_is_picked_up_and_the_old_one_dropped() -> None:
     ("body", "expected"),
     [
         ({"scope": "mail:read mail:organize"}, {"mail:read", "mail:organize"}),
-        ({"scope": "mail:read  openid"}, {"mail:read", "openid"}),
+        ({"scope": "mail:read  openid"}, {"mail:read"}),
         ({"scp": ["mail:read"]}, {"mail:read"}),
         ({"scp": "mail:read"}, {"mail:read"}),
         ({"permissions": ["mail:organize", 7, None, ""]}, {"mail:organize"}),
-        ({"scope": "mail:readonly xmail:read"}, {"mail:readonly", "xmail:read"}),
+        ({"scope": "mail:readonly xmail:read"}, set()),
         ({"scope": ["mail:read"], "scp": {"mail:read": True}}, {"mail:read"}),
         ({"scope": "mail:read\nmail:organize"}, set()),
         ({}, set()),
+        # Auth0 RBAC: permissions hold all the user has; scope what was asked for.
+        (
+            {"scope": "openid mail:read", "permissions": ["mail:read", "mail:organize"]},
+            {"mail:read"},
+        ),
+        # A scope that names no mail scope says nothing about mail.
+        (
+            {"scope": "openid offline_access", "permissions": ["mail:read", "mail:organize"]},
+            {"mail:read", "mail:organize"},
+        ),
+        # Asked for more than the user holds: only what both agree on.
+        ({"scope": "mail:read mail:organize", "permissions": ["mail:read"]}, {"mail:read"}),
+        ({"scope": "mail:organize", "scp": ["mail:read"]}, set()),
     ],
 )
-def test_scopes_are_exact_names(body: dict[str, Any], expected: set[str]) -> None:
+def test_scopes_are_exact_names_every_claim_agrees_on(
+    body: dict[str, Any], expected: set[str]
+) -> None:
     assert scopes_of(body) == frozenset(expected)
 
 
@@ -530,6 +545,18 @@ async def test_nothing_from_the_token_is_logged(
     assert "secret-subject" not in caplog.text
     assert bad not in caplog.text
     assert bad.split(".")[1] not in caplog.text
+
+
+@pytest.mark.anyio
+async def test_a_flood_of_bad_tokens_writes_one_log_line(
+    setup: Setup, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Anyone on the internet can send these; they mustn't rotate server.log away."""
+    with caplog.at_level("INFO"):
+        for _ in range(500):
+            await setup.verifier.verify_token("not a token")
+    assert caplog.messages == ["Refused a remote request: malformed"]
+    assert setup.rejected.count("malformed") == 500  # every one still counted
 
 
 @pytest.mark.anyio
@@ -655,10 +682,42 @@ def test_key_ages_count_time_asleep() -> None:
 
 
 @pytest.mark.anyio
-async def test_a_token_lasting_over_thirty_days_is_refused(setup: Setup) -> None:
+@pytest.mark.parametrize(
+    ("issued_ago", "lasts", "expected"),
+    [
+        (0, 24 * 3600, None),  # Auth0's default
+        (0, 3600, None),  # the guide's setting
+        (0, 24 * 3600 + 61, "too_long_lived"),
+        (0, 30 * 24 * 3600, "too_long_lived"),
+        # Issued long ago and still running: what matters is how long it was issued for.
+        (20 * 3600, 25 * 3600, "too_long_lived"),
+        (3000, 3600, None),
+    ],
+)
+async def test_a_token_issued_for_over_a_day_is_refused(
+    setup: Setup, issued_ago: int, lasts: int, expected: Reason | None
+) -> None:
+    """A stolen token can't be withdrawn on the Mac, so it must run out soon."""
+    issued = int(time.time()) - issued_ago
+    value = token(claims(iat=issued, exp=issued + lasts))
+    if expected is None:
+        assert await setup.verifier.verify_token(value) is not None
+    else:
+        assert await reason(setup, value) == expected
+
+
+@pytest.mark.anyio
+async def test_a_token_far_in_the_future_is_refused_however_it_claims_to_be_issued(
+    setup: Setup,
+) -> None:
     far = int(time.time()) + 31 * 24 * 3600
-    assert await reason(setup, token(claims(exp=far))) == "invalid_claim"
-    assert await reason(setup, token(claims(exp=10**40))) == "invalid_claim"
+    assert await reason(setup, token(claims(iat=far - 3600, exp=far))) == "not_yet_valid"
+    assert await reason(setup, token(claims(exp=10**40))) == "too_long_lived"
+
+
+@pytest.mark.anyio
+async def test_a_token_without_an_issue_time_is_refused(setup: Setup) -> None:
+    assert await reason(setup, token(claims(iat=None))) == "missing_claim"
 
 
 @pytest.mark.anyio

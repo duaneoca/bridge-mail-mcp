@@ -2,8 +2,14 @@ from pathlib import Path
 
 import pytest
 
-from bridge_mail_mcp import paths
+from bridge_mail_mcp import logs, paths
 from tests.fakebridge import BridgeCertificate, make_certificate
+
+
+@pytest.fixture(autouse=True)
+def fresh_repeats(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each test starts with no lines held back by logs.repeats."""
+    monkeypatch.setattr(logs, "repeats", logs.Repeats())
 
 
 @pytest.fixture

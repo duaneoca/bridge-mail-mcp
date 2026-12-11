@@ -34,7 +34,7 @@ from pydantic import AnyHttpUrl
 from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from bridge_mail_mcp import policy
+from bridge_mail_mcp import logs, policy
 from bridge_mail_mcp.settings import Remote
 
 # Limits. Headers are capped by the server (MAX_HEADER_BYTES), the body by
@@ -58,8 +58,9 @@ RemoteNow = Callable[[], Remote | None]
 @dataclass(frozen=True)
 class Address:
     """Where the server answers, fixed when it starts. Changing remote.public_url
-    or remote.port needs a restart; the token checks use the current settings, so
-    a token for a new address is refused until then rather than accepted here."""
+    or remote.port needs a restart. Until then the Host check refuses requests
+    for the new address, and the token checks, which use the current settings,
+    refuse tokens for the old one."""
 
     public_url: str
     port: int
@@ -127,12 +128,12 @@ class HostCheck:
             return
         hosts = _header(scope, b"host")
         if len(hosts) != 1 or hosts[0].decode("latin-1") not in self.address.allowed_hosts:
-            _log.info("Refused a request for another host name")
+            logs.repeats.info(_log, "Refused a request for another host name")
             await _plain(send, 421, "Wrong host name")
             return
         origins = _header(scope, b"origin")
         if origins and (len(origins) != 1 or origins[0].decode("latin-1") != self.address.origin):
-            _log.info("Refused a request from another web origin")
+            logs.repeats.info(_log, "Refused a request from another web origin")
             await _plain(send, 403, "Cross-origin requests aren't allowed")
             return
         await self.app(scope, receive, send)
@@ -168,7 +169,7 @@ class BodyDeadline:
                     if not message.get("more_body", False):
                         break
         except TimeoutError:
-            _log.info("A request body took longer than %s seconds; dropped", seconds)
+            logs.repeats.info(_log, f"A request body took longer than {seconds:g} seconds; dropped")
             await _plain(send, 408, "Request took too long", [(b"connection", b"close")])
             return
         sent = False
@@ -245,10 +246,16 @@ class Streams:
     whose subject is no longer allowed, or all of them when remote access is
     off; the server runs it every few seconds. Without this, an open event
     stream would outlive the caller's access, holding a connection and a session.
+
+    `sweep` also ends requests whose token has expired by the wall clock. The
+    event loop's clock stops while the Mac sleeps, so the deadline alone would
+    let a stream outlive its token by the time spent asleep.
     """
 
     remote: RemoteNow
-    _open: dict[anyio.CancelScope, str] = field(default_factory=dict)
+    clock: Callable[[], float] = time.time
+    # Each open request: its caller, and when its token expires (wall clock).
+    _open: dict[anyio.CancelScope, tuple[str, float]] = field(default_factory=dict)
 
     def wrap(self, app: ASGIApp) -> ASGIApp:
         async def tracked(scope: Scope, receive: Receive, send: Send) -> None:
@@ -259,9 +266,10 @@ class Streams:
                 # The bearer middleware lets nothing through without a subject.
                 await _plain(send, 401, "Unauthorized")
                 return
-            left = math.inf if not isinstance(expires, int) else max(0.0, expires - time.time())
+            ends = math.inf if not isinstance(expires, int) else float(expires)
+            left = max(0.0, ends - self.clock())
             with anyio.CancelScope(deadline=anyio.current_time() + left) as cancel:
-                self._open[cancel] = subject
+                self._open[cancel] = (subject, ends)
                 try:
                     await app(scope, receive, send)
                 finally:
@@ -269,15 +277,21 @@ class Streams:
 
         return tracked
 
-    def sweep(self) -> int:
-        """End the requests of callers who no longer have access. Returns how many."""
+    def allowed(self) -> frozenset[str]:
+        """The subjects that have access now; none when remote access is off."""
         remote = self.remote()
-        allowed: frozenset[str] = frozenset()
-        if remote is not None and remote.enabled and not remote.missing_for_start:
-            allowed = frozenset(remote.allowed_subjects)
+        if remote is None or not remote.enabled or remote.missing_for_start:
+            return frozenset()
+        return frozenset(remote.allowed_subjects)
+
+    def sweep(self) -> int:
+        """End the requests of callers who no longer have access, or whose token
+        has expired. Returns how many."""
+        allowed = self.allowed()
+        now = self.clock()
         ended = 0
-        for cancel, subject in list(self._open.items()):
-            if subject not in allowed:
+        for cancel, (subject, ends) in list(self._open.items()):
+            if subject not in allowed or now >= ends:
                 cancel.cancel()
                 ended += 1
         return ended

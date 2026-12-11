@@ -40,12 +40,27 @@ SHUTDOWN_SECONDS: Final = 5
 # Libraries under the server that log what they send or receive at DEBUG
 # (sse_starlette logs every event, tool results included). Never below
 # WARNING, whatever the root logger says.
-QUIET_LIBRARIES: Final = ("sse_starlette", "mcp", "starlette", "uvicorn", "httpx2", "httpcore2")
+QUIET_LIBRARIES: Final = (
+    "sse_starlette",
+    "mcp",
+    "starlette",
+    "uvicorn",
+    "httpx2",
+    "httpcore2",
+    # Its errors can quote a task or a connection; otherwise they'd reach
+    # stderr, which launchd writes to a file that never rotates.
+    "asyncio",
+)
 
 _log = logging.getLogger(__name__)
 
 
-IDLE_SECONDS: Final = 10.0
+# A new connection must finish sending its first request's headers within
+# FIRST_REQUEST_SECONDS; after that, one idle between requests is closed
+# within IDLE_SECONDS to twice that. Short, so connections that send nothing
+# can't hold the server's MAX_CONNECTIONS places for long.
+FIRST_REQUEST_SECONDS: Final = 3.0
+IDLE_SECONDS: Final = 5.0
 SWEEP_SECONDS: Final = 5.0
 LIBRARY_REPEAT_SECONDS: Final = 60.0
 
@@ -116,15 +131,16 @@ class Protocol(H11Protocol):
 
     uvicorn times out an idle connection only after a response. A connection
     that sends nothing, or only part of its headers, would otherwise keep its
-    place in the connection limit for good. Every IDLE_SECONDS this checks: if
-    no request is in progress and none has started since the last check, the
-    connection is closed. Open event streams are requests in progress.
+    place in the connection limit for good. FIRST_REQUEST_SECONDS after it
+    opens, and then every IDLE_SECONDS, this checks: if no request is in
+    progress and none has started since the last check, the connection is
+    closed. Open event streams are requests in progress.
     """
 
     def connection_made(self, transport: asyncio.Transport) -> None:  # type: ignore[override]
         super().connection_made(transport)
         self._seen: object = None
-        self._idle = self.loop.call_later(IDLE_SECONDS, self._check_idle)
+        self._idle = self.loop.call_later(FIRST_REQUEST_SECONDS, self._check_idle)
 
     def _check_idle(self) -> None:
         if self.transport.is_closing():
@@ -223,6 +239,29 @@ def session_manager(mcp: McpApp, address: web.Address) -> StreamableHTTPSessionM
     )
 
 
+async def end_sessions(manager: StreamableHTTPSessionManager, allowed: frozenset[str]) -> int:
+    """Close every session opened by a caller who no longer has access.
+
+    Ending a caller's requests (Streams.sweep) leaves its sessions, which would
+    hold their places among MAX_SESSIONS until they sit idle for
+    SESSION_IDLE_SECONDS. The SDK keeps who opened each session in private
+    fields; if they change, this raises, the sweep logs it, and a test fails.
+    Returns how many were closed.
+    """
+    owners = manager._session_owners
+    sessions = manager._server_instances
+    closed = 0
+    for session_id, owner in list(owners.items()):
+        if owner.get("subject") in allowed:
+            continue
+        transport = sessions.get(session_id)
+        if transport is None or transport.is_terminated:
+            continue
+        await transport.terminate()
+        closed += 1
+    return closed
+
+
 def uvicorn_config(asgi: ASGIApp) -> uvicorn.Config:
     return uvicorn.Config(
         asgi,
@@ -264,13 +303,17 @@ def build_server(
     async def sweeping() -> None:
         while True:
             await anyio.sleep(SWEEP_SECONDS)
+            logs.repeats.flush()
             try:
                 ended = streams.sweep()
+                closed = await end_sessions(manager, streams.allowed())
             except Exception as exc:  # noqa: BLE001 - try again next time
                 _log.error("Checking open requests failed (%s)", type(exc).__name__)
                 continue
             if ended:
                 _log.info("Ended %d open requests whose caller no longer has access", ended)
+            if closed:
+                _log.info("Closed %d sessions whose caller no longer has access", closed)
 
     @contextlib.asynccontextmanager
     async def running() -> AsyncIterator[None]:

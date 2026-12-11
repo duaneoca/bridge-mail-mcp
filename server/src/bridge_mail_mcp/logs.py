@@ -17,6 +17,9 @@ puts one fixed line on stderr, never the record itself.
 import logging
 import os
 import sys
+import threading
+import time
+from collections.abc import Callable
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Final
@@ -180,3 +183,61 @@ def _file_handler() -> logging.Handler:
     handler.setFormatter(logging.Formatter(_FORMAT))
     handler.addFilter(_not_for("stderr"))
     return handler
+
+
+REPEAT_SECONDS: Final = 60.0
+
+
+class Repeats:
+    """Writes each kind of line at most once a minute, then says how many more.
+
+    For lines anyone on the internet can cause, such as a refused remote
+    request: without it a flood of them would rotate everything else out of
+    server.log. The first line of a kind is written at once; repeats within
+    REPEAT_SECONDS are counted, and `flush` (or the next line of that kind
+    after the minute) writes one line with the count.
+
+    Used from the server's event loop; the lock makes it safe from threads too.
+    """
+
+    def __init__(
+        self, seconds: float = REPEAT_SECONDS, clock: Callable[[], float] = time.monotonic
+    ) -> None:
+        self._seconds = seconds
+        self._clock = clock
+        self._lock = threading.Lock()
+        # key -> (logger, text, time of the last line written, repeats since)
+        self._seen: dict[str, tuple[logging.Logger, str, float, int]] = {}
+
+    def info(self, log: logging.Logger, text: str) -> None:
+        """Write `text` unless a line like it went out in the last minute."""
+        with self._lock:
+            now = self._clock()
+            seen = self._seen.get(text)
+            if seen is not None and now - seen[2] < self._seconds:
+                self._seen[text] = (seen[0], seen[1], seen[2], seen[3] + 1)
+                return
+            if seen is not None and seen[3]:
+                _write_repeats(seen)
+            self._seen[text] = (log, text, now, 0)
+        log.info("%s", text)
+
+    def flush(self) -> None:
+        """Write the counts for kinds whose minute is up."""
+        with self._lock:
+            now = self._clock()
+            for key, seen in list(self._seen.items()):
+                if now - seen[2] < self._seconds:
+                    continue
+                if seen[3]:
+                    _write_repeats(seen)
+                del self._seen[key]
+
+
+def _write_repeats(seen: tuple[logging.Logger, str, float, int]) -> None:
+    log, text, _, count = seen
+    log.info("%s (%d more times in the minute after)", text, count)
+
+
+# Shared by everything that logs what a remote client caused.
+repeats = Repeats()
