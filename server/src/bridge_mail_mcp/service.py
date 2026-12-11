@@ -16,6 +16,7 @@ import os
 import plistlib
 import re
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -34,7 +35,11 @@ UNLOAD_POLL_SECONDS: Final = 0.1
 THROTTLE_SECONDS: Final = 30
 STDERR_FILE_NAME: Final = "remote-stderr.log"
 LISTEN_HOST: Final = "127.0.0.1"
-SERVE_ARGUMENTS: Final = ("-m", "bridge_mail_mcp", "serve", "--http", "--service")
+# -I: ignore PYTHON* variables and the user's site folder, and don't put the
+# working folder (`/` under launchd) first on the import path.
+SERVE_ARGUMENTS: Final = ("-I", "-m", "bridge_mail_mcp", "serve", "--http", "--service")
+# The plist is a few hundred bytes; a bigger one isn't ours.
+MAX_PLIST_BYTES: Final = 64 * 1024
 
 # Exit status 113 from launchctl means "not loaded" for print and bootout.
 _NOT_LOADED: Final = frozenset({3, 113})
@@ -110,24 +115,63 @@ def plist_document() -> dict[str, object]:
     return document
 
 
-def registered_data_dir() -> str | None:
-    """The data folder the plist sets, or None if it uses the default."""
+def _registered() -> dict[str, object] | None:
+    """The plist's contents, or None if it's missing, too big, or unreadable.
+
+    It's read as untrusted: anyone who can write as the user can change it.
+    """
     try:
         with plist_path().open("rb") as stream:
-            document = plistlib.load(stream)
-    except (OSError, plistlib.InvalidFileException, ValueError):
+            data = stream.read(MAX_PLIST_BYTES + 1)
+        if len(data) > MAX_PLIST_BYTES:
+            return None
+        document = plistlib.loads(data)
+    except Exception:  # noqa: BLE001 - expat, recursion, and value errors all mean unreadable
         return None
-    environment = document.get("EnvironmentVariables") if isinstance(document, dict) else None
+    return document if isinstance(document, dict) else None
+
+
+def registered_data_dir() -> str | None:
+    """The data folder the plist sets, or None if it uses the default."""
+    document = _registered()
+    environment = document.get("EnvironmentVariables") if document is not None else None
     value = environment.get(paths.HOME_ENV_VAR) if isinstance(environment, dict) else None
     return value if isinstance(value, str) else None
 
 
 def refuse_root() -> None:
-    """launchd agents belong to the logged-in user; under sudo they'd be root's."""
+    """Every file bridge-mail-mcp writes belongs to the logged-in user. Under
+    sudo they'd become root's, and the app and later commands couldn't change
+    them, including to pause or turn remote access off."""
     if os.geteuid() == 0:
-        raise ServiceError(
-            "Don't run the remote commands with sudo. Run them as yourself, without sudo."
-        )
+        raise ServiceError("Don't run bridge-mail-mcp with sudo. Run it as yourself, without sudo.")
+
+
+def writable_by_others(path: Path) -> Path | None:
+    """The first folder holding `path`, or `path` itself, that another user
+    could change: writable by its group or everyone without the sticky bit,
+    which would let them swap in other code. None if there is none."""
+    for folder in (path, *path.parents):
+        try:
+            mode = folder.stat().st_mode
+        except OSError:
+            continue
+        if mode & (stat.S_IWGRP | stat.S_IWOTH) and not mode & stat.S_ISVTX:
+            return folder
+    return None
+
+
+def install_warning() -> str | None:
+    """A warning if other users could change what the remote server runs."""
+    for place in (Path(sys.executable).parent, Path(__file__).resolve().parent):
+        found = writable_by_others(place)
+        if found is not None:
+            return (
+                f"Warning: other users of this Mac can change {found}, which holds what the "
+                "remote server runs, so they could change what it does with your mail. "
+                "Install bridge-mail-mcp in your own home folder."
+            )
+    return None
 
 
 def register() -> Path:
@@ -166,12 +210,8 @@ def _write_plist() -> Path:
 
 def registered_program() -> list[str] | None:
     """The command the plist runs, or None if there is no readable plist."""
-    try:
-        with plist_path().open("rb") as stream:
-            document = plistlib.load(stream)
-    except (OSError, plistlib.InvalidFileException, ValueError):
-        return None
-    arguments = document.get("ProgramArguments") if isinstance(document, dict) else None
+    document = _registered()
+    arguments = document.get("ProgramArguments") if document is not None else None
     if not isinstance(arguments, list) or not arguments:
         return None
     if not all(isinstance(a, str) for a in arguments):
@@ -232,10 +272,14 @@ def load(run: Runner = run_launchctl, sleep: Callable[[float], None] = time.slee
 def unload(run: Runner = run_launchctl, sleep: Callable[[float], None] = time.sleep) -> bool:
     """Stop the server and unload the agent. False if it wasn't loaded.
 
-    Waits until launchd has let it go, so a `load` right after works.
+    Waits until launchd has let it go, so a `load` right after works. If
+    launchctl can't say whether it's loaded, bootout is tried anyway.
     """
-    if loaded(run) is None:
-        return False
+    try:
+        if loaded(run) is None:
+            return False
+    except ServiceError:
+        pass  # can't tell; stopping is what matters
     result = run(["bootout", target()])
     if result.returncode not in {0, *_NOT_LOADED}:
         raise ServiceError(_failed("bootout", result))

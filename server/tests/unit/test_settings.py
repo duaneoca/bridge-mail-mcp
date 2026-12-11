@@ -759,3 +759,26 @@ def test_has_lone_surrogate_walks_deep_documents_without_recursion() -> None:
         deep = [deep]
     assert has_lone_surrogate(deep)
     assert not has_lone_surrogate({"a": [1, True, None, {"b": "\U0001f4eb"}]})
+
+
+def test_a_stuck_writer_makes_others_give_up_not_wait_forever(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fcntl  # noqa: PLC0415
+    import os  # noqa: PLC0415
+
+    from bridge_mail_mcp import settings  # noqa: PLC0415
+
+    monkeypatch.setattr(settings, "SETTINGS_LOCK_SECONDS", 0.2)
+    path = tmp_path / "settings.json"
+    path.parent.mkdir(exist_ok=True)
+    held = os.open(path.with_name(settings.LOCK_FILE_NAME), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with (
+            pytest.raises(settings.SettingsError, match="didn't finish within"),
+            settings.settings_lock(path),
+        ):
+            pass
+    finally:
+        os.close(held)

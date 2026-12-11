@@ -10,7 +10,6 @@ Every writer validates before saving, holds the settings lock while it reads
 and writes, and writes atomically.
 """
 
-import fcntl
 import json
 import os
 import re
@@ -24,6 +23,8 @@ from pathlib import Path
 from typing import Any, Final, Literal, cast
 
 from jsonschema import Draft202012Validator, validators
+
+from bridge_mail_mcp import paths
 
 Profile = Literal["read_only", "organize", "custom"]
 RemoteProfile = Literal["read_only", "organize"]
@@ -647,6 +648,14 @@ def load(path: Path) -> LoadedSettings:
     return _parse(raw)
 
 
+SETTINGS_LOCK_SECONDS: Final = 5.0
+SETTINGS_BUSY: Final = (
+    "Another program is changing the settings and didn't finish within 5 seconds, "
+    "so nothing was changed. Quit the menu bar app and try again; if it keeps happening, "
+    "restart the Mac."
+)
+
+
 @contextmanager
 def settings_lock(path: Path) -> Iterator[None]:
     """Hold the writers' lock for `path` so read-modify-write edits don't interleave.
@@ -658,7 +667,9 @@ def settings_lock(path: Path) -> Iterator[None]:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd = os.open(path.with_name(LOCK_FILE_NAME), os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        # Never forever: a stuck writer mustn't stop `pause` or `remote stop`.
+        if not paths.lock_exclusive(fd, SETTINGS_LOCK_SECONDS):
+            raise SettingsError(SETTINGS_BUSY)
         yield
     finally:
         os.close(fd)

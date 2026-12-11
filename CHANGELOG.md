@@ -28,6 +28,14 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Fixed
 
+- The remote commands, from the security review before 0.3.0:
+  - Every command now refuses to run with `sudo`, not only the `remote` ones, because a root-owned settings file would stop the app from pausing.
+  - Settings writers give up after waiting 5 seconds for another writer ([troubleshooting](docs/troubleshooting.md#another-program-is-changing-the-settings-and-didnt-finish-within-5-seconds)).
+  - `remote unregister` turns remote access off first, a failed `remote start` unloads whatever launchd loaded, and `remote stop` tries to stop the server even when launchctl can't report its state.
+  - `remote status` reports a program listening on the remote port while the service is stopped, and reads the service file safely.
+  - The service runs Python with `-I`. Run `uv run bridge-mail-mcp remote register` again after updating to get it.
+  - `register` warns when other users could change what it runs, or when it uses a different data folder from the menu bar app.
+
 - A tool call can no longer wait forever on a Bridge that keeps its connection open but stops answering. Every call now stops after 2 minutes with "Bridge didn't finish answering within 2 minutes" ([troubleshooting](docs/troubleshooting.md#bridge-didnt-finish-answering-within-2-minutes)). Before, the 60-second read limit restarted each time Bridge sent anything, and a call could wait for good, local and remote alike.
 
 ## [0.2.0] - 2026-12-09
