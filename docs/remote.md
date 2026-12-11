@@ -83,6 +83,8 @@ Check the vendor's list now and then, and update the rule when it changes. If yo
 
 ### Tailscale Funnel
 
+These steps were checked against Tailscale's documentation but haven't been followed on a real setup yet. If something here doesn't work, please [open an issue](https://github.com/duaneoca/bridge-mail-mcp/issues).
+
 1. Install Tailscale from [tailscale.com/download](https://tailscale.com/download) and sign in. In the Tailscale admin console, check that **MagicDNS** is on under **DNS**.
 2. Make the `tailscale` command available in Terminal. With the Mac App Store version, run:
 

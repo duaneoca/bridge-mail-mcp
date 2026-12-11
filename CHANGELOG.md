@@ -4,9 +4,11 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-11
+
 ### Added
 
-- The plan for remote access in 0.3.0: a draft guide, [docs/remote.md](docs/remote.md), and the `remote` settings in [docs/configuration.md](docs/configuration.md#remote). Remote access itself isn't built yet.
+- Remote access: a guide, [docs/remote.md](docs/remote.md), and the `remote` settings in [docs/configuration.md](docs/configuration.md#remote). The Tailscale Funnel steps haven't been followed on a real setup yet.
 - A `remote` section in `settings.json` and the `settings remote` commands to fill it in: `url`, `issuer`, `allow-subject`, `disallow-subject`, `max-profile`, `port`, `on`, and `off`. Addresses must be `https://` with a lower-case host name, in one spelling only, because the server will compare them exactly. `on` refuses until the address, issuer, and a subject are set, and a file with remote access switched on but incomplete is invalid. Subjects with a space at either end are refused, and the last subject can't be removed while remote access is on. `pause` on a broken file now says it switched remote access off. Nothing uses these settings until the remote server arrives later in 0.3.0. See [configuration](docs/configuration.md#remote).
 
 - Every tool call now carries its caller, and the server applies the remote limits to remote callers: a remote call must be allowed by the local settings, `remote.max_profile`, and its token's `mail:read` or `mail:organize` permission, and every remote call refuses while remote access is off or incomplete. The allowed subjects are checked on every call, so removing one stops that caller at once. This also covers the check each tool repeats just before it changes mail, and the tool list each caller sees. `get_permissions` reports `remote_limit` to remote callers. The new refusals, [remote access is turned off](docs/troubleshooting.md#remote-access-to-bridge-mail-mcp-is-turned-off), [the token doesn't grant mail:read](docs/troubleshooting.md#the-remote-callers-sign-in-token-doesnt-grant-mailread), [the caller isn't on the allowed list anymore](docs/troubleshooting.md#this-remote-caller-isnt-on-bridge-mail-mcps-allowed-list-anymore), and [this tool isn't allowed for remote callers](docs/troubleshooting.md#this-tool-isnt-allowed-for-remote-callers), have plain words in the menu bar app. Local calls behave exactly as before.

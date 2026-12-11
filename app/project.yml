@@ -22,8 +22,8 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
     # Set at each release; see docs/internal/releasing.md.
-    MARKETING_VERSION: "0.2.0"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: "3"
   configs:
     # Xcode otherwise adds get-task-allow, which lets any debugger attach to
     # the running app. Debug builds keep it so Xcode can debug them.
