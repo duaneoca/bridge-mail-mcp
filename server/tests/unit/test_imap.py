@@ -95,6 +95,110 @@ def test_the_time_limit_ends_with_the_call(
     assert commands[-1] == b"LOGOUT"
 
 
+def test_the_time_limit_matches_its_message() -> None:
+    # CALL_TOO_LONG and docs/troubleshooting.md say 2 minutes; change them together.
+    assert imap.CALL_TIMEOUT == 120.0
+    assert "2 minutes" in imap.CALL_TOO_LONG
+
+
+def test_a_timer_that_cant_start_leaves_no_socket_open(
+    bridge_cert: BridgeCertificate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    closed: list[bool] = []
+
+    def failing(sock: socket.socket, _seconds: float) -> None:
+        original = sock.close
+
+        def close() -> None:
+            closed.append(True)
+            original()
+
+        monkeypatch.setattr(sock, "close", close)
+        raise OSError("too many open files")
+
+    monkeypatch.setattr(imap, "_CallDeadline", failing)
+    with (
+        FakeBridge(bridge_cert, "ssl", imap=True) as bridge,
+        pytest.raises(imap.ConnectionLostError, match="Lost the connection"),
+    ):
+        Mailbox.connect(account(bridge.port, "ssl"), bridge_cert.der, Secret(PASSWORD))
+    assert closed == [True]
+
+
+def test_a_cancelled_timer_never_shuts_anything_down() -> None:
+    ours, theirs = socket.socketpair()
+    with ours, theirs:
+        deadline = imap._CallDeadline(ours, 60)
+        deadline.cancel()
+        deadline._expire()  # as if the timer fired just after cancel
+        assert not deadline.expired.is_set()
+        theirs.sendall(b"x")
+        assert ours.recv(1) == b"x"
+
+
+def test_a_login_cut_off_is_never_called_a_rejected_password(
+    request: pytest.FixtureRequest,
+) -> None:
+    class Client:
+        def login(self, *_args: object) -> None:
+            raise imap_errors.LoginError("whatever the library made of it")
+
+    ours, theirs = socket.socketpair()
+    request.addfinalizer(ours.close)
+    request.addfinalizer(theirs.close)
+    deadline = imap._CallDeadline(ours, 60)
+    deadline.expired.set()
+    mailbox = Mailbox(Client(), deadline)
+    with pytest.raises(imap.ConnectionLostError, match="within 2 minutes"):
+        mailbox._login("user@example.test", Secret(PASSWORD))
+    deadline.cancel()
+
+
+def test_close_stops_the_timer_even_if_logout_is_interrupted(
+    request: pytest.FixtureRequest,
+) -> None:
+    class Client:
+        def logout(self) -> None:
+            raise KeyboardInterrupt
+
+        def shutdown(self) -> None:
+            pass
+
+    ours, theirs = socket.socketpair()
+    request.addfinalizer(ours.close)
+    request.addfinalizer(theirs.close)
+    deadline = imap._CallDeadline(ours, 60)
+    with pytest.raises(KeyboardInterrupt):
+        Mailbox(Client(), deadline).close()
+    deadline._expire()
+    assert not deadline.expired.is_set()
+
+
+def test_a_timer_thread_that_cant_start_closes_its_copy(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    ours, theirs = socket.socketpair()
+    request.addfinalizer(ours.close)
+    request.addfinalizer(theirs.close)
+    copies: list[socket.socket] = []
+    real_socket = socket.socket
+
+    def recording(*args: object, **kwargs: object) -> socket.socket:
+        made = real_socket(*args, **kwargs)  # type: ignore[arg-type]
+        copies.append(made)
+        return made
+
+    def no_thread(_self: object) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(socket, "socket", recording)
+    monkeypatch.setattr(threading.Timer, "start", no_thread)
+    with pytest.raises(RuntimeError):
+        imap._CallDeadline(ours, 60)
+    assert len(copies) == 1
+    assert copies[0].fileno() == -1  # closed
+
+
 def test_errors_after_the_time_limit_name_it() -> None:
     expired = threading.Event()
     expired.set()

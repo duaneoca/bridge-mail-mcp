@@ -511,7 +511,7 @@ Bridge didn't reply within 60 seconds, or the connection dropped part way. Make 
 
 ### Bridge didn't finish answering within 2 minutes
 
-bridge-mail-mcp stops any call that takes longer than 2 minutes, so a stuck Bridge can't keep your assistant waiting. Bridge was connected but didn't finish answering. If it happens once, ask the assistant to try again. If it keeps happening, Bridge itself is stuck, and other mail apps that use Bridge may be waiting too: quit Bridge and open it again. If Bridge is still syncing your mailbox after you signed in, wait until it finishes.
+bridge-mail-mcp stops any call that takes longer than 2 minutes, so a stuck Bridge can't keep your assistant waiting. Bridge was connected but didn't finish answering. If it happens once, ask the assistant to try again. If the call was a change, such as creating a draft or moving a message, check your mailbox first: Bridge may have made the change before it stopped answering, and trying again could make it twice. If it keeps happening, Bridge itself is stuck, and other mail apps that use Bridge may be waiting too: quit Bridge and open it again. If Bridge is still syncing your mailbox after you signed in, wait until it finishes.
 
 ### Bridge refused the request
 
@@ -800,7 +800,7 @@ These appear in your browser or your agent while signing in, before bridge-mail-
 
 ### Cloudflare error 524
 
-Cloudflare closes a request that gets no answer for 125 seconds. bridge-mail-mcp stops every mail call after 2 minutes, before Cloudflare's limit, so you should see [Bridge didn't finish answering within 2 minutes](#bridge-didnt-finish-answering-within-2-minutes) instead. If you see 524, the remote server itself is slow to answer: check that your Mac is awake and run `uv run bridge-mail-mcp remote status`.
+Cloudflare closes a request that gets no answer for 125 seconds. bridge-mail-mcp stops a mail call that Bridge takes longer than 2 minutes to answer, with [Bridge didn't finish answering within 2 minutes](#bridge-didnt-finish-answering-within-2-minutes). A call can still pass 125 seconds when Bridge is also slow to accept the connection, or when several calls wait for each other. Ask the assistant to try again. If 524 keeps happening, the remote server itself may be slow to answer: check that your Mac is awake and run `uv run bridge-mail-mcp remote status`.
 
 ### Tailscale says Funnel isn't supported
 

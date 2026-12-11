@@ -45,7 +45,8 @@ READ_TIMEOUT: Final = 60.0
 # The longest one tool call may use its connection to Bridge. READ_TIMEOUT
 # restarts whenever Bridge sends anything, so a Bridge that keeps the
 # connection alive without ever answering would otherwise hold a call open
-# for good. Kept under the 125 seconds Cloudflare waits for a reply.
+# for good. It starts once TLS is set up, after the Keychain read and the
+# handshake, which have limits of their own.
 CALL_TIMEOUT: Final = 120.0
 MAX_MESSAGE_BYTES: Final = 32 * 1024 * 1024
 MAX_SEARCH_TEXT: Final = 500
@@ -220,20 +221,33 @@ class _CallDeadline:
 
     def __init__(self, sock: socket.socket, seconds: float) -> None:
         self.expired = threading.Event()
+        # The lock keeps a shutdown from running after the copy is closed,
+        # when its descriptor number may already belong to another socket.
+        self._lock = threading.Lock()
+        self._closed = False
         self._watch = socket.socket(fileno=os.dup(sock.fileno()))
-        self._timer = threading.Timer(seconds, self._expire)
-        self._timer.daemon = True
-        self._timer.start()
+        try:
+            self._timer = threading.Timer(seconds, self._expire)
+            self._timer.daemon = True
+            self._timer.start()
+        except BaseException:
+            self._watch.close()
+            raise
 
     def _expire(self) -> None:
-        self.expired.set()
-        with contextlib.suppress(OSError):
-            self._watch.shutdown(socket.SHUT_RDWR)
+        with self._lock:
+            if self._closed:
+                return
+            self.expired.set()
+            with contextlib.suppress(OSError):
+                self._watch.shutdown(socket.SHUT_RDWR)
 
     def cancel(self) -> None:
         self._timer.cancel()
-        with contextlib.suppress(OSError):
-            self._watch.close()
+        with self._lock:
+            self._closed = True
+            with contextlib.suppress(OSError):
+                self._watch.close()
 
 
 @contextlib.contextmanager
@@ -286,8 +300,10 @@ class Mailbox:
             account.imap_host, account.imap_port, account.imap_security, pinned
         )
         replay = _REPLAYED_GREETING if account.imap_security == "starttls" else b""
-        deadline = _CallDeadline(sock, CALL_TIMEOUT)
+        deadline: _CallDeadline | None = None
         try:
+            with _plain_errors():  # a timer that can't start is a plain lost connection
+                deadline = _CallDeadline(sock, CALL_TIMEOUT)
             with _plain_errors(deadline.expired):
                 client = _PinnedClient(
                     _PinnedIMAP4(sock, account.imap_host, account.imap_port, replay),
@@ -295,7 +311,8 @@ class Mailbox:
                     account.imap_port,
                 )
         except BaseException:
-            deadline.cancel()
+            if deadline is not None:
+                deadline.cancel()
             sock.close()
             raise
         mailbox = cls(client, deadline)
@@ -322,10 +339,12 @@ class Mailbox:
             outcome = "bad_text"
         except Exception:  # noqa: BLE001 - see above; never chained
             outcome = "unreadable"
+        # Whatever the library made of the shut-down socket, a login the time
+        # limit cut off is never reported as a rejected password.
+        if outcome != "ok" and self._expired():
+            raise ConnectionLostError(CALL_TOO_LONG)
         if outcome == "rejected":
             raise LoginRejectedError(LOGIN_REJECTED)
-        if outcome == "lost" and self._expired():
-            raise ConnectionLostError(CALL_TOO_LONG)
         if outcome == "lost":
             raise ConnectionLostError(LOST_CONNECTION)
         if outcome == "bad_text":
@@ -336,12 +355,14 @@ class Mailbox:
     def close(self) -> None:
         # The time limit stays on until the connection is closed, so logging
         # out from a Bridge that stopped answering can't hang either.
-        with contextlib.suppress(Exception):
-            self._client.logout()
-        with contextlib.suppress(Exception):
-            self._client.shutdown()
-        if self._deadline is not None:
-            self._deadline.cancel()
+        try:
+            with contextlib.suppress(Exception):
+                self._client.logout()
+            with contextlib.suppress(Exception):
+                self._client.shutdown()
+        finally:
+            if self._deadline is not None:
+                self._deadline.cancel()
 
     def _expired(self) -> bool:
         return self._deadline is not None and self._deadline.expired.is_set()
