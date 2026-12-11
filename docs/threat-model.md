@@ -123,7 +123,7 @@ The identity provider (Auth0 in the guide) decides who gets a token. Anyone who 
 
 - Turn on multi-factor authentication for your provider account and for the user you allow, if your plan includes it. Otherwise give both long, unique passwords.
 - Keep the allowed list to your own user's subject.
-- If you turn on dynamic client registration, anyone can register an application in your tenant. That doesn't get them a token for your user, but it's one more thing to watch in the provider's logs.
+- If you turn on dynamic client registration, anyone can register an application in your tenant. That doesn't get them a token for your user, but they could ask you to sign in to it and approve it, and bridge-mail-mcp would accept the resulting token: it doesn't check which application a token was issued to. The guide leaves registration off. Watch the provider's logs, and never approve a sign-in you didn't start.
 - bridge-mail-mcp trusts the keys published at your issuer's address. Someone who controls that address, or your DNS for it, could sign tokens. Use your provider's own domain, not a custom one you don't fully control.
 
 ### Your tunnel provider
@@ -137,8 +137,9 @@ The identity provider (Auth0 in the guide) decides who gets a token. Anyone who 
 A token is a password for its lifetime. Someone who copies one, from the agent's provider or a log, can use it until it expires, within your remote limit and the token's permissions.
 
 - That's why the remote limit starts at read-only. With `organize`, a stolen token can also draft, move, and flag mail, all of which can be undone. No token can send or delete mail.
-- Keep token lifetimes short at your provider. The guide sets one hour.
-- If you think a token was stolen, switch off **Remote access** or remove the subject from the allowed list. Both take effect on the next request, before the token expires.
+- Keep token lifetimes short at your provider. The guide sets one hour, and bridge-mail-mcp refuses any token issued for more than 24 hours.
+- bridge-mail-mcp can't tell a stolen token from the agent's own: both carry your user ID. Switching off **Remote access** stops both at once. Removing the subject does too, but adding it back lets the stolen token in again until it expires. The agent's refresh token, if it was taken too, can get new tokens until you remove the agent's application at your provider. [If a token leaks](remote.md#if-a-token-leaks) gives the steps.
+- If your provider stops publishing a signing key, bridge-mail-mcp keeps trusting it for up to an hour, or up to 4 hours while it can't reach the provider. Switch off **Remote access** if you need it to stop sooner.
 - Tokens are never written to `activity.db` or the logs.
 - Each remote caller can make at most 60 calls a minute after a first burst of 60, which slows down a stolen token and keeps a flood of calls from filling the activity log. The limit counts calls, not messages: one search can still return many.
 

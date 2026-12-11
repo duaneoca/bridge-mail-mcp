@@ -801,7 +801,8 @@ The line ends with a reason. Find it here:
 | `unknown_key` | The token was signed with a key your provider doesn't publish | If it happens once after a provider key change, it fixes itself within a minute. Otherwise the token didn't come from your provider |
 | `bad_signature` | The token's signature doesn't match | The token was changed or forged. Nothing to fix on your side |
 | `algorithm`, `header`, `key_mismatch` | The token uses a signing method bridge-mail-mcp doesn't accept | Use RS256 (Auth0's default for APIs). Don't use HS256 |
-| `missing_claim`, `invalid_claim` | The token lacks something bridge-mail-mcp needs, such as an audience or a subject, or lasts more than 30 days | For Auth0, make sure the agent asks for your API (step 2.3) |
+| `missing_claim`, `invalid_claim` | The token lacks something bridge-mail-mcp needs, such as an audience, a subject, or the time it was issued | For Auth0, make sure the agent asks for your API (step 2.3) |
+| `too_long_lived` | The token was issued for more than 24 hours | Lower the API's **Maximum Access Token Lifetime** in Auth0 to `3600` (step 2.3 in [remote access](remote.md#23-create-an-api-for-the-server)), then reconnect the agent so it gets a new token |
 | `malformed`, `too_large` | What was sent isn't a token bridge-mail-mcp can read | Usually a misbehaving client or someone probing your address. Nothing to fix on your side |
 | `internal_error` | Checking the token failed in a way bridge-mail-mcp didn't expect. The request was refused | Look for "Checking a remote token failed unexpectedly" just before it in `server.log`, and report it as a bug with that line |
 

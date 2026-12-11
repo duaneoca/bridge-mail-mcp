@@ -337,3 +337,67 @@ def test_keep_quiet_adds_one_null_handler() -> None:
     close_all(logger)
     logs.keep_quiet()
     assert sum(isinstance(h, logging.NullHandler) for h in logger.handlers) == 1
+
+
+# Repeated lines
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_a_flood_of_one_line_is_written_once_then_counted(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock = Clock()
+    repeats = logs.Repeats(clock=clock)
+    log = logging.getLogger("bridge_mail_mcp.test")
+    with caplog.at_level(logging.INFO, "bridge_mail_mcp.test"):
+        for _ in range(10_000):
+            repeats.info(log, "Refused a remote request: malformed")
+        repeats.info(log, "Refused a request for another host name")
+        repeats.flush()  # the minute isn't up: nothing yet
+        assert caplog.messages == [
+            "Refused a remote request: malformed",
+            "Refused a request for another host name",
+        ]
+        clock.now += logs.REPEAT_SECONDS
+        repeats.flush()
+        repeats.flush()
+    assert caplog.messages[2:] == [
+        "Refused a remote request: malformed (9999 more times in the minute after)"
+    ]
+
+
+def test_a_line_after_its_minute_carries_the_count_first(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock = Clock()
+    repeats = logs.Repeats(clock=clock)
+    log = logging.getLogger("bridge_mail_mcp.test")
+    with caplog.at_level(logging.INFO, "bridge_mail_mcp.test"):
+        repeats.info(log, "x")
+        repeats.info(log, "x")
+        clock.now += logs.REPEAT_SECONDS + 1
+        repeats.info(log, "x")
+        clock.now += logs.REPEAT_SECONDS + 1
+        repeats.flush()
+        repeats.info(log, "x")
+    assert caplog.messages == ["x", "x (1 more times in the minute after)", "x", "x"]
+
+
+def test_the_last_counts_are_written_when_the_server_stops(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    repeats = logs.Repeats(clock=Clock())
+    log = logging.getLogger("bridge_mail_mcp.test")
+    with caplog.at_level(logging.INFO, "bridge_mail_mcp.test"):
+        repeats.info(log, "x", logging.ERROR)
+        repeats.info(log, "x", logging.ERROR)
+        repeats.flush(final=True)
+    assert caplog.messages == ["x", "x (1 more times in the minute after)"]
+    assert {record.levelno for record in caplog.records} == {logging.ERROR}
