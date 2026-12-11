@@ -721,6 +721,24 @@ def test_prune_keeps_only_the_newest_rows(log: ActivityLog) -> None:
     assert log.prune(max_rows=2) == 0
 
 
+def test_prune_removes_refused_calls_before_allowed_ones(log: ActivityLog) -> None:
+    """A flood of cheap refused calls can't push out the record of what was read."""
+    remote = CallContext(transport="http", caller="auth0|1", scopes=frozenset({"mail:read"}))
+    log.begin_call(remote, "read_message", allowed=True, is_write=False)
+    for _ in range(5):
+        log.begin_call(remote, "nope", allowed=False, is_write=False, reason="unknown_tool")
+    log.begin_call(remote, "search", allowed=True, is_write=False)
+    assert log.prune(max_rows=3) == 4
+    assert [(row["tool"], row["allowed"]) for row in rows(log)] == [
+        ("read_message", 1),
+        ("nope", 0),
+        ("search", 1),
+    ]
+    # With no refused calls left to remove, the oldest allowed ones go.
+    assert log.prune(max_rows=1) == 2
+    assert [row["tool"] for row in rows(log)] == ["search"]
+
+
 def test_open_prunes_old_calls(tmp_path: Path, clock: FakeClock) -> None:
     first = ActivityLog(tmp_path / "activity.db", clock=clock)
     first.open()

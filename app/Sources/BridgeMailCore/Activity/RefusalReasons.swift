@@ -6,6 +6,7 @@ public enum RefusalReasons {
     static let texts: [String: String] = [
         "bad_argument": "The tool was given an argument it can't use",
         "bad_folder": "Folder names can't contain control characters",
+        "calls_too_fast": "The remote caller made too many calls in a short time",
         "flag_not_allowed": "Only Seen and Flagged can be changed",
         "folder_blocked": "Moving to this folder is blocked by your settings",
         "mark_as_read_not_allowed": "Marking as read isn't allowed by the current profile",

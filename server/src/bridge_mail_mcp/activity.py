@@ -566,20 +566,31 @@ class ActivityLog:
             _log.error("Details: %s", exc, extra=logs.FILE_ONLY)
 
     def prune(self, days: int = RETENTION_DAYS, max_rows: int = MAX_CALL_ROWS) -> int:
-        """Remove calls older than `days`, then all but the newest `max_rows`.
+        """Remove calls older than `days`, then keep at most `max_rows`.
 
-        Returns how many were removed.
+        Over `max_rows`, refused calls go first, oldest first, and allowed ones
+        only if that isn't enough. A caller can make refused calls far faster
+        than allowed ones; without this, a flood of them would push the record
+        of what it read out of the log. Returns how many were removed.
         """
         cutoff = timestamp(self.clock() - timedelta(days=days))
         with self._lock:
             database = self._db()
             old = database.execute("DELETE FROM calls WHERE started_at < ?", (cutoff,)).rowcount
+            (count,) = database.execute("SELECT COUNT(*) FROM calls").fetchone()
+            refused = 0
+            if count > max_rows:
+                refused = database.execute(
+                    "DELETE FROM calls WHERE id IN "
+                    "(SELECT id FROM calls WHERE allowed = 0 ORDER BY id LIMIT ?)",
+                    (count - max_rows,),
+                ).rowcount
             extra = database.execute(
                 "DELETE FROM calls WHERE id <= "
                 "(SELECT id FROM calls ORDER BY id DESC LIMIT 1 OFFSET ?)",
                 (max_rows,),
             ).rowcount
-        return old + extra
+        return old + refused + extra
 
     # Heartbeat rows
 

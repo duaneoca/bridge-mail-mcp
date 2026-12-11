@@ -28,6 +28,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Fixed
 
+- A remote caller can no longer flood the activity log. Each one may make 60 calls at once and then 60 a minute; past that, calls are refused as `calls_too_fast`, with one activity row a minute for them ([troubleshooting](docs/troubleshooting.md#this-remote-caller-made-too-many-calls-in-a-short-time)). When the log holds more than 100,000 calls, refused calls are removed before allowed ones, so a flood can't push out the record of what a caller read. Local calls have no rate limit. Found by the security review before 0.3.0.
+
 - A tool call can no longer wait forever on a Bridge that keeps its connection open but stops answering. Every call now stops after 2 minutes with "Bridge didn't finish answering within 2 minutes" ([troubleshooting](docs/troubleshooting.md#bridge-didnt-finish-answering-within-2-minutes)). Before, the 60-second read limit restarted each time Bridge sent anything, and a call could wait for good, local and remote alike.
 
 ## [0.2.0] - 2026-12-09

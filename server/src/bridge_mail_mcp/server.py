@@ -63,6 +63,11 @@ MAX_LISTENERS: Final = 100
 # refused at once (too_many_calls) rather than queued: on HTTP a client can
 # drop its connection and leave its calls waiting, so the queue needs a bound.
 MAX_WAITING: Final = 16
+# Each remote caller may make CALL_BURST calls at once, then CALLS_PER_MINUTE.
+CALL_BURST: Final = 60
+CALLS_PER_MINUTE: Final = 60
+# At most one `calls_too_fast` row per caller this often.
+REFUSAL_ROW_SECONDS: Final = 60.0
 
 LOG_UNAVAILABLE: Final = (
     "bridge-mail-mcp can't write its activity log, so every tool refuses until it can. "
@@ -99,6 +104,10 @@ OpenerFactory = Callable[[Settings, Path], Opener]
 # an HTTP context with no scopes, so it can never be allowed anything.
 UNKNOWN_CALLER: Final = CallContext(transport="http", caller="unknown", scopes=frozenset())
 NO_CALLER: Final = policy.Refusal("no_caller", "The call came without its caller.")
+CALLS_TOO_FAST: Final = policy.Refusal(
+    "calls_too_fast",
+    "This remote caller made too many calls in a short time. Try again in a minute.",
+)
 TOO_MANY_CALLS: Final = policy.Refusal(
     "too_many_calls",
     "Too many calls from this caller are running or waiting. "
@@ -347,6 +356,56 @@ def remote_caller(ctx: ServerRequestContext[Any]) -> CallContext | None:
 
 
 @dataclass
+class CallRate:
+    """How fast each remote caller may call: a token bucket per caller.
+
+    A caller starts with CALL_BURST calls and gets them back at
+    CALLS_PER_MINUTE. Past that, calls are refused as `calls_too_fast` before
+    the guard sees them, so a stolen token can't flood the activity log with
+    cheap refused calls, or read the mailbox at full speed. Only the first of
+    those refusals in each minute is written to the activity log; the rest are
+    counted in server.log. Local calls aren't limited.
+
+    Callers are subjects on the allowed list, so there are few buckets.
+    """
+
+    burst: float = CALL_BURST
+    per_minute: float = CALLS_PER_MINUTE
+    clock: Callable[[], float] = time.monotonic
+    _buckets: dict[tuple[str, str], tuple[float, float]] = field(default_factory=dict)
+    _recorded: dict[tuple[str, str], float] = field(default_factory=dict)
+    _unrecorded: int = 0
+
+    def take(self, who: tuple[str, str]) -> bool:
+        """True if `who` may make a call now, which uses one up."""
+        now = self.clock()
+        left, at = self._buckets.get(who, (self.burst, now))
+        left = min(self.burst, left + (now - at) * self.per_minute / 60)
+        if left < 1:
+            self._buckets[who] = (left, now)
+            return False
+        self._buckets[who] = (left - 1, now)
+        return True
+
+    def record(self, who: tuple[str, str]) -> bool:
+        """True if this refusal should be written to the activity log: the
+        first for `who` in each minute. Logs the count of the others."""
+        now = self.clock()
+        last = self._recorded.get(who)
+        if last is not None and now - last < REFUSAL_ROW_SECONDS:
+            self._unrecorded += 1
+            return False
+        if self._unrecorded:
+            _log.info(
+                "Refused %d more remote calls for coming too fast, not each logged as a call",
+                self._unrecorded,
+            )
+            self._unrecorded = 0
+        self._recorded[who] = now
+        return True
+
+
+@dataclass
 class McpApp:
     """The MCP protocol side: lists tools, hands calls to the guard, announces list changes."""
 
@@ -358,6 +417,7 @@ class McpApp:
     # notice to them fails, and the oldest beyond MAX_LISTENERS.
     _sessions: dict[str, ServerSession] = field(default_factory=dict, init=False)
     _waiting: dict[tuple[str, str], int] = field(default_factory=dict, init=False)
+    rate: CallRate = field(default_factory=CallRate)
     # Each allowed call opens its own Bridge connection; a few at a time is plenty.
     limiter: anyio.CapacityLimiter = field(default_factory=lambda: anyio.CapacityLimiter(MAX_CALLS))
 
@@ -425,6 +485,12 @@ class McpApp:
             outcome = await anyio.to_thread.run_sync(self.guard.run, params.name, args, None)
             return result_for(outcome)
         who = (context.transport, context.caller)
+        if context.remote and not self.rate.take(who):
+            if self.rate.record(who):
+                await anyio.to_thread.run_sync(
+                    self.guard.refuse, params.name, args, context, CALLS_TOO_FAST
+                )
+            return result_for(Outcome(error=CALLS_TOO_FAST.message))
         if self._waiting.get(who, 0) >= MAX_WAITING:
             outcome = await anyio.to_thread.run_sync(
                 self.guard.refuse, params.name, args, context, TOO_MANY_CALLS
