@@ -290,7 +290,7 @@ In full, a remote call may use a tool only if all three allow it:
 
 1. Your local settings: the profile and tool switches, the same as for local calls.
 2. The remote ceiling, `remote.max_profile`: `read_only` (the default) or `organize`.
-3. The token's permissions from Auth0 (step 2.4): `mail:read` for reading, `mail:organize` for drafting, moving, flagging, and marking read. A token without `mail:read` can do nothing.
+3. The token's permissions from Auth0 (step 2.4): `mail:read` for reading, `mail:organize` for drafting, moving, flagging, and marking read. A token without `mail:read` can do nothing. If the agent asked Auth0 for fewer permissions than your user has, it gets only what it asked for.
 
 Each refused call says which limit stopped it: your profile, or the remote limits. The assistant can call `get_permissions` to see what it may do; for a remote caller, the result includes `remote_limit`.
 
@@ -335,10 +335,24 @@ Providers that issue opaque (non-JWT) access tokens don't work.
 - **An internet address that can read your mail.** The token check is what keeps strangers out. Keep your subject list short and your identity provider accounts protected: with multi-factor authentication if your plan includes it, and long, unique passwords either way.
 - **Your identity provider** can sign in as you and so can reach whatever your settings allow remotely.
 - **Your tunnel provider.** Cloudflare decrypts traffic at its edge and could read it. Tailscale Funnel passes it to your Mac encrypted.
-- **A stolen token** works until it expires, within your remote ceiling. That's why the ceiling starts at read-only.
+- **A stolen token** works until it expires, within your remote ceiling. That's why the ceiling starts at read-only, and why bridge-mail-mcp refuses any token issued for more than 24 hours. See [if a token leaks](#if-a-token-leaks).
 - **Your AI vendor** receives what the agent reads, the same as when you use the agent locally.
 
 The [threat model](threat-model.md) covers these in more detail.
+
+## If a token leaks
+
+A token carries your user ID, the same as the real agent's, so bridge-mail-mcp can't tell a copied token from the agent's own. Removing your user ID from the allowed list would lock out both, and adding it back lets the copy in again until it expires. Agents also hold a refresh token, which gets new tokens without you, so the copy may come with one.
+
+If you think a token, or the agent's stored sign-in, was copied:
+
+1. Switch off **Remote access** in the app, or run `uv run bridge-mail-mcp remote stop`. Every remote request is refused from that moment.
+2. In Auth0, go to **Applications > Applications**, open your agent's application, and delete it at the bottom of its **Settings** tab. That ends every refresh token Auth0 gave it.
+3. Wait until any copied token has run out: one hour with the lifetime from step 2.3, and never more than 24 hours, since bridge-mail-mcp refuses longer-lived tokens.
+4. Look in the app's activity feed for remote calls you didn't expect, to see what was read.
+5. Register the agent again (step 2.5), connect it (step 5), and switch **Remote access** back on.
+
+If you think your Auth0 password was the thing taken, change it first, and check **User Management > Users** for users you didn't create.
 
 ## Turn remote access off
 

@@ -24,6 +24,13 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Changed
 
 - The activity log moves to format 3: each remote server's heartbeat row gains the number of requests it refused for authentication and the time of the newest. Nothing about a refused token is stored. A 0.3.0 server upgrades a 0.1.0 or 0.2.0 `activity.db` in place and keeps its entries; after that, a 0.2.0 server or app can't use it, so update both together. The app reads formats 1 to 3. See [the activity log was made by a newer version](docs/troubleshooting.md#the-activity-log-was-made-by-a-newer-version-of-bridge-mail-mcp).
+- Tighter remote access, from the independent security review before 0.3.0:
+  - Remote tokens must say when they were issued and can't be issued for more than 24 hours (new reason `too_long_lived` in [refused a remote request](docs/troubleshooting.md#refused-a-remote-request)).
+  - A token's mail permissions are the ones every permission claim in it agrees on, so an agent that asked Auth0 for only `mail:read` gets only that.
+  - A caller who loses access has its sessions closed as well as its requests, and an open request ends when its token expires even if the Mac slept.
+  - New connections must send a request within 3 seconds.
+  - Refused requests write at most one line a minute of each kind to `server.log`, with a count, so a flood can't push everything else out.
+  - The guide has a new section, [if a token leaks](docs/remote.md#if-a-token-leaks).
 - `settings.json` can now be format 2. A file with a `remote` section must say `"schema_version": 2`; files without one stay at 1, so 0.2.0 tools keep reading them. A 0.2.0 server or app refuses a format 2 file, so update both before adding remote settings. The menu bar app keeps the `remote` section when it saves other changes.
 
 ### Fixed

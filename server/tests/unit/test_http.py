@@ -6,6 +6,7 @@ replaced by a spy. Requests go over real HTTP.
 """
 
 import sqlite3
+import time
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass, replace
@@ -454,7 +455,7 @@ async def test_a_call_runs_as_the_tokens_subject(live: Running, mode: str) -> No
     assert name == "search"
     assert call.context.transport == "http"
     assert call.context.caller == SUBJECT
-    assert call.context.scopes == frozenset({"openid", "mail:read"})
+    assert call.context.scopes == frozenset({"mail:read"})
     [row] = live.rows()
     assert (row["transport"], row["caller"], row["tool"], row["outcome"]) == (
         "http",
@@ -945,6 +946,7 @@ async def test_a_connection_that_sends_no_whole_request_is_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data: bytes
 ) -> None:
     monkeypatch.setattr(serve, "IDLE_SECONDS", 0.2)
+    monkeypatch.setattr(serve, "FIRST_REQUEST_SECONDS", 0.2)
     async with running(tmp_path) as live:
         started = anyio.current_time()
         received = await anyio.to_thread.run_sync(raw_request, live.port, data)
@@ -958,6 +960,7 @@ async def test_an_idle_kept_alive_connection_is_closed(
 ) -> None:
     """After a response, partial headers stop uvicorn's own keep-alive timer."""
     monkeypatch.setattr(serve, "IDLE_SECONDS", 0.2)
+    monkeypatch.setattr(serve, "FIRST_REQUEST_SECONDS", 0.2)
     first = b"GET /.well-known/oauth-protected-resource/mcp HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n"
     async with running(tmp_path) as live:
         data = (first % live.port) + b"GET /mcp HTTP/1.1\r\nHo"
@@ -1041,6 +1044,101 @@ async def test_streams_end_at_expiry_and_on_sweep() -> None:
         assert streams.sweep() == 1
     assert sorted(ended) == ["expires", "kept", "removed"]
     assert len(streams) == 0
+
+
+@pytest.mark.anyio
+async def test_a_stream_ends_by_the_wall_clock_after_the_mac_slept() -> None:
+    """The event loop's clock stops during sleep; the token's expiry doesn't."""
+    now = [time.time()]
+    streams = web.Streams(lambda: REMOTE, clock=lambda: now[0])
+    ended: list[bool] = []
+
+    class Token:
+        subject, expires_at = SUBJECT, int(now[0]) + 600
+
+    class User:
+        access_token = Token()
+
+    async def forever(_scope: Any, _receive: Any, _send: Any) -> None:
+        try:
+            await anyio.sleep_forever()
+        finally:
+            ended.append(True)
+
+    async with anyio.create_task_group() as group:
+        start: Any = streams.wrap(forever)
+        group.start_soon(start, {"user": User()}, None, None)
+        await anyio.sleep(0.05)
+        assert streams.sweep() == 0
+        now[0] += 601  # an hour asleep, as the loop's clock sees no time pass
+        assert streams.sweep() == 1
+    assert ended == [True]
+    assert len(streams) == 0
+
+
+class FakeTransport:
+    def __init__(self, broken: bool = False) -> None:
+        self.is_terminated = False
+        self.broken = broken
+
+    async def terminate(self) -> None:
+        if self.broken:
+            raise RuntimeError("stuck")
+        self.is_terminated = True
+
+
+@pytest.mark.anyio
+async def test_sessions_of_a_removed_caller_are_closed(tmp_path: Path) -> None:
+    """Uses the SDK's own session manager, so a change to its fields fails here."""
+    guard = server.Guard(
+        SettingsStore(tmp_path / "settings.json"),
+        ActivityLog(tmp_path / "activity.db"),
+        tmp_path / "cert.pem",
+        opener=no_mailbox,
+        context=None,
+    )
+    manager = serve.session_manager(server.McpApp(guard), web.Address(AUDIENCE, 8765))
+    kept, removed, done = FakeTransport(), FakeTransport(), FakeTransport()
+    done.is_terminated = True
+    for session_id, subject, transport in [
+        ("kept", SUBJECT, kept),
+        ("removed", "auth0|gone", removed),
+        ("done", "auth0|gone", done),
+    ]:
+        manager._session_owners[session_id] = {
+            "client_id": "c",
+            "issuer": ISSUER,
+            "subject": subject,
+        }
+        manager._server_instances[session_id] = transport  # type: ignore[assignment]
+    assert await serve.end_sessions(manager, frozenset({SUBJECT})) == 1
+    assert removed.is_terminated
+    assert not kept.is_terminated
+    # Remote access off: nobody is allowed.
+    assert await serve.end_sessions(manager, frozenset()) == 1
+    assert kept.is_terminated
+
+
+@pytest.mark.anyio
+async def test_one_session_that_wont_close_doesnt_keep_the_others_open(tmp_path: Path) -> None:
+    guard = server.Guard(
+        SettingsStore(tmp_path / "settings.json"),
+        ActivityLog(tmp_path / "activity.db"),
+        tmp_path / "cert.pem",
+        opener=no_mailbox,
+        context=None,
+    )
+    manager = serve.session_manager(server.McpApp(guard), web.Address(AUDIENCE, 8765))
+    broken, ownerless, other = FakeTransport(broken=True), FakeTransport(), FakeTransport()
+    manager._session_owners["broken"] = {"client_id": "c", "issuer": ISSUER, "subject": "gone"}
+    manager._session_owners["other"] = {"client_id": "c", "issuer": ISSUER, "subject": "gone"}
+    for session_id, transport in [("broken", broken), ("ownerless", ownerless), ("other", other)]:
+        manager._server_instances[session_id] = transport  # type: ignore[assignment]
+    with pytest.raises(RuntimeError):
+        await serve.end_sessions(manager, frozenset({SUBJECT}))
+    # The session without a recorded owner is closed: nobody vouches for it.
+    assert ownerless.is_terminated
+    assert other.is_terminated
 
 
 @pytest.mark.anyio
