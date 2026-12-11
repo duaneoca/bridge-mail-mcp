@@ -39,6 +39,7 @@ public final class AppModel {
     /// How often launchctl is asked, since that runs a program.
     static let folderCheckSeconds: TimeInterval = 10
     private var folderCheckedAt: Date?
+    private var folderCheckRunning = false
 
     private var savesInProgress = 0
     /// Reads are numbered, so one that finishes after a newer one is dropped.
@@ -83,7 +84,14 @@ public final class AppModel {
         feed.apply(read)
         settings = loaded
         remoteRegistered = registered
-        remoteServerRunning = !RemoteStatus.freshServers(feed, now: clock()).isEmpty
+        let now = clock()
+        // As the status line does: a server's last heartbeat lingers briefly
+        // after a stop that worked.
+        let justStopped =
+            remoteStoppedAt.map {
+                now >= $0 && now.timeIntervalSince($0) < RemoteStatus.stoppingSeconds
+            } ?? false
+        remoteServerRunning = !justStopped && !RemoteStatus.freshServers(feed, now: now).isEmpty
         status = StatusModel.evaluate(
             feed: feed, settings: loaded, now: clock(), remoteStartedAt: remoteStartedAt,
             remoteStoppedAt: remoteStoppedAt)
@@ -91,9 +99,11 @@ public final class AppModel {
     }
 
     /// Ask launchctl which data folder the remote service uses, every
-    /// `folderCheckSeconds`. A failure leaves the last answer.
+    /// `folderCheckSeconds`. A failure, or output it can't read, leaves the
+    /// last answer. It needs only the label, so it runs even when the plist
+    /// is gone: a loaded agent stays loaded until logout.
     func checkRemoteFolder() async {
-        let registered = remoteRegistered
+        guard !folderCheckRunning else { return }
         let now = clock()
         if let last = folderCheckedAt, now >= last,
             now.timeIntervalSince(last) < Self.folderCheckSeconds
@@ -101,14 +111,13 @@ public final class AppModel {
             return
         }
         folderCheckedAt = now
-        guard registered else {
-            remoteOtherFolder = nil
-            return
-        }
+        folderCheckRunning = true
+        defer { folderCheckRunning = false }
         let service = service
         let ours = (store.folder as NSString).standardizingPath
         let answer = await Self.offPool { Result { try service.loaded() } }
         guard case .success(let state) = answer else { return }
+        if let state, !state.environmentFound { return }  // a format it can't read
         let theirs = state?.dataFolder.map { ($0 as NSString).standardizingPath }
         remoteOtherFolder = theirs.flatMap { $0 == ours ? nil : $0 }
     }
@@ -120,7 +129,8 @@ public final class AppModel {
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.refresh()
-                await self.checkRemoteFolder()
+                // On its own, so a hung launchctl can't hold up the status.
+                Task { [weak self] in await self?.checkRemoteFolder() }
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -225,8 +235,9 @@ public final class AppModel {
             note = "Remote access was left off."
             // launchd may have loaded it after all, for example after a slow
             // bootstrap: don't leave it loaded while the switch says off.
-            _ = await Self.offPool { try? service.unload() }
-            remoteStoppedAt = clock()
+            if await Self.offPool({ (try? service.unload()) != nil }) {
+                remoteStoppedAt = clock()
+            }
         } else {
             note = "Remote access is on, but the remote server didn't start."
         }

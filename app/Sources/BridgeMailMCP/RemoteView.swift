@@ -16,6 +16,7 @@ struct RemoteView: View {
                 Text("Run setup in Terminal first:")
                 CommandText(command: Links.setupCommand)
                 StopWithoutSettings(model: model)
+                OtherFolderWarning(model: model)
             }
             .formStyle(.grouped)
         case .invalid:
@@ -24,8 +25,31 @@ struct RemoteView: View {
                     "The settings file has a problem, so the app won't change it. See Permissions.")
                 Text("Every tool refuses until it's fixed, remote calls included.")
                 StopWithoutSettings(model: model)
+                OtherFolderWarning(model: model)
             }
             .formStyle(.grouped)
+        }
+    }
+}
+
+/// The loaded remote service reads another data folder's settings, so
+/// nothing this app changes reaches it. Shown in every state of the tab.
+private struct OtherFolderWarning: View {
+    let model: AppModel
+
+    var body: some View {
+        if let other = model.remoteOtherFolder {
+            Section {
+                Text(
+                    "The remote server uses a different data folder, so this app can't turn its remote access off: "
+                ) + Text(verbatim: DisplayText.clean(other, limit: 200))
+                Text(
+                    "To stop it for good and register it with the usual folder, run these in a new Terminal window:"
+                )
+                CommandText(
+                    command: RemoteForm.command + " remote unregister\n"
+                        + RemoteService.registerCommand)
+            }
         }
     }
 }
@@ -60,6 +84,7 @@ private struct RemoteForm: View {
 
     var body: some View {
         Form {
+            OtherFolderWarning(model: model)
             if let remote = settings.remote {
                 switchSection(remote)
                 limitSection(remote)
@@ -118,16 +143,6 @@ private struct RemoteForm: View {
                     Alerts.saving { await model.setRemote(false) }
                 }
                 .disabled(model.isSwitchingRemote)
-            }
-            if let other = model.remoteOtherFolder {
-                Text(
-                    "The remote server uses a different data folder, so this switch can't turn its remote access off: "
-                ) + Text(verbatim: DisplayText.clean(other, limit: 200))
-                Text(
-                    "To stop it for good and register it with the usual folder, run these in a new Terminal window:"
-                )
-                CommandText(
-                    command: Self.command + " remote unregister\n" + RemoteService.registerCommand)
             }
             if !missing.isEmpty {
                 Text("Remote access can't be switched on until these are set: ")
