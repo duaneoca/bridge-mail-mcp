@@ -204,6 +204,33 @@ Settings file is invalid, so every tool refuses until it's fixed.
 - The `settings` commands can't repair a broken file. They refuse to change it, so they can't make it worse.
 - To start over from a clean file, run `uv run bridge-mail-mcp pause`. It saves a copy of the broken file and writes a new, paused, read-only file that keeps a correct `account` section. Everything else goes back to the defaults, including blocked folders and remote access (switched off and its settings removed), and `pause` lists what it reset. Copy back what you want from the saved copy or set it again with the `settings` commands, then run `uv run bridge-mail-mcp resume`.
 
+### Every tool refuses after setting up remote access
+
+The log or the tool says every tool refuses because of these problems:
+
+```text
+- unknown setting 'remote'. Check the spelling against docs/configuration.md
+- schema_version: should be 1, but is 2
+```
+
+A copy of bridge-mail-mcp older than 0.3.0 is reading settings that 0.3.0 wrote. Your AI app may run its own copy, in another folder. Find the folder in the AI app's MCP config, the path before `/server/.venv/bin/bridge-mail-mcp`, then update that copy:
+
+```bash
+cd ~/bridge-mail-mcp
+```
+
+```bash
+git pull
+```
+
+```bash
+cd server && uv sync
+```
+
+Use your copy's folder in the first command if it's somewhere else. These are the same steps as [update](install.md#update) in the install guide. Then quit your AI app completely and open it again, so it starts the updated copy.
+
+If the menu bar app shows a problem at the same time, it's older than 0.3.0 too: download it from the same release, as in [install the menu bar app](install.md#optional-install-the-menu-bar-app).
+
 ### bridge-mail-mcp isn't set up yet
 
 There's no settings file, so every tool refuses. Run setup, which creates a read-only settings file:
@@ -787,12 +814,24 @@ Keys that were already fetched keep working for up to four hours while the provi
 
 These appear in your browser or your agent while signing in, before bridge-mail-mcp sees anything. Each names the step of [remote access](remote.md#step-2-set-up-auth0) to check.
 
-- **Callback URL mismatch**: the agent's callback URL isn't in the application's **Allowed Callback URLs** (step 2.5). Copy it from the agent's documentation exactly. For Claude, both URLs in [the Claude example](remote.md#example-claude).
+- **Callback URL mismatch**: the agent's callback URL isn't in the application's **Allowed Callback URLs**, on its **URLs** tab (step 2.5). Copy it from the agent's documentation exactly. For Claude, both URLs in [the Claude example](remote.md#example-claude). If the URLs are right, check that you gave the agent the Client ID of the application you created, not **bridge-mail-mcp (Test Application)**, which Auth0 creates by itself. Compare the client ID in the error page's details with the one on each application's **Settings** tab.
+- **Client "..." is not authorized to access resource server "..."**: the application isn't allowed to use your API. Grant it user access on the API's **Application Access** tab (step 2.5, item 7). Some agents, Claude among them, show only a general error for this: see [the agent can't connect and no sign-in page appears](#the-agent-cant-connect-and-no-sign-in-page-appears).
+- **Saving the API's settings fails** with a message that a token lifetime can't be greater than the maximum: lower **Implicit / Hybrid Flow Access Token Lifetime (Seconds)** to the same value as **Maximum Access Token Lifetime (Seconds)**, then save (step 2.3).
 - **Service not found**, followed by an address: no Auth0 API has that address as its **Identifier**. The identifier must equal your public address exactly: lower case, with `/mcp`, and no `/` at the end (step 2.3). An identifier can't be edited, so create a new API with the right one and delete the old one.
 - **`wrong_audience` in `server.log`** after a sign-in that seemed to work: Auth0 issued a token for something other than your server. Turn on **Resource Parameter Compatibility Profile** (step 2.2), then have the agent sign in again.
-- **The agent works for a day, then asks you to sign in again**: it isn't getting refresh tokens. Turn on **Allow Offline Access** on the API (step 2.3) and tick **Refresh Token** under the application's grant types (step 2.5), then sign in again.
+- **The agent works for a day, then asks you to sign in again**: it isn't getting refresh tokens. Turn on **Allow Offline Access** on the API (step 2.3) and tick **Refresh Token** under the application's grant types (step 2.5), then sign in again. Being asked once a month is expected if you set a maximum refresh token lifetime of 30 days (step 2.6).
 - **The token has no `mail:read` permission**: see [the remote caller's sign-in token doesn't grant mail:read](#the-remote-callers-sign-in-token-doesnt-grant-mailread).
 - **An agent that registered itself can't sign in, or says no connection is available**: promote the sign-in connection to domain level and set the API's default permissions for third-party applications, as in [agents that register themselves](remote.md#agents-that-register-themselves).
+
+### The agent can't connect and no sign-in page appears
+
+For example, Claude says it couldn't finish connecting, and no Auth0 page opened. Auth0 refused the request before showing a page, and the agent didn't pass on the reason. Check, in order:
+
+1. The application is allowed to use your API: **Applications > APIs > bridge-mail-mcp > Application Access**, with user access granted to your application ([remote access](remote.md#25-register-your-ai-agent), step 2.5, item 7). This was the cause in the guide's own test.
+2. The agent has the Client ID and Client Secret of the application you created in step 2.5, not of **bridge-mail-mcp (Test Application)** or **Default App**.
+3. **Monitoring > Logs** in the Auth0 dashboard. A failed attempt shows there with Auth0's reason.
+
+After a fix, remove the connector in your agent and add it again if it can't retry.
 
 ### Cloudflare error 524
 

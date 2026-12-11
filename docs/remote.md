@@ -1,6 +1,6 @@
 # Remote access
 
-Status: for release 0.3.0. Remote access isn't available in 0.2.0 or earlier. The Auth0, Cloudflare, Tailscale, and Claude steps were checked against those companies' own documentation in December 2026. Their screens change from time to time: if a name here doesn't match what you see, look for the nearest match, and please [open an issue](https://github.com/duaneoca/bridge-mail-mcp/issues) so the guide can be fixed.
+Status: for release 0.3.0. Remote access isn't available in 0.2.0 or earlier. In December 2026 every step was checked against Auth0's, Cloudflare's, Tailscale's, and Anthropic's own documentation, and the Auth0, Cloudflare Tunnel, and Claude steps were followed on a real setup, with a new Auth0 account on the free plan. The Tailscale steps and [agents that register themselves](#agents-that-register-themselves) were checked against documentation only. Their screens change from time to time: if a name here doesn't match what you see, look for the nearest match, and please [open an issue](https://github.com/duaneoca/bridge-mail-mcp/issues) so the guide can be fixed.
 
 Remote access lets an AI agent that runs in the cloud, rather than on your Mac, use your mail tools through a web address. This is useful for agents that work while you're away from your Mac. If your AI app runs on this Mac, you don't need any of this: the [install guide](install.md) is enough.
 
@@ -31,6 +31,7 @@ Your Mac has to be on, awake, and running Bridge for remote access to work.
 You need:
 
 - bridge-mail-mcp 0.3.0 or later, installed and working locally by the [install guide](install.md). Check with `uv run bridge-mail-mcp check`.
+- Every copy of bridge-mail-mcp on this Mac updated to 0.3.0 or later, including the one your AI app runs. The path in your AI app's MCP config shows which folder that is. Setting up remote access changes the settings file's format, and an older copy locks every tool until it's updated: see [every tool refuses after setting up remote access](troubleshooting.md#every-tool-refuses-after-setting-up-remote-access).
 - An AI agent that can connect to remote MCP servers by URL and supports the MCP authorization spec (OAuth).
 - About 45 minutes.
 - An Auth0 account (step 2) and either a Cloudflare account with a domain on it, or a Tailscale account (step 1). Each has a free plan; see [what Auth0's free plan covers](#what-auth0s-free-plan-covers).
@@ -54,13 +55,13 @@ Cloudflare manages this tunnel from its dashboard. Its connector, `cloudflared`,
 
 1. Sign in to the [Cloudflare dashboard](https://dash.cloudflare.com). Your domain must already be on Cloudflare.
 2. Go to **Networking > Tunnels** and select **Create a tunnel**.
-3. Enter the name `bridge-mail-mcp` and select **Create Tunnel**.
+3. Enter a name, such as `bridge-mail-mcp`, and select **Create Tunnel**.
 4. Choose **macOS** as the operating system. The page shows commands to install `cloudflared` and to run it as a service with your tunnel's token. Copy and run each one in Terminal. The service command starts with `sudo` and asks for your Mac password. The token in it is a secret: don't share it or paste it anywhere else.
 5. Select **Continue**.
 6. Open the tunnel, go to the **Routes** tab, and select **Add route > Published application**.
 7. Enter a **Subdomain**, such as `mail`, and choose your **Domain**. Set **Service URL** to `http://127.0.0.1:8765`. Select **Add route**.
 
-Your public address is `https://mail.yourdomain.com/mcp`, with the subdomain and domain you chose. Use lower case, as Cloudflare shows it.
+Your public address is `https://mail.yourdomain.com/mcp`, with the subdomain and domain you chose. Use lower case, as Cloudflare shows it. Until the remote server is running (step 4), opening the address gives Cloudflare's error 502. That's expected: it means the tunnel reached your Mac and nothing is answering yet.
 
 **Optional, recommended: only let your AI vendor's servers in.** Some AI vendors publish the addresses their servers connect from. If yours does, a Cloudflare rule can block every other address, which stops strangers from even reaching the token check. The free plan allows this.
 
@@ -75,6 +76,8 @@ Your public address is `https://mail.yourdomain.com/mcp`, with the subdomain and
    The two ranges shown are Anthropic's published addresses for Claude, from [Anthropic's IP address list](https://platform.claude.com/docs/en/api/ip-addresses), in December 2026.
 
 4. Set the action to **Block** and select **Deploy**.
+
+The rule blocks your own Mac too, so a check from your browser gets error 403 from Cloudflare. That's correct.
 
 Check the vendor's list now and then, and update the rule when it changes. If your agent stops connecting after the vendor changes its addresses, this rule is the first thing to check.
 
@@ -111,20 +114,22 @@ Auth0 is a hosted identity provider. It signs you in and gives your AI agent a s
 
 ### 2.1 Create a tenant
 
-1. Go to [auth0.com](https://auth0.com) and sign up for a free account.
-2. When asked, create a tenant. The tenant domain looks like `your-name.us.auth0.com`. Write it down.
+1. Go to [auth0.com](https://auth0.com) and sign up. Auth0 creates a tenant for you.
+2. Find its full domain. The dashboard shows only the tenant's name, such as `dev-abc123`, but the domain also has a region, such as `dev-abc123.us.auth0.com`. Go to **Applications > Applications**, open **Default App**, and copy **Domain** from its **Settings** tab.
 
-Your **issuer** is `https://` plus the tenant domain plus `/`, for example `https://your-name.us.auth0.com/`. The trailing `/` matters.
+Your **issuer** is `https://` plus that domain plus `/`, for example `https://dev-abc123.us.auth0.com/`. The trailing `/` matters.
+
+A new Auth0 account starts with a trial that includes some paid features, and the dashboard doesn't say which ones end with the trial. See [what Auth0's free plan covers](#what-auth0s-free-plan-covers).
 
 ### 2.2 Let tokens name your server
 
-MCP agents say which server they want a token for with a setting called `resource`. Auth0 ignores it unless you turn on a compatibility setting.
+MCP agents say which server they want a token for with a setting called `resource`. Auth0 ignores it unless a compatibility setting is on.
 
 1. In the Auth0 dashboard, click **Settings** in the left sidebar.
 2. Click **Advanced** at the top right.
-3. In the **Settings** section, turn on **Resource Parameter Compatibility Profile**.
-4. Turn on **Include Issuer in Authorization Responses** too. It helps agents detect a class of sign-in attacks.
-5. Click **Save**.
+3. In the **Settings** section, check that **Resource Parameter Compatibility Profile** is on.
+4. Check that **Include Issuer in Authorization Responses** is on too. It helps agents detect a class of sign-in attacks.
+5. On a new tenant both are usually on already. If you turned either one on, click **Save**.
 
 Without step 3, Auth0 issues tokens that aren't for your server, and bridge-mail-mcp refuses them with `wrong_audience` ([troubleshooting](troubleshooting.md#auth0-errors)).
 
@@ -133,42 +138,59 @@ Without step 3, Auth0 issues tokens that aren't for your server, and bridge-mail
 1. Go to **Applications > APIs** and click **Create API**.
 2. **Name:** `bridge-mail-mcp`.
 3. **Identifier:** your public address from step 1, exactly, such as `https://mail.yourdomain.com/mcp`: lower case, with `/mcp` and no `/` after it. This becomes the token's audience. It can't be changed later.
-4. **JSON Web Token (JWT) Profile:** leave the default.
+4. **JSON Web Token (JWT) Profile:** leave the default. bridge-mail-mcp accepts either profile.
 5. **JSON Web Token (JWT) Signing Algorithm:** `RS256`. It can't be changed later either.
 6. Leave the access policy settings at their defaults, and click **Create**.
-7. Open the API's **Permissions** tab and add two permissions:
-   - `mail:read`, description "Read mail"
-   - `mail:organize`, description "Draft, move, and flag mail"
-8. Open the API's **Settings** tab and change these, then click **Save**:
+7. Open the API's **Settings** tab and change these, then click **Save**:
    - **Maximum Access Token Lifetime (Seconds):** `3600`. That's one hour instead of the default 24 hours, so a stolen token stops working sooner. Your agent gets a new one by itself.
+   - **Implicit / Hybrid Flow Access Token Lifetime (Seconds):** `3600` as well. It can't be longer than the maximum, so Auth0 refuses to save until you lower it.
    - **Allow Offline Access:** on. This lets your agent stay signed in while you're away, by getting new tokens without you.
    - Under **RBAC Settings**, **Enable RBAC** and **Add Permissions in the Access Token**: on. If your plan doesn't offer them, see [what Auth0's free plan covers](#what-auth0s-free-plan-covers).
+8. Open the API's **Permissions** tab and add two permissions:
+   - `mail:read`, description "Read mail"
+   - `mail:organize`, description "Draft, move, and flag mail"
+
+Creating the API also makes Auth0 add an application named **bridge-mail-mcp (Test Application)**. Don't give its ID to your agent: it's a machine-to-machine application that can't sign you in. Step 2.6 deletes it.
 
 ### 2.4 Create your user and give it permissions
 
-1. Go to **User Management > Users**. If you signed up with the same email you'll use, your user may already be there. Otherwise click **Create User**.
-2. Open the user. Copy its **user_id**, which looks like `auth0|65f1...`. This is the **subject** bridge-mail-mcp allows.
-3. Open the user's **Permissions** tab, click **Assign Permissions**, choose the `bridge-mail-mcp` API, and select `mail:read`. Add `mail:organize` only if you want remote agents to be able to draft, move, and flag mail, and set `remote.max_profile` to `organize` as well. Click **Add Permissions**.
-4. Protect the sign-in. Anyone who signs in as this user can read your mail, within your remote limit. If your plan includes it, turn on multi-factor authentication under **Security > Multi-factor Auth**, with **Always** as the policy. Either way, give the user a long, unique password.
+1. Go to **User Management > Users**. If you signed up with the same email you'll use, your user may already be there. Otherwise click **Create User**, choose the **Username-Password-Authentication** connection, and give it a long, unique password from a password manager.
+2. Open the user. Copy its **user_id**, which looks like `auth0|65f1...`. This is the **subject** bridge-mail-mcp allows. It isn't a secret.
+3. Open the user's **Permissions** tab and click **Assign Permissions**. Choose the `bridge-mail-mcp` API from the drop-down, then select both `mail:read` and `mail:organize`. Click **Add Permissions**. You'll decide what remote agents may actually do with one setting on your Mac, the remote limit (step 3), which starts at read-only. Granting both here means you never have to come back to Auth0 to change it. If you'd rather Auth0 also hold remote agents to reading, select only `mail:read`.
+4. Protect the sign-in. Anyone who signs in as this user can read your mail, within your remote limit. If your plan includes it, turn on multi-factor authentication under **Security > Multi-factor Auth**, with **Always** as the policy. The free plan doesn't, so the password is what protects it.
 
 ### 2.5 Register your AI agent
 
 Your agent needs a client ID from Auth0. Most agents accept one you create by hand:
 
 1. Go to **Applications > Applications** and click **Create Application**.
-2. Name it after your agent. Choose **Regular Web Applications** and click **Create**.
-3. In its **Settings** tab, paste the callback URLs your agent's documentation gives into **Allowed Callback URLs**, separated by commas. For Claude, see [the Claude example](#example-claude).
-4. Under **Advanced Settings > Grant Types**, make sure **Authorization Code** and **Refresh Token** are ticked.
-5. Click **Save**.
-6. Note the **Client ID** and **Client Secret** from the top of the **Settings** tab. You'll give them to your agent in step 5. Treat the secret like a password.
+2. Name it after your agent, such as `Claude`, and choose **Regular Web Applications**. Leave **This application is owned by a third party** off: you're creating it yourself, and it can't be changed later. Click **Create**. If Auth0 then asks which technology you use, skip it.
+3. On the application's **Settings** tab, under **Advanced Settings > Grant Types**, make sure **Authorization Code** and **Refresh Token** are ticked. Click **Save**.
+4. Note the **Client ID** and **Client Secret** from the **Settings** tab. You'll give them to your agent in step 5. Treat the secret like a password.
+5. On the **URLs** tab, under **Redirect URLs**, paste the callback URLs your agent's documentation gives into **Allowed Callback URLs**, separated by commas. For Claude, see [the Claude example](#example-claude). Click **Save**.
+6. On the **Connections** tab, keep on only the connection your user from 2.4 is in: **Username-Password-Authentication** for a user ID starting `auth0|`, or **google-oauth2** for one starting `google-oauth2|`. Turn off the others. Nobody needs another way to sign in.
+7. Let the application use your API. Go to **Applications > APIs > bridge-mail-mcp** and open the **Application Access** tab. Find your application, click **Edit**, and grant it user access (user-delegated access) with both `mail:read` and `mail:organize`. Leave client access off. Save. What a token can do is still limited by your user's permissions from 2.4 and by your remote limit.
+
+Without step 7, Auth0 refuses your agent before it shows a sign-in page, and some agents show only a general error. See [the agent can't connect and no sign-in page appears](troubleshooting.md#the-agent-cant-connect-and-no-sign-in-page-appears).
 
 If your agent can't take a client ID and only supports registering itself, see [agents that register themselves](#agents-that-register-themselves).
+
+### 2.6 Lock down the tenant
+
+None of these is required for remote access to work, but each closes a door nobody needs:
+
+1. **Turn off sign-ups.** Go to **Authentication > Database**, open **Username-Password-Authentication**, and turn on **Disable Sign Ups**. Strangers can then no longer create accounts on your sign-in page. They'd be refused anyway, because only your subject is allowed, but this keeps them out of your tenant.
+2. **Delete the applications you don't use.** Under **Applications > Applications**, delete **bridge-mail-mcp (Test Application)** and **Default App**.
+3. **Limit how long a sign-in lasts.** Open your agent's application. On its **Settings** tab, under **Refresh Token Expiration**, turn on **Set Maximum Refresh Token Lifetime** and enter `2592000` seconds (30 days). A stolen renewal token then stops working within a month, and you sign your agent in again once a month.
+4. **Protect your Auth0 account,** the one you use for the dashboard. Whoever controls it controls your tenant and can issue tokens. Turn on multi-factor authentication for it in your account settings, if Auth0 offers it, and use a long, unique password.
 
 ### What Auth0's free plan covers
 
 In December 2026, Auth0's [pricing page](https://auth0.com/pricing) listed role management and multi-factor authentication as not included in the free plan. Custom APIs, the compatibility setting in 2.2, and dynamic client registration don't depend on the plan. Check the pricing page for the current list.
 
-- **Without RBAC,** skip the **RBAC Settings** in 2.3 and the permissions in 2.4. Tokens then carry whichever of `mail:read` and `mail:organize` the agent asks for, and most agents ask for both. Your remote limit, `remote.max_profile`, is then what caps remote callers, so keep it at `read_only` unless you need more. Only subjects on your allowed list get in either way.
+On a new account during its trial, **Enable RBAC**, **Add Permissions in the Access Token**, and assigning permissions to a user all worked. It isn't known yet whether they keep working after the trial ends.
+
+- **Without RBAC,** skip the **RBAC Settings** in 2.3 and the permissions in 2.4. Tokens then carry whichever of `mail:read` and `mail:organize` the agent asks for, and Claude asks for both. Your remote limit, `remote.max_profile`, is then what caps remote callers, so keep it at `read_only` unless you need more. Only subjects on your allowed list get in either way.
 - **Without multi-factor authentication,** your user's password is all that stands between a stranger and a token. Use a long, unique one from a password manager.
 
 ## Step 3: tell bridge-mail-mcp about it
@@ -193,7 +215,7 @@ uv run bridge-mail-mcp settings remote allow-subject 'auth0|65f1...'
 
 The single quotes around the subject matter, because `|` means something to the shell.
 
-The remote ceiling starts at `read_only`. To let remote agents draft, move, and flag mail:
+The remote limit starts at `read_only`, so remote agents can only read. To let them draft, move, and flag mail, as long as your local profile allows it too:
 
 ```bash
 uv run bridge-mail-mcp settings remote max-profile organize
@@ -228,7 +250,7 @@ It should say `Server: running` and `Listening on 127.0.0.1:8765`. In the [menu 
 In your agent's settings, add a remote MCP server with:
 
 - **URL:** your public address, such as `https://mail.yourdomain.com/mcp`
-- **Client ID** and **Client Secret:** from step 2.5, if your agent asks for them
+- **Client ID** and **Client Secret:** of the application you created in step 2.5, if your agent asks for them. Not the Test Application's.
 
 The agent opens an Auth0 sign-in page. Sign in as the user from step 2.4 and allow access. Then ask the agent to list your mail folders. The call shows up in the menu bar app's **Activity** tab with the transport `http` and your subject as the caller.
 
@@ -236,7 +258,7 @@ The agent opens an Auth0 sign-in page. Sign in as the user from step 2.4 and all
 
 This section applies to Claude only. Other agents have their own screens. It follows Anthropic's [custom connector guide](https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp) as of December 2026.
 
-In Auth0 step 2.5, put both of these in **Allowed Callback URLs**:
+In Auth0 step 2.5, put both of these in **Allowed Callback URLs**, on the application's **URLs** tab:
 
 ```text
 https://claude.ai/api/mcp/auth_callback, https://claude.com/api/mcp/auth_callback
@@ -249,7 +271,10 @@ To add the connector on a Free, Pro, Max, or Ultra plan:
 1. In Claude, go to **Customize > Connectors**, select **Add**, then **Add custom connector**.
 2. Enter your public address and click **Continue**.
 3. For the sign-in method, choose **OAuth**. Under **OAuth client**, choose **Your own OAuth client**, and enter the **Client ID** and **Client Secret** from step 2.5.
-4. Click **Add**, then **Connect**, and sign in to Auth0 as your user.
+4. Click **Add**, then **Connect**. Claude may first show its own page, **Finish connecting a connector?**, asking you to confirm that you started this. Click **Continue connecting**.
+5. Sign in to Auth0 as your user.
+
+If Claude says it couldn't finish connecting and no Auth0 page appeared, see [the agent can't connect and no sign-in page appears](troubleshooting.md#the-agent-cant-connect-and-no-sign-in-page-appears).
 
 On a Team or Enterprise plan, an owner adds the connector under **Organization settings > Connectors** with the same details, and each person then selects **Connect** and signs in. bridge-mail-mcp lets in only the subjects on your allowed list, so add only your own.
 
@@ -259,15 +284,19 @@ Claude connects from Anthropic's servers, not your device, on every Claude app, 
 
 ## What a remote caller can do
 
-A remote call may use a tool only if all three allow it:
+Two settings on your Mac decide this: your local profile, for every AI app, and the remote limit, for remote callers only. If you granted both permissions in step 2.4, those two are all you need to think about. To let remote agents draft, move, and flag mail, set both to `organize`.
+
+In full, a remote call may use a tool only if all three allow it:
 
 1. Your local settings: the profile and tool switches, the same as for local calls.
 2. The remote ceiling, `remote.max_profile`: `read_only` (the default) or `organize`.
-3. The token's permissions: `mail:read` for reading, `mail:organize` for drafting, moving, flagging, and marking read. A token without `mail:read` can do nothing.
+3. The token's permissions from Auth0 (step 2.4): `mail:read` for reading, `mail:organize` for drafting, moving, flagging, and marking read. A token without `mail:read` can do nothing.
 
 Each refused call says which limit stopped it: your profile, or the remote limits. The assistant can call `get_permissions` to see what it may do; for a remote caller, the result includes `remote_limit`.
 
 No remote caller can send or delete mail, move mail to Trash or Spam, or change settings. Those tools don't exist.
+
+The remote limit applies only to the remote connection. If the same AI app also runs bridge-mail-mcp on this Mac, it can use that local connection instead, under your local profile. In testing, Claude Desktop with both was refused a draft by the remote connector and then created it through the local one. To hold an app to the remote limit, don't also give it the local server, or set your local profile to `read_only`.
 
 To stop all remote access at once, switch off **Remote access** in the app, or run `uv run bridge-mail-mcp settings remote off`. Calls are refused from that moment, even if the server is still running. `uv run bridge-mail-mcp pause` stops local and remote access together.
 
@@ -303,7 +332,7 @@ Providers that issue opaque (non-JWT) access tokens don't work.
 
 ## What remote access exposes
 
-- **An internet address that can read your mail.** The token check is what keeps strangers out. Keep your subject list short and your identity provider account protected with multi-factor authentication.
+- **An internet address that can read your mail.** The token check is what keeps strangers out. Keep your subject list short and your identity provider accounts protected: with multi-factor authentication if your plan includes it, and long, unique passwords either way.
 - **Your identity provider** can sign in as you and so can reach whatever your settings allow remotely.
 - **Your tunnel provider.** Cloudflare decrypts traffic at its edge and could read it. Tailscale Funnel passes it to your Mac encrypted.
 - **A stolen token** works until it expires, within your remote ceiling. That's why the ceiling starts at read-only.
