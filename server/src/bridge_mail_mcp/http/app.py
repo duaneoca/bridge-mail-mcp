@@ -34,7 +34,7 @@ from pydantic import AnyHttpUrl
 from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from bridge_mail_mcp import policy
+from bridge_mail_mcp import logs, policy
 from bridge_mail_mcp.settings import Remote
 
 # Limits. Headers are capped by the server (MAX_HEADER_BYTES), the body by
@@ -42,6 +42,10 @@ from bridge_mail_mcp.settings import Remote
 MAX_BODY_BYTES: Final = 1024 * 1024
 MAX_HEADER_BYTES: Final = 16 * 1024
 BODY_SECONDS: Final = 10.0
+# Before an error response, at most this much of the body left is read and
+# dropped, for at most this long, so the close doesn't reset the connection.
+DRAIN_BYTES: Final = 64 * 1024
+DRAIN_SECONDS: Final = 1.0
 MAX_CONNECTIONS: Final = 64
 MAX_SESSIONS: Final = 20
 SESSION_IDLE_SECONDS: Final = 30 * 60
@@ -58,8 +62,9 @@ RemoteNow = Callable[[], Remote | None]
 @dataclass(frozen=True)
 class Address:
     """Where the server answers, fixed when it starts. Changing remote.public_url
-    or remote.port needs a restart; the token checks use the current settings, so
-    a token for a new address is refused until then rather than accepted here."""
+    or remote.port needs a restart. Until then the Host check refuses requests
+    for the new address, and the token checks, which use the current settings,
+    refuse tokens for the old one."""
 
     public_url: str
     port: int
@@ -127,12 +132,12 @@ class HostCheck:
             return
         hosts = _header(scope, b"host")
         if len(hosts) != 1 or hosts[0].decode("latin-1") not in self.address.allowed_hosts:
-            _log.info("Refused a request for another host name")
+            logs.repeats.info(_log, "Refused a request for another host name")
             await _plain(send, 421, "Wrong host name")
             return
         origins = _header(scope, b"origin")
         if origins and (len(origins) != 1 or origins[0].decode("latin-1") != self.address.origin):
-            _log.info("Refused a request from another web origin")
+            logs.repeats.info(_log, "Refused a request from another web origin")
             await _plain(send, 403, "Cross-origin requests aren't allowed")
             return
         await self.app(scope, receive, send)
@@ -168,7 +173,7 @@ class BodyDeadline:
                     if not message.get("more_body", False):
                         break
         except TimeoutError:
-            _log.info("A request body took longer than %s seconds; dropped", seconds)
+            logs.repeats.info(_log, f"A request body took longer than {seconds:g} seconds; dropped")
             await _plain(send, 408, "Request took too long", [(b"connection", b"close")])
             return
         sent = False
@@ -245,10 +250,16 @@ class Streams:
     whose subject is no longer allowed, or all of them when remote access is
     off; the server runs it every few seconds. Without this, an open event
     stream would outlive the caller's access, holding a connection and a session.
+
+    `sweep` also ends requests whose token has expired by the wall clock. The
+    event loop's clock stops while the Mac sleeps, so the deadline alone would
+    let a stream outlive its token by the time spent asleep.
     """
 
     remote: RemoteNow
-    _open: dict[anyio.CancelScope, str] = field(default_factory=dict)
+    clock: Callable[[], float] = time.time
+    # Each open request: its caller, and when its token expires (wall clock).
+    _open: dict[anyio.CancelScope, tuple[str, float]] = field(default_factory=dict)
 
     def wrap(self, app: ASGIApp) -> ASGIApp:
         async def tracked(scope: Scope, receive: Receive, send: Send) -> None:
@@ -259,9 +270,10 @@ class Streams:
                 # The bearer middleware lets nothing through without a subject.
                 await _plain(send, 401, "Unauthorized")
                 return
-            left = math.inf if not isinstance(expires, int) else max(0.0, expires - time.time())
+            ends = math.inf if not isinstance(expires, int) else float(expires)
+            left = max(0.0, ends - self.clock())
             with anyio.CancelScope(deadline=anyio.current_time() + left) as cancel:
-                self._open[cancel] = subject
+                self._open[cancel] = (subject, ends)
                 try:
                     await app(scope, receive, send)
                 finally:
@@ -269,15 +281,21 @@ class Streams:
 
         return tracked
 
-    def sweep(self) -> int:
-        """End the requests of callers who no longer have access. Returns how many."""
+    def allowed(self) -> frozenset[str]:
+        """The subjects that have access now; none when remote access is off."""
         remote = self.remote()
-        allowed: frozenset[str] = frozenset()
-        if remote is not None and remote.enabled and not remote.missing_for_start:
-            allowed = frozenset(remote.allowed_subjects)
+        if remote is None or not remote.enabled or remote.missing_for_start:
+            return frozenset()
+        return frozenset(remote.allowed_subjects)
+
+    def sweep(self) -> int:
+        """End the requests of callers who no longer have access, or whose token
+        has expired. Returns how many."""
+        allowed = self.allowed()
+        now = self.clock()
         ended = 0
-        for cancel, subject in list(self._open.items()):
-            if subject not in allowed:
+        for cancel, (subject, ends) in list(self._open.items()):
+            if subject not in allowed or now >= ends:
                 cancel.cancel()
                 ended += 1
         return ended
@@ -327,6 +345,20 @@ class Routes:
             await _plain(send, 404, "Not found")
 
 
+async def _drain(receive: Receive) -> None:
+    """Read and drop what is left of a request body, up to DRAIN_BYTES and
+    DRAIN_SECONDS."""
+    read = 0
+    with anyio.move_on_after(DRAIN_SECONDS):
+        while read <= DRAIN_BYTES:
+            message = await receive()
+            if message["type"] != "http.request":
+                return
+            read += len(message.get("body", b""))
+            if not message.get("more_body", False):
+                return
+
+
 @dataclass(frozen=True)
 class CloseOnRefusal:
     """Every error response closes its connection.
@@ -334,6 +366,11 @@ class CloseOnRefusal:
     Otherwise a refused client keeps its connection, and its place in the
     connection limit, for the keep-alive time, so cheap refused requests could
     keep the real agent out.
+
+    The rest of the request body is read first (a little, briefly): closing a
+    connection with unread data makes the kernel send a reset, which can
+    reach the client before the response and lose it. A 401 that is lost
+    leaves the client without the address of the protected resource metadata.
     """
 
     app: ASGIApp
@@ -342,14 +379,26 @@ class CloseOnRefusal:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        # A GET has no body, and on an event stream receive waits for the
+        # client to leave.
+        done = scope.get("method") == "GET"
+
+        async def watched() -> Message:
+            nonlocal done
+            message = await receive()
+            if message["type"] != "http.request" or not message.get("more_body", False):
+                done = True
+            return message
 
         async def closing(message: Message) -> None:
             if message["type"] == "http.response.start" and message["status"] >= 400:  # noqa: PLR2004
+                if not done:
+                    await _drain(watched)
                 headers = [h for h in message.get("headers", []) if h[0].lower() != b"connection"]
                 message = {**message, "headers": [*headers, (b"connection", b"close")]}
             await send(message)
 
-        await self.app(scope, receive, closing)
+        await self.app(scope, watched, closing)
 
 
 @dataclass(frozen=True)

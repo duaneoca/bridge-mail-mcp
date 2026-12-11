@@ -24,11 +24,24 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Changed
 
 - The activity log moves to format 3: each remote server's heartbeat row gains the number of requests it refused for authentication and the time of the newest. Nothing about a refused token is stored. A 0.3.0 server upgrades a 0.1.0 or 0.2.0 `activity.db` in place and keeps its entries; after that, a 0.2.0 server or app can't use it, so update both together. The app reads formats 1 to 3. See [the activity log was made by a newer version](docs/troubleshooting.md#the-activity-log-was-made-by-a-newer-version-of-bridge-mail-mcp).
+- Tighter remote access, from the independent security review before 0.3.0:
+  - Remote tokens must say when they were issued and can't be issued for more than 24 hours (new reason `too_long_lived` in [refused a remote request](docs/troubleshooting.md#refused-a-remote-request)).
+  - A token's mail permissions are the ones every permission claim in it agrees on, so an agent that asked Auth0 for only `mail:read` gets only that.
+  - A caller who loses access has its sessions closed as well as its requests, and an open request ends when its token expires even if the Mac slept.
+  - New connections must send a request within 3 seconds.
+  - Refused requests write at most one line a minute of each kind to `server.log`, with a count, so a flood can't push everything else out.
+  - The guide has a new section, [if a token leaks](docs/remote.md#if-a-token-leaks).
 - `settings.json` can now be format 2. A file with a `remote` section must say `"schema_version": 2`; files without one stay at 1, so 0.2.0 tools keep reading them. A 0.2.0 server or app refuses a format 2 file, so update both before adding remote settings. The menu bar app keeps the `remote` section when it saves other changes.
 
 ### Fixed
 
-- The app's Remote tab offers **Stop the remote server** whenever remote access is off but a remote server is still running, and warns when the remote server uses a different data folder from the app, which its switch can't control. A failed stop no longer hides a server that is still running.
+- The remote commands, from the security review before 0.3.0:
+  - Every command now refuses to run with `sudo`, not only the `remote` ones, because a root-owned settings file would stop the app from pausing.
+  - Settings writers give up after waiting 5 seconds for another writer ([troubleshooting](docs/troubleshooting.md#another-program-is-changing-the-settings-and-didnt-finish-within-5-seconds)).
+  - `remote unregister` turns remote access off first, a failed `remote start` unloads whatever launchd loaded, and `remote stop` tries to stop the server even when launchctl can't report its state.
+  - `remote status` reports a program listening on the remote port while the service is stopped, and reads the service file safely.
+  - The service runs Python with `-I`. Run `uv run bridge-mail-mcp remote register` again after updating to get it.
+  - `register` refuses a Python that can't load bridge-mail-mcp in isolated mode, and warns when other users could change what it runs. `remote start` refuses, and `remote stop` says the server comes back at login, when the service uses a different data folder from the command.
 
 - A tool call can no longer wait forever on a Bridge that keeps its connection open but stops answering. Every call now stops after 2 minutes with "Bridge didn't finish answering within 2 minutes" ([troubleshooting](docs/troubleshooting.md#bridge-didnt-finish-answering-within-2-minutes)). Before, the 60-second read limit restarted each time Bridge sent anything, and a call could wait for good, local and remote alike.
 

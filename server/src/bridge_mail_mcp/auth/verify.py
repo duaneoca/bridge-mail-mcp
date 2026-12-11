@@ -9,6 +9,7 @@ its claims are never logged.
 """
 
 import logging
+import math
 import re
 import time
 from collections.abc import Callable, Iterable
@@ -20,6 +21,7 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from mcp.server.auth.provider import AccessToken
 
+from bridge_mail_mcp import logs
 from bridge_mail_mcp.auth.fetch import new_client
 from bridge_mail_mcp.auth.keys import ProviderKeys, ProviderUnavailableError, SigningKey
 from bridge_mail_mcp.settings import Remote
@@ -30,15 +32,20 @@ MAX_TOKEN_BYTES: Final = 8 * 1024
 LEEWAY_SECONDS: Final = 60
 MIN_RSA_BITS: Final = 2048
 ALGORITHMS: Final = ("RS256", "PS256", "ES256", "EdDSA")
-REQUIRED_CLAIMS: Final = ("iss", "aud", "exp", "sub")
+REQUIRED_CLAIMS: Final = ("iss", "aud", "exp", "iat", "sub")
 # Headers that change how a token is read, or point at keys of the sender's
 # choosing. Keys only ever come from the provider's key set.
 REFUSED_HEADERS: Final = frozenset({"crit", "b64", "jku", "jwk", "x5u", "x5c"})
 MAX_SCOPES: Final = 64
 MAX_SCOPE_LENGTH: Final = 128
 MAX_CLIENT_ID: Final = 255
-# Auth0 allows access tokens to last at most 30 days; nothing longer is accepted.
-MAX_LIFETIME_SECONDS: Final = 30 * 24 * 3600
+# The most a token may be issued for (exp - iat), and the most it may have
+# left. A stolen token can't be withdrawn here, so it must run out soon.
+# Auth0's default is 24 hours; the guide sets one hour.
+MAX_LIFETIME_SECONDS: Final = 24 * 3600
+# Scopes this server knows. A `scope` claim that names none of them says
+# nothing about mail, like "openid profile", and isn't used to narrow.
+MAIL_SCOPES: Final = frozenset({"mail:read", "mail:organize"})
 _COMPACT_JWT: Final = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
 
 Reason = Literal[
@@ -57,6 +64,7 @@ Reason = Literal[
     "wrong_audience",
     "missing_claim",
     "invalid_claim",
+    "too_long_lived",
     "subject_not_allowed",
     "internal_error",
 ]
@@ -99,20 +107,37 @@ def _scope_names(values: Iterable[Any]) -> set[str]:
 
 
 def scopes_of(claims: dict[str, Any]) -> frozenset[str]:
-    """Scopes from `scope` (space-separated), and `scp` or `permissions` (lists or strings).
+    """Mail scopes the token grants: those every claim present agrees on.
 
-    Exact names only; anything that isn't a short printable string is ignored.
+    The claims are `scope` (space-separated), `scp` and `permissions` (lists or
+    strings). Providers put different things in each: with Auth0's RBAC,
+    `permissions` holds everything the user may have (empty: nothing), and
+    `scope` what the client asked for this time. A scope must be in each claim
+    present, so a client that asked only for mail:read gets only mail:read, and
+    a user granted nothing gets nothing. One exception: a `scope` naming no mail
+    scope (`"openid offline_access"`) is about sign-in, not mail, and is left
+    out, so a client that asks only for sign-in still gets the user's
+    `permissions`. Exact names only; anything that isn't a short printable
+    string is ignored.
     """
-    found: set[str] = set()
+    granted: frozenset[str] | None = None
+    every: set[str] = set()
     for name in ("scope", "scp", "permissions"):
         value = claims.get(name)
         if isinstance(value, str):
-            found |= _scope_names(value.split(" "))
+            names = _scope_names(value.split(" "))
         elif isinstance(value, list):
-            found |= _scope_names(value)
-    if len(found) > MAX_SCOPES:
+            names = _scope_names(value)
+        else:
+            continue
+        every |= names
+        mail = frozenset(names) & MAIL_SCOPES
+        if name == "scope" and not mail:
+            continue
+        granted = mail if granted is None else granted & mail
+    if len(every) > MAX_SCOPES:
         raise Rejected("invalid_claim")
-    return frozenset(found)
+    return granted or frozenset()
 
 
 def _decode(token: str, algorithm: str, key: SigningKey, remote: Remote) -> dict[str, Any]:
@@ -143,6 +168,23 @@ def _decode(token: str, algorithm: str, key: SigningKey, remote: Remote) -> dict
     except jwt.InvalidTokenError:
         raise Rejected("invalid_claim") from None
     return claims
+
+
+def _seconds(value: Any) -> float:
+    """A NumericDate. PyJWT has checked it's a number; it may have a fraction.
+
+    Python's JSON reader accepts NaN and Infinity, which every comparison
+    would let through, so only finite numbers count.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise Rejected("invalid_claim")
+    try:
+        seconds = float(value)  # an int past 1e308 overflows
+    except OverflowError:
+        raise Rejected("invalid_claim") from None
+    if not math.isfinite(seconds):
+        raise Rejected("invalid_claim")
+    return seconds
 
 
 def _header(token: str) -> tuple[str, str]:
@@ -186,17 +228,15 @@ async def check_token(
     if not _key_fits(algorithm, key):
         raise Rejected("key_mismatch")
     claims = _decode(token, algorithm, key, remote)
-    subject, expires = claims.get("sub"), claims.get("exp")
-    # PyJWT has checked exp is a number; a NumericDate may have a fraction.
+    subject = claims.get("sub")
+    if not isinstance(subject, str) or not subject:
+        raise Rejected("invalid_claim")
+    expires, issued = _seconds(claims.get("exp")), _seconds(claims.get("iat"))
     if (
-        not isinstance(subject, str)
-        or not subject
-        or isinstance(expires, bool)
-        or not isinstance(expires, int | float)
+        expires - issued > MAX_LIFETIME_SECONDS + LEEWAY_SECONDS
+        or expires > time.time() + MAX_LIFETIME_SECONDS + LEEWAY_SECONDS
     ):
-        raise Rejected("invalid_claim")
-    if expires > time.time() + MAX_LIFETIME_SECONDS:
-        raise Rejected("invalid_claim")
+        raise Rejected("too_long_lived")
     if subject not in remote.allowed_subjects:
         raise Rejected("subject_not_allowed")
     client_id = next(
@@ -262,7 +302,7 @@ class RemoteTokenVerifier:
         )
 
     def _refused(self, reason: Reason) -> None:
-        _log.info("Refused a remote request: %s", reason)
+        logs.repeats.info(_log, f"Refused a remote request: {reason}")
         if self.on_rejected is None:
             return
         try:

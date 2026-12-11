@@ -16,8 +16,10 @@ import os
 import plistlib
 import re
 import socket
+import stat
 import subprocess
 import sys
+import sysconfig
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -34,7 +36,11 @@ UNLOAD_POLL_SECONDS: Final = 0.1
 THROTTLE_SECONDS: Final = 30
 STDERR_FILE_NAME: Final = "remote-stderr.log"
 LISTEN_HOST: Final = "127.0.0.1"
-SERVE_ARGUMENTS: Final = ("-m", "bridge_mail_mcp", "serve", "--http", "--service")
+# -I: ignore PYTHON* variables and the user's site folder, and don't put the
+# working folder (`/` under launchd) first on the import path.
+SERVE_ARGUMENTS: Final = ("-I", "-m", "bridge_mail_mcp", "serve", "--http", "--service")
+# The plist is a few hundred bytes; a bigger one isn't ours.
+MAX_PLIST_BYTES: Final = 64 * 1024
 
 # Exit status 113 from launchctl means "not loaded" for print and bootout.
 _NOT_LOADED: Final = frozenset({3, 113})
@@ -81,7 +87,7 @@ def run_launchctl(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
 def program() -> list[str]:
     """This install's Python, by absolute path, running the remote server."""
     python = sys.executable
-    if not python or not os.path.isabs(python) or any(c in python for c in "\n\r\0"):
+    if not python or not os.path.isabs(python) or not python.isprintable():
         raise ServiceError(
             "bridge-mail-mcp couldn't find the absolute path of its own Python, "
             "so the remote server wasn't registered."
@@ -110,28 +116,110 @@ def plist_document() -> dict[str, object]:
     return document
 
 
-def registered_data_dir() -> str | None:
-    """The data folder the plist sets, or None if it uses the default."""
+def _registered() -> dict[str, object] | None:
+    """The plist's contents, or None if it's missing, too big, or unreadable.
+
+    It's read as untrusted: anyone who can write as the user can change it.
+    """
     try:
         with plist_path().open("rb") as stream:
-            document = plistlib.load(stream)
-    except (OSError, plistlib.InvalidFileException, ValueError):
+            data = stream.read(MAX_PLIST_BYTES + 1)
+        if len(data) > MAX_PLIST_BYTES:
+            return None
+        document = plistlib.loads(data)
+    except Exception:  # noqa: BLE001 - expat, recursion, and value errors all mean unreadable
         return None
-    environment = document.get("EnvironmentVariables") if isinstance(document, dict) else None
+    return document if isinstance(document, dict) else None
+
+
+def registered_data_dir() -> str | None:
+    """The data folder the plist sets, or None if it uses the default."""
+    document = _registered()
+    environment = document.get("EnvironmentVariables") if document is not None else None
     value = environment.get(paths.HOME_ENV_VAR) if isinstance(environment, dict) else None
     return value if isinstance(value, str) else None
 
 
 def refuse_root() -> None:
-    """launchd agents belong to the logged-in user; under sudo they'd be root's."""
+    """Every file bridge-mail-mcp writes belongs to the logged-in user. Under
+    sudo they'd become root's, and the app and later commands couldn't change
+    them, including to pause or turn remote access off."""
     if os.geteuid() == 0:
+        raise ServiceError("Don't run bridge-mail-mcp with sudo. Run it as yourself, without sudo.")
+
+
+def writable_by_others(path: Path) -> Path | None:
+    """The first folder holding `path`, or `path` itself, that another user
+    could change: owned by someone other than root or the user, or writable
+    by its group or everyone without the sticky bit, which would let them swap
+    in other code. ACLs aren't checked. None if there is none."""
+    for folder in (path, *path.parents):
+        try:
+            info = folder.stat()
+        except OSError:
+            continue
+        mode, owner = info.st_mode, info.st_uid
+        if mode & (stat.S_IWGRP | stat.S_IWOTH) and not mode & stat.S_ISVTX:
+            return folder
+        if owner not in (0, os.getuid()):
+            return folder
+    return None
+
+
+def install_warning() -> str | None:
+    """A warning if other users could change what the remote server runs."""
+    # The venv's bin folder, the Python it links to, its standard library,
+    # and this package.
+    places = (
+        Path(sys.executable).parent,
+        Path(sys.executable).resolve().parent,
+        Path(os.__file__).resolve().parent,
+        Path(sysconfig.get_paths()["purelib"]),  # holds an editable install's .pth
+        Path(__file__).resolve().parent,
+    )
+    for place in places:
+        found = writable_by_others(place)
+        if found is not None:
+            return (
+                f"Warning: other users of this Mac can change {found}, which holds what the "
+                "remote server runs, so they could change what it does with your mail. "
+                "Install bridge-mail-mcp in your own home folder."
+            )
+    return None
+
+
+def check_program(run: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run) -> None:
+    """Refuse to register a command that can't even import bridge-mail-mcp.
+
+    `-I` drops PYTHONPATH and the user's site folder, so an install that
+    relies on either would register fine and then fail at every login.
+    """
+    python = program()[0]
+    try:
+        result = run(
+            [python, "-I", "-c", "import bridge_mail_mcp"],
+            cwd="/",
+            capture_output=True,
+            timeout=LAUNCHCTL_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
         raise ServiceError(
-            "Don't run the remote commands with sudo. Run them as yourself, without sudo."
+            f"bridge-mail-mcp couldn't check that its Python runs ({type(exc).__name__}), "
+            "so the remote server wasn't registered."
+        ) from exc
+    if result.returncode != 0:
+        raise ServiceError(
+            "Its Python can't load bridge-mail-mcp without PYTHONPATH or the user's site "
+            "folder, which the remote server doesn't use, so it wasn't registered. "
+            "Install it with uv as docs/install.md describes, then run this again."
         )
 
 
-def register() -> Path:
-    """Write the plist, replacing any earlier one. Doesn't load it."""
+def register(run: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run) -> Path:
+    """Check the command runs, then write the plist, replacing any earlier one.
+    Doesn't load it."""
+    check_program(run)
     try:
         return _write_plist()
     except OSError as exc:
@@ -166,12 +254,8 @@ def _write_plist() -> Path:
 
 def registered_program() -> list[str] | None:
     """The command the plist runs, or None if there is no readable plist."""
-    try:
-        with plist_path().open("rb") as stream:
-            document = plistlib.load(stream)
-    except (OSError, plistlib.InvalidFileException, ValueError):
-        return None
-    arguments = document.get("ProgramArguments") if isinstance(document, dict) else None
+    document = _registered()
+    arguments = document.get("ProgramArguments") if document is not None else None
     if not isinstance(arguments, list) or not arguments:
         return None
     if not all(isinstance(a, str) for a in arguments):
@@ -232,10 +316,14 @@ def load(run: Runner = run_launchctl, sleep: Callable[[float], None] = time.slee
 def unload(run: Runner = run_launchctl, sleep: Callable[[float], None] = time.sleep) -> bool:
     """Stop the server and unload the agent. False if it wasn't loaded.
 
-    Waits until launchd has let it go, so a `load` right after works.
+    Waits until launchd has let it go, so a `load` right after works. If
+    launchctl can't say whether it's loaded, bootout is tried anyway.
     """
-    if loaded(run) is None:
-        return False
+    try:
+        if loaded(run) is None:
+            return False
+    except ServiceError:
+        pass  # can't tell; stopping is what matters
     result = run(["bootout", target()])
     if result.returncode not in {0, *_NOT_LOADED}:
         raise ServiceError(_failed("bootout", result))
@@ -247,9 +335,17 @@ def unload(run: Runner = run_launchctl, sleep: Callable[[float], None] = time.sl
 
 
 def unregister(run: Runner = run_launchctl) -> bool:
-    """Unload the agent and remove its plist. False if there was nothing to remove."""
-    unloaded = unload(run)
+    """Unload the agent and remove its plist. False if there was nothing to remove.
+
+    The plist goes even if unloading fails, so it can't come back at the next
+    login; the unload error is raised after.
+    """
     path = plist_path()
+    try:
+        unloaded = unload(run)
+    except ServiceError:
+        path.unlink(missing_ok=True)
+        raise
     if not path.exists():
         return unloaded
     try:
@@ -274,5 +370,10 @@ def listening(port: int, timeout: float = 1.0) -> bool:
 def _failed(action: str, result: subprocess.CompletedProcess[str]) -> str:
     # launchctl's own words, first line only; they name the service, not secrets.
     said = (result.stderr or result.stdout).strip().splitlines()
-    reason = said[0][:200] if said else f"exit status {result.returncode}"
+    first = said[0][:200] if said else ""
+    reason = (
+        "".join(c if c.isprintable() else "?" for c in first)
+        if first
+        else f"exit status {result.returncode}"
+    )
     return f"launchctl {action} failed: {reason}"

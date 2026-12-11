@@ -265,6 +265,12 @@ ls -ld ~/Library/Application\ Support/BridgeMailMCP
 
 The first column should start with `drwx` and the owner should be you. Then run the command again.
 
+### Another program is changing the settings and didn't finish within 5 seconds
+
+Only one program changes `settings.json` at a time. Another one, usually the menu bar app or a second Terminal window, held it for more than 5 seconds, so nothing was changed. Quit the menu bar app and run the command again. If it keeps happening, a stuck process is holding it: restart the Mac.
+
+If you were turning remote access off, `remote stop` still stops the remote server after this message, so remote calls stop either way.
+
 ### Couldn't change the settings file
 
 The same as above, but bridge-mail-mcp couldn't even open the settings folder to make the change. Check the folder with the command above.
@@ -316,6 +322,12 @@ The assistant tried a tool that your profile doesn't allow. That's working as de
 ### Too many calls from this caller are running or waiting
 
 One caller had 16 calls running or waiting at once, so the next was refused at once (reason `too_many_calls`). Usually an agent sent many calls in a burst, or dropped its connection and tried again while the earlier calls still waited. It clears as the earlier calls finish. If it happens often from a remote caller you don't expect to be that busy, its token may be in the wrong hands: remove the subject with `uv run bridge-mail-mcp settings remote disallow-subject 'SUBJECT'`.
+
+### This remote caller made too many calls in a short time
+
+A remote caller made more than 60 calls in a burst, or kept on at more than 60 a minute, so the next call was refused at once (reason `calls_too_fast`). It clears by itself: the caller gets one call back each second. Only the first refused call in each minute appears in the activity log; `server.log` has a line with the count of the rest. Local AI apps on this Mac have no such limit.
+
+An agent working through a big mailbox can hit this; it slows down rather than fails. If a remote caller you don't expect to be that busy hits it, its token may be in the wrong hands. See [stolen tokens](threat-model.md#stolen-tokens).
 
 ### This tool isn't allowed for remote callers
 
@@ -697,9 +709,25 @@ bridge-mail-mcp couldn't write its service file in `~/Library/LaunchAgents`, or 
 
 `remote start`, or the app's **Remote access** switch, turned remote access on, then macOS refused to start the server. The line above it says why; see [launchctl bootstrap failed](#launchctl-bootstrap-failed-or-bootout-print). Fix that, then run `uv run bridge-mail-mcp remote start` again, or switch it on again in the app. Remote access is put back the way it was, and the message says which: **Remote access was left off**, or **Remote access was already on and stays on**.
 
-### Don't run the remote commands with sudo
+### Don't run bridge-mail-mcp with sudo
 
-The remote server runs as you, in your login session. Run the command again without `sudo`. If an earlier `sudo` run left files you can't change, fix them with `sudo chown -R "$USER" ~/Library/LaunchAgents ~/Library/Application\ Support/BridgeMailMCP`.
+Every file bridge-mail-mcp writes belongs to you. Under `sudo` they would become root's, and then the menu bar app and later commands couldn't change them, not even to pause or to turn remote access off. Run the command again without `sudo`. If an earlier `sudo` run left files you can't change, fix them with `sudo chown -R "$USER" ~/Library/LaunchAgents ~/Library/Application\ Support/BridgeMailMCP`.
+
+### Remote status says the server is stopped, but something is listening
+
+`remote status` found no remote server run by macOS, but a program accepts connections on the remote port. It may be another program using that port, or a remote server you started by hand with `serve --http`. The line gives a command that names the program. If it's bridge-mail-mcp, stop it with Control-C in its Terminal window, or quit it by its process ID. If it's another program, choose another port with `uv run bridge-mail-mcp settings remote port 8766` and tell your tunnel to use it.
+
+### The remote server uses a different data folder
+
+`remote register` was run with `BRIDGE_MAIL_MCP_HOME` set, so the remote server reads its settings from that folder instead of the usual one. The menu bar app always uses the usual folder, so its **Remote access** switch can't turn this server off. From a Terminal whose folder doesn't match, `remote start` refuses and changes nothing, and `remote stop` stops the server but says it will start again at the next login, because it couldn't turn remote access off in the service's own settings. Unless you set that variable on purpose, run `uv run bridge-mail-mcp remote stop` from a Terminal where it is set, then run `unset BRIDGE_MAIL_MCP_HOME` and `uv run bridge-mail-mcp remote register` again.
+
+### Its Python can't load bridge-mail-mcp without PYTHONPATH or the user's site folder
+
+The remote server runs Python in isolated mode, which ignores `PYTHONPATH` and packages installed with `pip install --user`. This install depends on one of those, so it would fail at every login, and `remote register` refused. Install bridge-mail-mcp with `uv` as [the install guide](install.md) describes, then run `uv run bridge-mail-mcp remote register` from that folder.
+
+### Other users of this Mac can change the folder that holds bridge-mail-mcp
+
+`remote register` or `remote status` found that a folder holding bridge-mail-mcp, or the Python it runs, can be changed by other users of this Mac, or belongs to one. They could change what the remote server does with your mail. Move the bridge-mail-mcp folder into your home folder, for example `~/bridge-mail-mcp`, and run `uv run bridge-mail-mcp remote register` again from there.
 
 ### The remote server didn't stop within 10 seconds
 
@@ -795,7 +823,8 @@ The line ends with a reason. Find it here:
 | `unknown_key` | The token was signed with a key your provider doesn't publish | If it happens once after a provider key change, it fixes itself within a minute. Otherwise the token didn't come from your provider |
 | `bad_signature` | The token's signature doesn't match | The token was changed or forged. Nothing to fix on your side |
 | `algorithm`, `header`, `key_mismatch` | The token uses a signing method bridge-mail-mcp doesn't accept | Use RS256 (Auth0's default for APIs). Don't use HS256 |
-| `missing_claim`, `invalid_claim` | The token lacks something bridge-mail-mcp needs, such as an audience or a subject, or lasts more than 30 days | For Auth0, make sure the agent asks for your API (step 2.3) |
+| `missing_claim`, `invalid_claim` | The token lacks something bridge-mail-mcp needs, such as an audience, a subject, or the time it was issued | For Auth0, make sure the agent asks for your API (step 2.3) |
+| `too_long_lived` | The token was issued for more than 24 hours | Lower the API's **Maximum Access Token Lifetime** in Auth0 to `3600` (step 2.3 in [remote access](remote.md#23-create-an-api-for-the-server)), then reconnect the agent so it gets a new token |
 | `malformed`, `too_large` | What was sent isn't a token bridge-mail-mcp can read | Usually a misbehaving client or someone probing your address. Nothing to fix on your side |
 | `internal_error` | Checking the token failed in a way bridge-mail-mcp didn't expect. The request was refused | Look for "Checking a remote token failed unexpectedly" just before it in `server.log`, and report it as a bug with that line |
 
