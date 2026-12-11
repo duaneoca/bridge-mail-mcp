@@ -374,7 +374,7 @@ class CallRate:
     clock: Callable[[], float] = time.monotonic
     _buckets: dict[tuple[str, str], tuple[float, float]] = field(default_factory=dict)
     _recorded: dict[tuple[str, str], float] = field(default_factory=dict)
-    _unrecorded: int = 0
+    _unrecorded: dict[tuple[str, str], int] = field(default_factory=dict)
 
     def take(self, who: tuple[str, str]) -> bool:
         """True if `who` may make a call now, which uses one up."""
@@ -393,14 +393,16 @@ class CallRate:
         now = self.clock()
         last = self._recorded.get(who)
         if last is not None and now - last < REFUSAL_ROW_SECONDS:
-            self._unrecorded += 1
+            self._unrecorded[who] = self._unrecorded.get(who, 0) + 1
             return False
-        if self._unrecorded:
+        held = self._unrecorded.pop(who, 0)
+        if held:
+            # No subject: server.log never names a caller.
             _log.info(
-                "Refused %d more remote calls for coming too fast, not each logged as a call",
-                self._unrecorded,
+                "Refused %d more calls from one remote caller for coming too fast, "
+                "not each logged as a call",
+                held,
             )
-            self._unrecorded = 0
         self._recorded[who] = now
         return True
 
@@ -482,6 +484,11 @@ class McpApp:
         # The caller is read here, on the request, before the worker thread.
         context = self.caller(ctx)
         if context is None:
+            # Can't happen behind the token check; limited anyway, so a bug
+            # there can't flood the log either.
+            nobody = ("http", "unknown")
+            if not self.rate.take(nobody) and not self.rate.record(nobody):
+                return result_for(Outcome(error=NO_CALLER.message))
             outcome = await anyio.to_thread.run_sync(self.guard.run, params.name, args, None)
             return result_for(outcome)
         who = (context.transport, context.caller)

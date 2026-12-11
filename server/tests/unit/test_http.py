@@ -1288,7 +1288,7 @@ def test_only_the_first_refusal_a_minute_is_written(caplog: pytest.LogCaptureFix
     clock.now += 60
     with caplog.at_level("INFO"):
         assert rate.record(who)
-    assert "Refused 500 more remote calls" in caplog.text
+    assert "Refused 500 more calls from one remote caller" in caplog.text
 
 
 @pytest.mark.anyio
@@ -1351,4 +1351,30 @@ async def test_local_calls_have_no_rate_limit(
     params = types.CallToolRequestParams(name="list_folders", arguments={})
     results = [await app.call_tool(None, params) for _ in range(5)]  # type: ignore[arg-type]
     assert not any(r.is_error for r in results)
+    log.close()
+
+
+@pytest.mark.anyio
+async def test_calls_without_a_caller_are_rate_limited_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    save(tmp_path / "settings.json", settings_with())
+    log = ActivityLog(tmp_path / "activity.db")
+    log.open()
+    guard = server.Guard(
+        SettingsStore(tmp_path / "settings.json"),
+        log,
+        tmp_path / "cert.pem",
+        opener=no_mailbox,
+        context=None,
+    )
+    app = server.McpApp(guard, rate=server.CallRate(burst=3, clock=Ticks()))
+    monkeypatch.setattr(app, "caller", lambda _ctx: None)
+    monkeypatch.setattr(app, "_remember", lambda _ctx: None)
+    params = types.CallToolRequestParams(name="list_folders", arguments={})
+    results = [await app.call_tool(None, params) for _ in range(40)]  # type: ignore[arg-type]
+    assert all(r.is_error for r in results)
+    with closing(sqlite3.connect(tmp_path / "activity.db")) as connection:
+        (count,) = connection.execute("SELECT COUNT(*) FROM calls").fetchone()
+    assert count == 4  # three within the burst, then one a minute
     log.close()
