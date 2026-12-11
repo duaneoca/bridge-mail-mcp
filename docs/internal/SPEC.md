@@ -1,6 +1,6 @@
 # bridge-mail-mcp specification
 
-Status: milestones 1 and 2 built and released as 0.1.0 and 0.2.0; milestone 3 in progress. Lives at `docs/internal/SPEC.md` in the repo.
+Status: milestones 1 to 3 built and released as 0.1.0, 0.2.0, and 0.3.0. Lives at `docs/internal/SPEC.md` in the repo.
 
 ## 1. Purpose
 
