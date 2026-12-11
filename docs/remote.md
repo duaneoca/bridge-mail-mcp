@@ -294,6 +294,8 @@ Each refused call says which limit stopped it: your profile, or the remote limit
 
 No remote caller can send or delete mail, move mail to Trash or Spam, or change settings. Those tools don't exist.
 
+The remote limit applies only to the remote connection. If the same AI app also runs bridge-mail-mcp on this Mac, it can use that local connection instead, under your local profile. In testing, Claude Desktop with both was refused a draft by the remote connector and then created it through the local one. To hold an app to the remote limit, don't also give it the local server, or set your local profile to `read_only`.
+
 To stop all remote access at once, switch off **Remote access** in the app, or run `uv run bridge-mail-mcp settings remote off`. Calls are refused from that moment, even if the server is still running. `uv run bridge-mail-mcp pause` stops local and remote access together.
 
 ## Agents that register themselves
