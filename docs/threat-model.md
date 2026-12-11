@@ -83,7 +83,7 @@ Everything is in `~/Library/Application Support/BridgeMailMCP`, readable only by
 
 - `settings.json`: your profile and options. No password.
 - `bridge-cert.pem`: the Bridge certificate you trusted.
-- `activity.db`: a heartbeat from each running server (its settings state, whether Bridge answers, whether Bridge's certificate matched the last time it connected, and for the remote server, how many requests it refused for authentication), and one row per tool call, with how the call arrived (on this Mac, or remote with the caller's subject from its token), the tool, whether it was allowed and the refusal code if not, the folder, how many messages, a count-only summary, and how long it took. No message text, no addresses, and no subjects unless you turn them on. Rows older than 30 days are removed, and at most 100,000 calls are kept.
+- `activity.db`: a heartbeat from each running server (its settings state, whether Bridge answers, whether Bridge's certificate matched the last time it connected, and for the remote server, how many requests it refused for authentication), and one row per tool call, with how the call arrived (on this Mac, or remote with the caller's subject from its token), the tool, whether it was allowed and the refusal code if not, the folder, how many messages, a count-only summary, and how long it took. No message text, no addresses, and no subjects unless you turn them on. Rows older than 30 days are removed, and at most 100,000 calls are kept, removing refused calls and calls that touch no mail before the ones that read or change mail, so a flood of cheap calls can't hide what was read.
 - Lock files, and backups of a settings file or activity log that was damaged.
 - `logs/server.log`: diagnostic messages. No passwords, tokens, or message text. Error details can include folder names or other text from Bridge, so check it before you share it. With remote access, refused requests are logged with a fixed reason only, never the token or the caller's address.
 - `logs/remote-stderr.log`: anything the remote server writes to standard error, normally nothing.
@@ -141,6 +141,7 @@ A token is a password for its lifetime. Someone who copies one, from the agent's
 - bridge-mail-mcp can't tell a stolen token from the agent's own: both carry your user ID. Switching off **Remote access** stops both at once. Removing the subject does too, but adding it back lets the stolen token in again until it expires. The agent's refresh token, if it was taken too, can get new tokens until you remove the agent's application at your provider. [If a token leaks](remote.md#if-a-token-leaks) gives the steps.
 - If your provider stops publishing a signing key, bridge-mail-mcp keeps trusting it for up to an hour, or up to 4 hours while it can't reach the provider. Switch off **Remote access** if you need it to stop sooner.
 - Tokens are never written to `activity.db` or the logs.
+- Each remote caller can make at most 60 calls a minute after a first burst of 60, which slows down a stolen token and keeps a flood of calls from filling the activity log. The limit counts calls, not messages: one search can still return many.
 
 ### Your AI agent's provider
 

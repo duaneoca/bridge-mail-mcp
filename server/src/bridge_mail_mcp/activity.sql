@@ -13,7 +13,9 @@
 -- missing columns the same way. The app reads formats 1 to 3.
 
 -- One row per tool call. The row is written before the tool runs and
--- completed afterwards, so nothing happens that isn't logged.
+-- completed afterwards, so nothing happens that isn't logged. One exception:
+-- of the calls a remote caller makes too fast (calls_too_fast), only the
+-- first each minute gets a row; server.log counts the rest. None of them ran.
 CREATE TABLE IF NOT EXISTS calls (
     id INTEGER PRIMARY KEY,
     started_at TEXT NOT NULL,

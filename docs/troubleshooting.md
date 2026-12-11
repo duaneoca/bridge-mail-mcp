@@ -317,6 +317,12 @@ The assistant tried a tool that your profile doesn't allow. That's working as de
 
 One caller had 16 calls running or waiting at once, so the next was refused at once (reason `too_many_calls`). Usually an agent sent many calls in a burst, or dropped its connection and tried again while the earlier calls still waited. It clears as the earlier calls finish. If it happens often from a remote caller you don't expect to be that busy, its token may be in the wrong hands: remove the subject with `uv run bridge-mail-mcp settings remote disallow-subject 'SUBJECT'`.
 
+### This remote caller made too many calls in a short time
+
+A remote caller made more than 60 calls in a burst, or kept on at more than 60 a minute, so the next call was refused at once (reason `calls_too_fast`). It clears by itself: the caller gets one call back each second. Only the first refused call in each minute appears in the activity log; `server.log` has a line with the count of the rest. Local AI apps on this Mac have no such limit.
+
+An agent working through a big mailbox can hit this; it slows down rather than fails. If a remote caller you don't expect to be that busy hits it, its token may be in the wrong hands. See [stolen tokens](threat-model.md#stolen-tokens).
+
 ### This tool isn't allowed for remote callers
 
 A remote caller tried a tool that your profile allows but the remote limits don't. Remote callers can do at most what `remote.max_profile` allows, and only what their token's permissions grant. That's working as designed. To allow organize tools remotely, both:
