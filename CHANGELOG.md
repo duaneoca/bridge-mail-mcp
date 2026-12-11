@@ -35,9 +35,13 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Fixed
 
-- The remote server could lose a `401` (or other refusal) when the request body arrived after the headers: the connection was reset before the client read the answer. It now reads the rest of a small body first.
-
-- A remote caller can no longer flood the activity log. Each one may make 60 calls at once and then 60 a minute; past that, calls are refused as `calls_too_fast`, with one activity row a minute for them ([troubleshooting](docs/troubleshooting.md#this-remote-caller-made-too-many-calls-in-a-short-time)). When the log holds more than 100,000 calls, refused calls and calls that touch no mail are removed before the ones that read or change mail, so a flood can't push out the record of what a caller read. Local calls have no rate limit. Found by the security review before 0.3.0.
+- The remote commands, from the security review before 0.3.0:
+  - Every command now refuses to run with `sudo`, not only the `remote` ones, because a root-owned settings file would stop the app from pausing.
+  - Settings writers give up after waiting 5 seconds for another writer ([troubleshooting](docs/troubleshooting.md#another-program-is-changing-the-settings-and-didnt-finish-within-5-seconds)).
+  - `remote unregister` turns remote access off first, a failed `remote start` unloads whatever launchd loaded, and `remote stop` tries to stop the server even when launchctl can't report its state.
+  - `remote status` reports a program listening on the remote port while the service is stopped, and reads the service file safely.
+  - The service runs Python with `-I`. Run `uv run bridge-mail-mcp remote register` again after updating to get it.
+  - `register` refuses a Python that can't load bridge-mail-mcp in isolated mode, and warns when other users could change what it runs. `remote start` refuses, and `remote stop` says the server comes back at login, when the service uses a different data folder from the command.
 
 - A tool call can no longer wait forever on a Bridge that keeps its connection open but stops answering. Every call now stops after 2 minutes with "Bridge didn't finish answering within 2 minutes" ([troubleshooting](docs/troubleshooting.md#bridge-didnt-finish-answering-within-2-minutes)). Before, the 60-second read limit restarted each time Bridge sent anything, and a call could wait for good, local and remote alike.
 

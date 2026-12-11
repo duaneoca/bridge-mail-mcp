@@ -352,8 +352,9 @@ def test_status_notices_a_registered_program_that_is_gone(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write()
+    service.register()  # while it's still there
     monkeypatch.setattr(sys, "executable", str(home / "gone" / "python"))
-    service.register()
+    service.plist_path().write_bytes(plistlib.dumps({"ProgramArguments": service.program()}))
     assert "The registered program is gone" in command("status", FakeLaunchctl())
 
 
@@ -599,6 +600,7 @@ def test_under_launchd_it_doesnt_start_while_remote_is_off(
     from bridge_mail_mcp.http import serve  # noqa: PLC0415
 
     monkeypatch.setattr("bridge_mail_mcp.logs.setup_logging", lambda: None)
+    caplog.set_level("INFO", logger="bridge_mail_mcp")  # alone, nothing else set it up
     write()
     monkeypatch.setattr(serve, "bind", _no_bind)
     assert serve.main(service=True) == 0
@@ -628,3 +630,229 @@ def test_start_when_already_running_says_so(home: Path) -> None:
     write()
     service.register()
     assert "was already running" in command("start", FakeLaunchctl(loaded=True))
+
+
+# From the security review before 0.3.0.
+
+
+def test_the_server_runs_isolated_from_python_variables_and_the_working_folder() -> None:
+    assert service.SERVE_ARGUMENTS[0] == "-I"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"<?xml version='1.0'?><plist><dict><key>a</key>",  # malformed XML
+        b"<plist>" + b"<array>" * 5000 + b"</array>" * 5000 + b"</plist>",  # deep nesting
+        b"x" * (service.MAX_PLIST_BYTES + 1),
+        b"\x00\x01binary junk",
+    ],
+)
+def test_a_planted_plist_is_unreadable_not_a_crash(home: Path, content: bytes) -> None:
+    service.plist_path().parent.mkdir(parents=True)
+    service.plist_path().write_bytes(content)
+    assert service.registered_program() is None
+    assert service.registered_data_dir() is None
+
+
+def test_status_shows_plist_text_escaped(home: Path) -> None:
+    write()
+    service.plist_path().parent.mkdir(parents=True)
+    # XML plists can't hold control characters, but binary ones can.
+    service.plist_path().write_bytes(
+        plistlib.dumps(
+            {
+                "ProgramArguments": ["/gone/\x1b[31mpython"],
+                "EnvironmentVariables": {paths.HOME_ENV_VAR: "/else\x1b]0;x\x07where"},
+            },
+            fmt=plistlib.FMT_BINARY,
+        )
+    )
+    assert service.registered_program() == ["/gone/\x1b[31mpython"]
+    text = command("status", FakeLaunchctl())
+    assert "\x1b" not in text
+    assert "\x07" not in text
+
+
+def test_unload_tries_bootout_when_launchctl_cant_say(home: Path) -> None:
+    fake = FakeLaunchctl(loaded=True)
+    answers = iter([subprocess.CompletedProcess(["print"], 64, "", "Unexpected\n")])
+
+    def flaky(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        if arguments[0] == "print":
+            answer = next(answers, None)
+            if answer is not None:
+                fake.calls.append(list(arguments))
+                return answer
+        return fake(arguments)
+
+    assert service.unload(flaky, sleep=lambda _s: None)
+    assert "bootout" in fake.actions()
+
+
+def test_status_reports_a_listener_the_service_didnt_start(home: Path) -> None:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        write(replace(REMOTE, port=listener.getsockname()[1]))
+        service.register()
+        text = command("status", FakeLaunchctl(loaded=False))
+    assert "Server: stopped" in text
+    assert "something is listening" in text
+
+
+def test_unregister_turns_remote_access_off_first(home: Path) -> None:
+    write(replace(REMOTE, enabled=True))
+    service.register()
+    fake = FakeLaunchctl(loaded=True)
+    text = command("unregister", fake)
+    assert "Remote access is off." in text
+    remote = load(paths.settings_path()).settings.remote
+    assert remote is not None
+    assert not remote.enabled
+    assert not service.plist_path().exists()
+
+
+def test_unregister_leaves_unusable_or_off_settings_alone(home: Path) -> None:
+    paths.settings_path().write_text("{ not json")
+    service.register()
+    text = command("unregister", FakeLaunchctl(loaded=False))
+    assert "Remote access is off." not in text
+    assert paths.settings_path().read_text() == "{ not json"
+
+
+def test_a_failed_start_unloads_whatever_launchd_loaded(home: Path) -> None:
+    write()
+    service.register()
+    fake = FakeLaunchctl(loaded=False)
+    original = fake.__call__
+
+    def loads_then_fails(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        result = original(arguments)
+        if arguments[0] == "bootstrap":  # it loaded, but launchctl said it failed
+            return subprocess.CompletedProcess(arguments, 5, "", "timed out\n")
+        return result
+
+    with pytest.raises(cli.CommandError, match="left off"):
+        cli._run_service(paths.settings_path(), "start", io.StringIO(), loads_then_fails)
+    assert not fake.loaded
+    assert fake.actions()[-2:] == ["bootout", "print"]
+
+
+def test_start_and_stop_warn_about_another_data_folder(home: Path) -> None:
+    write()
+    service.register()  # with BRIDGE_MAIL_MCP_HOME set
+    os.environ.pop(paths.HOME_ENV_VAR)
+    try:
+        out = io.StringIO()
+        with pytest.raises(cli.CommandError) as stop:
+            cli._run_service(paths.settings_path(), "stop", out, FakeLaunchctl(loaded=True))
+        with pytest.raises(cli.CommandError, match="Nothing was changed"):
+            cli._run_service(paths.settings_path(), "start", io.StringIO(), FakeLaunchctl())
+    finally:
+        os.environ[paths.HOME_ENV_VAR] = str(home / "data")
+    # Stopped now, but never told "off" about settings it didn't change.
+    assert "The service uses the data folder" in str(stop.value)
+    assert "starts again at the next login" in str(stop.value)
+    assert "Remote access is off." not in out.getvalue()
+    assert "The remote server is stopped." in out.getvalue()
+
+
+def test_register_explains_a_custom_data_folder(home: Path) -> None:
+    text = command("register", FakeLaunchctl())
+    assert "won't control this server" in text
+
+
+@pytest.mark.parametrize("mode", [0o775, 0o757])
+def test_a_folder_others_can_change_is_found(tmp_path: Path, mode: int) -> None:
+    shared = tmp_path / "shared"
+    inner = shared / "venv" / "bin"
+    inner.mkdir(parents=True)
+    shared.chmod(mode)
+    try:
+        assert service.writable_by_others(inner) == shared
+    finally:
+        shared.chmod(0o755)
+
+
+def test_a_sticky_shared_folder_is_fine(tmp_path: Path) -> None:
+    shared = tmp_path / "shared"
+    (shared / "mine").mkdir(parents=True)
+    shared.chmod(0o1777)
+    try:
+        assert service.writable_by_others(shared / "mine") != shared
+    finally:
+        shared.chmod(0o755)
+
+
+def test_register_warns_when_others_can_change_the_install(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service, "writable_by_others", lambda path: path)
+    assert "other users of this Mac can change" in command("register", FakeLaunchctl())
+
+
+def test_every_command_refuses_to_run_as_root(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write()
+    before = paths.settings_path().read_bytes()
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    for argv in (["pause"], ["resume"], ["settings", "profile", "organize"], ["remote", "stop"]):
+        assert cli.main(argv) == cli.EXIT_REFUSED
+        assert "Don't run bridge-mail-mcp with sudo" in capsys.readouterr().err
+    assert paths.settings_path().read_bytes() == before
+
+
+def test_register_refuses_a_python_that_cant_import_it_in_isolation(home: Path) -> None:
+    seen: list[list[str]] = []
+
+    def fails(arguments: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        seen.append(arguments)
+        return subprocess.CompletedProcess(arguments, 1, b"", b"No module named bridge_mail_mcp")
+
+    with pytest.raises(service.ServiceError, match="PYTHONPATH"):
+        service.register(fails)
+    assert seen == [[sys.executable, "-I", "-c", "import bridge_mail_mcp"]]
+    assert not service.plist_path().exists()
+
+
+def test_the_real_python_imports_it_in_isolation(home: Path) -> None:
+    service.check_program()  # this test run's own venv
+
+
+def test_unregister_removes_the_plist_even_if_unloading_fails(home: Path) -> None:
+    write()
+    service.register()
+    fake = FakeLaunchctl(loaded=True)
+    fake.fail = "bootout"
+    with pytest.raises(cli.CommandError, match="bootout failed"):
+        command("unregister", fake)
+    assert not service.plist_path().exists()
+
+
+def test_a_folder_owned_by_another_user_is_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(os, "getuid", lambda: 12345)  # tmp_path is then someone else's
+    assert service.writable_by_others(tmp_path) is not None
+
+
+def test_a_settings_lock_timeout_is_a_plain_refusal(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import fcntl  # noqa: PLC0415
+
+    from bridge_mail_mcp import settings  # noqa: PLC0415
+
+    write()
+    monkeypatch.setattr(settings, "SETTINGS_LOCK_SECONDS", 0.1)
+    lock = paths.settings_path().with_name(settings.LOCK_FILE_NAME)
+    held = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert cli.main(["pause"]) == cli.EXIT_REFUSED
+    finally:
+        os.close(held)
+    assert "didn't finish within 5 seconds" in capsys.readouterr().err
+    assert not load(paths.settings_path()).settings.kill_switch

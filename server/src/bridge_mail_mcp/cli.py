@@ -26,6 +26,7 @@ from bridge_mail_mcp.settings import (
     SettingsError,
     is_https_url,
     load,
+    safe_message,
     save,
     settings_lock,
     to_document,
@@ -422,9 +423,18 @@ def _run_service(path: Path, action: str, out: TextIO, run: service.Runner | Non
         if action == "register":
             plist = service.register()
             print(f"Registered the remote server with macOS: {plist}", file=out)
-            print(f"It runs: {' '.join(service.program())}", file=out)
+            print(f"It runs: {one_line(' '.join(service.program()))}", file=out)
             if service.registered_data_dir() is not None:
-                print(f"It uses the data folder {paths.data_dir()}", file=out)
+                print(
+                    f"It uses the data folder {one_line(str(paths.data_dir()))}, because "
+                    f"{paths.HOME_ENV_VAR} is set. The menu bar app always uses the default "
+                    "folder, so its Remote access switch won't control this server. "
+                    f"To use the default, run this again without {paths.HOME_ENV_VAR}.",
+                    file=out,
+                )
+            warning = service.install_warning()
+            if warning is not None:
+                print(warning, file=out)
             if service.loaded(launchctl) is not None:
                 print(
                     "The remote server is loaded; restart it to use this registration: "
@@ -434,13 +444,12 @@ def _run_service(path: Path, action: str, out: TextIO, run: service.Runner | Non
             else:
                 print("Start it with: bridge-mail-mcp remote start", file=out)
         elif action == "unregister":
-            if service.unregister(launchctl):
-                print("Stopped and removed the remote server's registration.", file=out)
-            else:
-                print(
-                    "The remote server wasn't registered, so there was nothing to remove.", file=out
-                )
+            _unregister(path, out, launchctl)
         elif action == "start":
+            mismatch = _data_folder_mismatch()
+            if mismatch is not None:
+                # Turning it on here wouldn't turn the service's own setting on.
+                raise CommandError(f"{mismatch}\nNothing was changed.")
             _start(path, out, launchctl)
         elif action == "stop":
             _stop(path, out, launchctl)
@@ -471,6 +480,11 @@ def _start(path: Path, out: TextIO, launchctl: service.Runner) -> None:
                 note = "Remote access was left off."
             except (CommandError, SettingsError, OSError):
                 note = "Remote access is on, but the remote server didn't start."
+            # launchctl may have loaded it after all, for example if it timed out.
+            try:
+                service.unload(launchctl)
+            except service.ServiceError as unload_problem:
+                note += f" Stopping it failed too ({unload_problem}); it may be running."
         raise CommandError(
             f"{exc}\n{note} Fix the problem above, then run bridge-mail-mcp remote start again."
         ) from exc
@@ -487,12 +501,16 @@ def _stop(path: Path, out: TextIO, launchctl: service.Runner) -> None:
     The setting goes first: it is what refuses remote calls, at once and at the
     next login, even if this command is interrupted while launchctl waits.
     """
-    problems: list[str] = []
-    try:
-        _edit(path, remote_switch(on=False))
-        print("Remote access is off.", file=out)
-    except (CommandError, SettingsError, OSError) as exc:
-        problems.append(f"{exc}\nRemote access wasn't turned off in the settings.")
+    mismatch = _data_folder_mismatch()
+    if mismatch is None:
+        problems = _switch_off(path, out)
+    else:
+        # The setting here isn't the service's; stop it now, and say it may
+        # come back at the next login.
+        problems = [
+            f"{mismatch}\nRemote access wasn't turned off in the service's own settings, "
+            "so the remote server starts again at the next login."
+        ]
     try:
         stopped = service.unload(launchctl)
         print(
@@ -501,6 +519,50 @@ def _stop(path: Path, out: TextIO, launchctl: service.Runner) -> None:
         )
     except service.ServiceError as exc:
         problems.append(f"{exc}\nThe remote server may still be running.")
+    if problems:
+        raise CommandError("\n".join(problems))
+
+
+def _switch_off(path: Path, out: TextIO, *, only_if_on: bool = False) -> list[str]:
+    """Turn remote access off in the settings. Returns any problem.
+
+    With `only_if_on`, a file that is missing, invalid, or already off is left
+    alone: none of those lets remote calls through.
+    """
+    if only_if_on:
+        current = load(path)
+        if current.problem is not None:
+            return []
+        if not _remote_of(current.settings).enabled:
+            # Checked again under the lock by the edit, in case the app just
+            # turned it on; it's a no-op when it's still off.
+            try:
+                _edit(path, remote_switch(on=False))
+            except (CommandError, SettingsError, OSError) as exc:
+                return [f"{exc}\nRemote access wasn't turned off in the settings."]
+            return []
+    try:
+        _edit(path, remote_switch(on=False))
+        print("Remote access is off.", file=out)
+    except (CommandError, SettingsError, OSError) as exc:
+        return [f"{exc}\nRemote access wasn't turned off in the settings."]
+    return []
+
+
+def _unregister(path: Path, out: TextIO, launchctl: service.Runner) -> None:
+    """Turn remote access off, then unload and remove the agent.
+
+    Off first, as for stop: a later `register` would otherwise bring remote
+    access back at the next login without `remote start`.
+    """
+    problems = _switch_off(path, out, only_if_on=True)
+    try:
+        if service.unregister(launchctl):
+            print("Stopped and removed the remote server's registration.", file=out)
+        else:
+            print("The remote server wasn't registered, so there was nothing to remove.", file=out)
+    except service.ServiceError as exc:
+        problems.append(str(exc))
     if problems:
         raise CommandError("\n".join(problems))
 
@@ -528,38 +590,63 @@ def _service_status(path: Path, out: TextIO, launchctl: service.Runner) -> int:
         return EXIT_OK
     print(f"Service: registered ({service.plist_path()})", file=out)
     _report_data_folder(out)
+    warning = service.install_warning()
+    if warning is not None:
+        print(warning, file=out)
     _report_server(remote, out, launchctl)
     return EXIT_OK
 
 
-def _report_data_folder(out: TextIO) -> None:
+def _data_folder_mismatch() -> str | None:
+    """Why commands run here don't control the registered service, if they don't."""
+    if service.registered_program() is None:
+        return None  # nothing registered, or unreadable: nothing to mismatch
     registered_home = service.registered_data_dir()
     if registered_home is not None and registered_home != str(paths.data_dir()):
-        print(
-            f"The service uses the data folder {registered_home}, not {paths.data_dir()}. "
+        return (
+            f"The service uses the data folder {one_line(registered_home)}, "
+            f"not {one_line(str(paths.data_dir()))}. "
             "Commands run here don't change its settings. "
-            "Run bridge-mail-mcp remote register again from here to use this one.",
-            file=out,
+            "Run bridge-mail-mcp remote register again from here to use this one."
         )
-    elif registered_home is None and os.environ.get(paths.HOME_ENV_VAR):
-        print(
-            f"The service uses the default data folder, not {paths.data_dir()}. "
-            "Commands run here don't change its settings.",
-            file=out,
+    if registered_home is None and os.environ.get(paths.HOME_ENV_VAR):
+        return (
+            f"The service uses the default data folder, not {one_line(str(paths.data_dir()))}. "
+            "Commands run here don't change its settings."
         )
+    return None
+
+
+def _report_data_folder(out: TextIO) -> None:
+    mismatch = _data_folder_mismatch()
+    if mismatch is not None:
+        print(mismatch, file=out)
+
+
+def one_line(text: str) -> str:
+    """A single value from outside (a file, launchctl), safe to print on one line."""
+    return safe_message(text).replace("\n", "\\n")
 
 
 def _report_server(remote: Remote | None, out: TextIO, launchctl: service.Runner) -> None:
     arguments = service.registered_program() or [""]
     if not Path(arguments[0]).exists():
         print(
-            f"The registered program is gone ({arguments[0]}). "
+            f"The registered program is gone ({one_line(arguments[0])}). "
             "Run bridge-mail-mcp remote register again from where it's installed now.",
             file=out,
         )
     state = service.loaded(launchctl)
+    port = (remote or Remote()).port
     if state is None:
         print("Server: stopped", file=out)
+        if service.listening(port):
+            print(
+                f"But something is listening on {service.LISTEN_HOST}:{port}: another program, "
+                "or a remote server started some other way. Check it with: "
+                f"lsof -nP -iTCP:{port} -sTCP:LISTEN",
+                file=out,
+            )
         return
     if state.running:
         print(f"Server: running (process {state.pid})", file=out)
@@ -572,7 +659,6 @@ def _report_server(remote: Remote | None, out: TextIO, launchctl: service.Runner
             )
         else:
             print(f"If it couldn't start, {_server_log()} says why.", file=out)
-    port = (remote or Remote()).port
     listening = service.listening(port)
     if listening and state.running:
         print(f"Listening on {service.LISTEN_HOST}:{port}", file=out)
@@ -662,8 +748,13 @@ def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
         parser.print_help(stream)
         return EXIT_OK
     try:
+        service.refuse_root()
+    except service.ServiceError as exc:
+        print(str(exc), file=sys.stderr)
+        return EXIT_REFUSED
+    try:
         return _run(args, stream)
-    except (CommandError, setup_flow.SetupError, keychain.KeychainError) as exc:
+    except (CommandError, SettingsError, setup_flow.SetupError, keychain.KeychainError) as exc:
         print(str(exc), file=sys.stderr)
         return EXIT_REFUSED
     except KeyboardInterrupt:
