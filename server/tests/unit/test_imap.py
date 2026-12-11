@@ -5,7 +5,10 @@ Folder and message work is tested against GreenMail in tests/integration.
 
 import imaplib
 import logging
+import socket
 import ssl
+import threading
+import time
 
 import pytest
 from imapclient import exceptions as imap_errors
@@ -49,6 +52,62 @@ def test_login_is_never_sent_when_the_pin_doesnt_match(
         Mailbox.connect(account(bridge.port, security), other_cert.der, Secret(PASSWORD))
     assert bridge.after_tls == []
     assert all(PASSWORD.encode() not in line for line in bridge.received)
+
+
+def test_a_bridge_that_never_finishes_answering_is_stopped(
+    bridge_cert: BridgeCertificate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Bridge keeps sending "* OK" lines, so the read timeout never fires; the
+    # call's own time limit ends it.
+    monkeypatch.setattr(imap, "CALL_TIMEOUT", 0.5)
+    started = time.monotonic()
+    with FakeBridge(bridge_cert, "ssl", imap=True, stall_on=b"EXAMINE") as bridge:
+        mailbox = Mailbox.connect(account(bridge.port, "ssl"), bridge_cert.der, Secret(PASSWORD))
+        with mailbox, pytest.raises(imap.ConnectionLostError) as raised:
+            mailbox.examine("INBOX")
+    assert str(raised.value) == imap.CALL_TOO_LONG
+    assert time.monotonic() - started < 5
+
+
+def test_the_time_limit_covers_logging_in(
+    bridge_cert: BridgeCertificate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(imap, "CALL_TIMEOUT", 0.5)
+    with (
+        FakeBridge(bridge_cert, "ssl", imap=True, stall_on=b"LOGIN") as bridge,
+        pytest.raises(imap.ConnectionLostError, match="within 2 minutes") as raised,
+    ):
+        Mailbox.connect(account(bridge.port, "ssl"), bridge_cert.der, Secret(PASSWORD))
+    assert PASSWORD not in str(raised.value)
+
+
+def test_the_time_limit_ends_with_the_call(
+    bridge_cert: BridgeCertificate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A call that finishes in time is unaffected, and closing it stops the timer.
+    monkeypatch.setattr(imap, "CALL_TIMEOUT", 0.3)
+    with FakeBridge(bridge_cert, "ssl", imap=True) as bridge:
+        mailbox = Mailbox.connect(account(bridge.port, "ssl"), bridge_cert.der, Secret(PASSWORD))
+        mailbox.close()
+        time.sleep(0.5)
+        assert not mailbox._expired()
+        commands = [line.split()[1] for line in bridge.after_tls]
+    assert commands[-1] == b"LOGOUT"
+
+
+def test_errors_after_the_time_limit_name_it() -> None:
+    expired = threading.Event()
+    expired.set()
+    with (
+        pytest.raises(imap.ConnectionLostError, match="within 2 minutes"),
+        imap._plain_errors(expired),
+    ):
+        raise OSError("socket shut down")
+    with (
+        pytest.raises(imap.ConnectionLostError, match="Lost the connection"),
+        imap._plain_errors(threading.Event()),
+    ):
+        raise OSError("socket shut down")
 
 
 def test_rejected_login_keeps_no_server_reply(bridge_cert: BridgeCertificate) -> None:
@@ -101,7 +160,12 @@ def test_connection_failure_after_tls_closes_the_socket(
 ) -> None:
     closed: list[bool] = []
 
+    ours, _theirs = socket.socketpair()
+
     class Secure:
+        def fileno(self) -> int:
+            return ours.fileno()
+
         def close(self) -> None:
             closed.append(True)
 

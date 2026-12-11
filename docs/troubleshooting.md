@@ -509,6 +509,10 @@ cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
 
 Bridge didn't reply within 60 seconds, or the connection dropped part way. Make sure Bridge is open and signed in, then ask the assistant to try again. If Bridge is still syncing your mailbox after you signed in, wait until it finishes.
 
+### Bridge didn't finish answering within 2 minutes
+
+bridge-mail-mcp stops any call that takes longer than 2 minutes, so a stuck Bridge can't keep your assistant waiting. Bridge was connected but didn't finish answering. If it happens once, ask the assistant to try again. If it keeps happening, Bridge itself is stuck, and other mail apps that use Bridge may be waiting too: quit Bridge and open it again. If Bridge is still syncing your mailbox after you signed in, wait until it finishes.
+
 ### Bridge refused the request
 
 Bridge answered with an error. Its reply isn't shown, because it can repeat text from your mail. Try again. If it keeps happening, quit and reopen Bridge, and run `check`.
@@ -796,7 +800,7 @@ These appear in your browser or your agent while signing in, before bridge-mail-
 
 ### Cloudflare error 524
 
-Cloudflare closes a request that gets no answer for 125 seconds. A tool call on a very large mailbox can take that long. Try a narrower search, such as one folder or a shorter date range. Cloudflare's paid Enterprise plan is the only way to raise the limit.
+Cloudflare closes a request that gets no answer for 125 seconds. bridge-mail-mcp stops every mail call after 2 minutes, before Cloudflare's limit, so you should see [Bridge didn't finish answering within 2 minutes](#bridge-didnt-finish-answering-within-2-minutes) instead. If you see 524, the remote server itself is slow to answer: check that your Mac is awake and run `uv run bridge-mail-mcp remote status`.
 
 ### Tailscale says Funnel isn't supported
 
