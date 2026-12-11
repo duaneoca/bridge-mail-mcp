@@ -9,6 +9,7 @@ its claims are never logged.
 """
 
 import logging
+import math
 import re
 import time
 from collections.abc import Callable, Iterable
@@ -42,8 +43,8 @@ MAX_CLIENT_ID: Final = 255
 # left. A stolen token can't be withdrawn here, so it must run out soon.
 # Auth0's default is 24 hours; the guide sets one hour.
 MAX_LIFETIME_SECONDS: Final = 24 * 3600
-# Scopes this server knows. A claim that names none of them says nothing about
-# mail, like a `scope` of only "openid profile", and isn't used to narrow.
+# Scopes this server knows. A `scope` claim that names none of them says
+# nothing about mail, like "openid profile", and isn't used to narrow.
 MAIL_SCOPES: Final = frozenset({"mail:read", "mail:organize"})
 _COMPACT_JWT: Final = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
 
@@ -106,18 +107,21 @@ def _scope_names(values: Iterable[Any]) -> set[str]:
 
 
 def scopes_of(claims: dict[str, Any]) -> frozenset[str]:
-    """Mail scopes the token grants: those every claim that names one agrees on.
+    """Mail scopes the token grants: those every claim present agrees on.
 
     The claims are `scope` (space-separated), `scp` and `permissions` (lists or
     strings). Providers put different things in each: with Auth0's RBAC,
-    `permissions` holds everything the user may have, and `scope` what the
-    client asked for this time. A scope must be in each claim that names any
-    mail scope, so a client that asked only for mail:read gets only mail:read.
-    A claim naming no mail scope (`scope: "openid profile"`) is left out.
-    Exact names only; anything that isn't a short printable string is ignored.
+    `permissions` holds everything the user may have (empty: nothing), and
+    `scope` what the client asked for this time. A scope must be in each claim
+    present, so a client that asked only for mail:read gets only mail:read, and
+    a user granted nothing gets nothing. One exception: a `scope` naming no mail
+    scope (`"openid offline_access"`) is about sign-in, not mail, and is left
+    out, so a client that asks only for sign-in still gets the user's
+    `permissions`. Exact names only; anything that isn't a short printable
+    string is ignored.
     """
     granted: frozenset[str] | None = None
-    total = 0
+    every: set[str] = set()
     for name in ("scope", "scp", "permissions"):
         value = claims.get(name)
         if isinstance(value, str):
@@ -126,11 +130,12 @@ def scopes_of(claims: dict[str, Any]) -> frozenset[str]:
             names = _scope_names(value)
         else:
             continue
-        total += len(names)
+        every |= names
         mail = frozenset(names) & MAIL_SCOPES
-        if mail:
-            granted = mail if granted is None else granted & mail
-    if total > MAX_SCOPES:
+        if name == "scope" and not mail:
+            continue
+        granted = mail if granted is None else granted & mail
+    if len(every) > MAX_SCOPES:
         raise Rejected("invalid_claim")
     return granted or frozenset()
 
@@ -166,10 +171,20 @@ def _decode(token: str, algorithm: str, key: SigningKey, remote: Remote) -> dict
 
 
 def _seconds(value: Any) -> float:
-    """A NumericDate. PyJWT has checked it's a number; it may have a fraction."""
+    """A NumericDate. PyJWT has checked it's a number; it may have a fraction.
+
+    Python's JSON reader accepts NaN and Infinity, which every comparison
+    would let through, so only finite numbers count.
+    """
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise Rejected("invalid_claim")
-    return float(value)
+    try:
+        seconds = float(value)  # an int past 1e308 overflows
+    except OverflowError:
+        raise Rejected("invalid_claim") from None
+    if not math.isfinite(seconds):
+        raise Rejected("invalid_claim")
+    return seconds
 
 
 def _header(token: str) -> tuple[str, str]:

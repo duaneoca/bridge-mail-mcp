@@ -206,37 +206,38 @@ class Repeats:
         self._seconds = seconds
         self._clock = clock
         self._lock = threading.Lock()
-        # key -> (logger, text, time of the last line written, repeats since)
-        self._seen: dict[str, tuple[logging.Logger, str, float, int]] = {}
+        # key -> (logger, text, time of the last line written, repeats since, level)
+        self._seen: dict[str, tuple[logging.Logger, str, float, int, int]] = {}
 
-    def info(self, log: logging.Logger, text: str) -> None:
+    def info(self, log: logging.Logger, text: str, level: int = logging.INFO) -> None:
         """Write `text` unless a line like it went out in the last minute."""
         with self._lock:
             now = self._clock()
             seen = self._seen.get(text)
             if seen is not None and now - seen[2] < self._seconds:
-                self._seen[text] = (seen[0], seen[1], seen[2], seen[3] + 1)
+                self._seen[text] = (*seen[:3], seen[3] + 1, seen[4])
                 return
             if seen is not None and seen[3]:
                 _write_repeats(seen)
-            self._seen[text] = (log, text, now, 0)
-        log.info("%s", text)
+            self._seen[text] = (log, text, now, 0, level)
+        log.log(level, "%s", text)
 
-    def flush(self) -> None:
-        """Write the counts for kinds whose minute is up."""
+    def flush(self, final: bool = False) -> None:
+        """Write the counts for kinds whose minute is up, or all of them when
+        `final` (the server is stopping)."""
         with self._lock:
             now = self._clock()
             for key, seen in list(self._seen.items()):
-                if now - seen[2] < self._seconds:
+                if not final and now - seen[2] < self._seconds:
                     continue
                 if seen[3]:
                     _write_repeats(seen)
                 del self._seen[key]
 
 
-def _write_repeats(seen: tuple[logging.Logger, str, float, int]) -> None:
-    log, text, _, count = seen
-    log.info("%s (%d more times in the minute after)", text, count)
+def _write_repeats(seen: tuple[logging.Logger, str, float, int, int]) -> None:
+    log, text, _, count, level = seen
+    log.log(level, "%s (%d more times in the minute after)", text, count)
 
 
 # Shared by everything that logs what a remote client caused.

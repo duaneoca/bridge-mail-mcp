@@ -246,19 +246,28 @@ async def end_sessions(manager: StreamableHTTPSessionManager, allowed: frozenset
     hold their places among MAX_SESSIONS until they sit idle for
     SESSION_IDLE_SECONDS. The SDK keeps who opened each session in private
     fields; if they change, this raises, the sweep logs it, and a test fails.
+    A session with no recorded owner is closed too. One that fails to close
+    doesn't stop the others; the first such failure is raised after them.
     Returns how many were closed.
     """
     owners = manager._session_owners
     sessions = manager._server_instances
     closed = 0
-    for session_id, owner in list(owners.items()):
-        if owner.get("subject") in allowed:
+    problem: Exception | None = None
+    for session_id, transport in list(sessions.items()):
+        owner = owners.get(session_id)
+        if owner is not None and owner.get("subject") in allowed:
             continue
-        transport = sessions.get(session_id)
-        if transport is None or transport.is_terminated:
+        if transport.is_terminated:
             continue
-        await transport.terminate()
+        try:
+            await transport.terminate()
+        except Exception as exc:  # noqa: BLE001 - close the rest first
+            problem = problem or exc
+            continue
         closed += 1
+    if problem is not None:
+        raise problem
     return closed
 
 
@@ -300,20 +309,28 @@ def build_server(
     manager = session_manager(mcp, address)
     streams = web.Streams(remote)
 
+    def failed(text: str) -> None:
+        # Once a minute: a lasting failure would otherwise fill the log.
+        logs.repeats.info(_log, text, logging.ERROR)
+
     async def sweeping() -> None:
         while True:
             await anyio.sleep(SWEEP_SECONDS)
             logs.repeats.flush()
             try:
                 ended = streams.sweep()
+            except Exception as exc:  # noqa: BLE001 - try again next time
+                failed(f"Checking open requests failed ({type(exc).__name__})")
+            else:
+                if ended:
+                    _log.info("Ended %d open requests whose caller no longer has access", ended)
+            try:
                 closed = await end_sessions(manager, streams.allowed())
             except Exception as exc:  # noqa: BLE001 - try again next time
-                _log.error("Checking open requests failed (%s)", type(exc).__name__)
-                continue
-            if ended:
-                _log.info("Ended %d open requests whose caller no longer has access", ended)
-            if closed:
-                _log.info("Closed %d sessions whose caller no longer has access", closed)
+                failed(f"Checking open sessions failed ({type(exc).__name__})")
+            else:
+                if closed:
+                    _log.info("Closed %d sessions whose caller no longer has access", closed)
 
     @contextlib.asynccontextmanager
     async def running() -> AsyncIterator[None]:
@@ -331,6 +348,7 @@ def build_server(
                 yield
             finally:
                 heartbeat.on_tools_changed = None
+                logs.repeats.flush(final=True)
                 await verifier.close()
                 group.cancel_scope.cancel()
 

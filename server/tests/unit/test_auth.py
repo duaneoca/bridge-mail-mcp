@@ -520,6 +520,18 @@ async def test_a_rotated_key_is_picked_up_and_the_old_one_dropped() -> None:
         # Asked for more than the user holds: only what both agree on.
         ({"scope": "mail:read mail:organize", "permissions": ["mail:read"]}, {"mail:read"}),
         ({"scope": "mail:organize", "scp": ["mail:read"]}, set()),
+        # Auth0 RBAC with no permissions granted: nothing, whatever was asked for.
+        ({"scope": "mail:read mail:organize", "permissions": []}, set()),
+        ({"scope": "mail:read", "permissions": ["calendar:read"]}, set()),
+        ({"scope": "openid", "scp": []}, set()),
+        # The same names in two claims count once toward the limit.
+        (
+            {
+                "scope": " ".join(f"s{n}" for n in range(40)) + " mail:read",
+                "permissions": [f"s{n}" for n in range(40)] + ["mail:read"],
+            },
+            {"mail:read"},
+        ),
     ],
 )
 def test_scopes_are_exact_names_every_claim_agrees_on(
@@ -713,6 +725,28 @@ async def test_a_token_far_in_the_future_is_refused_however_it_claims_to_be_issu
     far = int(time.time()) + 31 * 24 * 3600
     assert await reason(setup, token(claims(iat=far - 3600, exp=far))) == "not_yet_valid"
     assert await reason(setup, token(claims(exp=10**40))) == "too_long_lived"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("claim", ["iat", "exp"])
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity"])
+async def test_times_that_arent_finite_numbers_are_refused(
+    setup: Setup, claim: str, value: str
+) -> None:
+    """Python's JSON reader accepts these, and every comparison lets NaN through."""
+    body = json.dumps(claims()).replace(f'"{claim}": {claims()[claim]}', f'"{claim}": {value}')
+    assert value in body
+    signed = jwt.api_jws.encode(body.encode(), RSA_KEY, "RS256", {"kid": "rsa"})
+    assert await setup.verifier.verify_token(signed) is None
+    assert setup.rejected[-1] != "internal_error"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("claim", ["iat", "exp"])
+async def test_a_time_too_big_for_a_float_is_refused_plainly(setup: Setup, claim: str) -> None:
+    signed = token(claims(**{claim: 10**400}))
+    assert await setup.verifier.verify_token(signed) is None
+    assert setup.rejected[-1] in {"invalid_claim", "not_yet_valid", "expired"}
 
 
 @pytest.mark.anyio

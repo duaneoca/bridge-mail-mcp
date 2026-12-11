@@ -388,3 +388,16 @@ def test_a_line_after_its_minute_carries_the_count_first(
         repeats.flush()
         repeats.info(log, "x")
     assert caplog.messages == ["x", "x (1 more times in the minute after)", "x", "x"]
+
+
+def test_the_last_counts_are_written_when_the_server_stops(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    repeats = logs.Repeats(clock=Clock())
+    log = logging.getLogger("bridge_mail_mcp.test")
+    with caplog.at_level(logging.INFO, "bridge_mail_mcp.test"):
+        repeats.info(log, "x", logging.ERROR)
+        repeats.info(log, "x", logging.ERROR)
+        repeats.flush(final=True)
+    assert caplog.messages == ["x", "x (1 more times in the minute after)"]
+    assert {record.levelno for record in caplog.records} == {logging.ERROR}

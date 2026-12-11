@@ -1077,10 +1077,13 @@ async def test_a_stream_ends_by_the_wall_clock_after_the_mac_slept() -> None:
 
 
 class FakeTransport:
-    def __init__(self) -> None:
+    def __init__(self, broken: bool = False) -> None:
         self.is_terminated = False
+        self.broken = broken
 
     async def terminate(self) -> None:
+        if self.broken:
+            raise RuntimeError("stuck")
         self.is_terminated = True
 
 
@@ -1114,6 +1117,28 @@ async def test_sessions_of_a_removed_caller_are_closed(tmp_path: Path) -> None:
     # Remote access off: nobody is allowed.
     assert await serve.end_sessions(manager, frozenset()) == 1
     assert kept.is_terminated
+
+
+@pytest.mark.anyio
+async def test_one_session_that_wont_close_doesnt_keep_the_others_open(tmp_path: Path) -> None:
+    guard = server.Guard(
+        SettingsStore(tmp_path / "settings.json"),
+        ActivityLog(tmp_path / "activity.db"),
+        tmp_path / "cert.pem",
+        opener=no_mailbox,
+        context=None,
+    )
+    manager = serve.session_manager(server.McpApp(guard), web.Address(AUDIENCE, 8765))
+    broken, ownerless, other = FakeTransport(broken=True), FakeTransport(), FakeTransport()
+    manager._session_owners["broken"] = {"client_id": "c", "issuer": ISSUER, "subject": "gone"}
+    manager._session_owners["other"] = {"client_id": "c", "issuer": ISSUER, "subject": "gone"}
+    for session_id, transport in [("broken", broken), ("ownerless", ownerless), ("other", other)]:
+        manager._server_instances[session_id] = transport  # type: ignore[assignment]
+    with pytest.raises(RuntimeError):
+        await serve.end_sessions(manager, frozenset({SUBJECT}))
+    # The session without a recorded owner is closed: nobody vouches for it.
+    assert ownerless.is_terminated
+    assert other.is_terminated
 
 
 @pytest.mark.anyio
