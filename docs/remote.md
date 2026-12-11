@@ -156,7 +156,7 @@ Creating the API also makes Auth0 add an application named **bridge-mail-mcp (Te
 
 1. Go to **User Management > Users**. If you signed up with the same email you'll use, your user may already be there. Otherwise click **Create User**, choose the **Username-Password-Authentication** connection, and give it a long, unique password from a password manager.
 2. Open the user. Copy its **user_id**, which looks like `auth0|65f1...`. This is the **subject** bridge-mail-mcp allows. It isn't a secret.
-3. Open the user's **Permissions** tab and click **Assign Permissions**. Choose the `bridge-mail-mcp` API from the drop-down, then select `mail:read`. Add `mail:organize` only if you want remote agents to be able to draft, move, and flag mail, and set `remote.max_profile` to `organize` as well. Click **Add Permissions**.
+3. Open the user's **Permissions** tab and click **Assign Permissions**. Choose the `bridge-mail-mcp` API from the drop-down, then select both `mail:read` and `mail:organize`. Click **Add Permissions**. You'll decide what remote agents may actually do with one setting on your Mac, the remote limit (step 3), which starts at read-only. Granting both here means you never have to come back to Auth0 to change it. If you'd rather Auth0 also hold remote agents to reading, select only `mail:read`.
 4. Protect the sign-in. Anyone who signs in as this user can read your mail, within your remote limit. If your plan includes it, turn on multi-factor authentication under **Security > Multi-factor Auth**, with **Always** as the policy. The free plan doesn't, so the password is what protects it.
 
 ### 2.5 Register your AI agent
@@ -215,7 +215,7 @@ uv run bridge-mail-mcp settings remote allow-subject 'auth0|65f1...'
 
 The single quotes around the subject matter, because `|` means something to the shell.
 
-The remote ceiling starts at `read_only`. To let remote agents draft, move, and flag mail:
+The remote limit starts at `read_only`, so remote agents can only read. To let them draft, move, and flag mail, as long as your local profile allows it too:
 
 ```bash
 uv run bridge-mail-mcp settings remote max-profile organize
@@ -284,11 +284,13 @@ Claude connects from Anthropic's servers, not your device, on every Claude app, 
 
 ## What a remote caller can do
 
-A remote call may use a tool only if all three allow it:
+Two settings on your Mac decide this: your local profile, for every AI app, and the remote limit, for remote callers only. If you granted both permissions in step 2.4, those two are all you need to think about. To let remote agents draft, move, and flag mail, set both to `organize`.
+
+In full, a remote call may use a tool only if all three allow it:
 
 1. Your local settings: the profile and tool switches, the same as for local calls.
 2. The remote ceiling, `remote.max_profile`: `read_only` (the default) or `organize`.
-3. The token's permissions: `mail:read` for reading, `mail:organize` for drafting, moving, flagging, and marking read. A token without `mail:read` can do nothing.
+3. The token's permissions from Auth0 (step 2.4): `mail:read` for reading, `mail:organize` for drafting, moving, flagging, and marking read. A token without `mail:read` can do nothing.
 
 Each refused call says which limit stopped it: your profile, or the remote limits. The assistant can call `get_permissions` to see what it may do; for a remote caller, the result includes `remote_limit`.
 
