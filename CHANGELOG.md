@@ -35,6 +35,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Fixed
 
+- The remote server could lose a `401` (or other refusal) when the request body arrived after the headers: the connection was reset before the client read the answer. It now reads the rest of a small body first.
+- A remote caller can no longer flood the activity log. Each one may make 60 calls at once and then 60 a minute; past that, calls are refused as `calls_too_fast`, with one activity row a minute for them ([troubleshooting](docs/troubleshooting.md#this-remote-caller-made-too-many-calls-in-a-short-time)). When the log holds more than 100,000 calls, refused calls and calls that touch no mail are removed before the ones that read or change mail, so a flood can't push out the record of what a caller read. Local calls have no rate limit. Found by the security review before 0.3.0.
 - The app's Remote tab offers **Stop the remote server** whenever remote access is off but a remote server is still running, and warns when the remote server uses a different data folder from the app, which its switch can't control. A failed stop no longer hides a server that is still running.
 - The remote commands, from the security review before 0.3.0:
   - Every command now refuses to run with `sudo`, not only the `remote` ones, because a root-owned settings file would stop the app from pausing.
