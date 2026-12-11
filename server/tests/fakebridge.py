@@ -7,7 +7,10 @@ it receives, so tests can prove nothing but STARTTLS was sent before TLS.
 
 With `imap=True` it also answers CAPABILITY, LOGIN, and LOGOUT over TLS and
 records each line in `after_tls`, so tests can prove LOGIN is never sent to a
-server whose certificate doesn't match the pin.
+server whose certificate doesn't match the pin. With `stall_on` set to a
+command, such as `b"EXAMINE"`, it answers that command with an endless
+stream of untagged `* OK` lines and never finishes it, like a Bridge that keeps
+the connection alive but has stopped answering.
 """
 
 import contextlib
@@ -80,6 +83,7 @@ class FakeBridge:
     received: list[bytes] = field(default_factory=list)
     imap: bool = False
     accept_login: bool = True
+    stall_on: bytes = b""
     after_tls: list[bytes] = field(default_factory=list)
     _server: socket.socket | None = None
     _thread: threading.Thread | None = None
@@ -153,6 +157,11 @@ class FakeBridge:
             self.after_tls.append(line)
             tag, _, rest = line.rstrip(b"\r\n").partition(b" ")
             command = rest.split(b" ", 1)[0].upper()
+            if self.stall_on and command == self.stall_on:
+                # Never finishes; ends when the client shuts the connection.
+                while not self._stop.wait(0.02):
+                    secure.sendall(b"* OK still working\r\n")
+                return
             if command == b"CAPABILITY":
                 secure.sendall(b"* CAPABILITY IMAP4rev1\r\n" + tag + b" OK done\r\n")
             elif command == b"LOGIN" and self.accept_login:

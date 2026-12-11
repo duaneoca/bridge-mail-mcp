@@ -23,8 +23,10 @@ import contextlib
 import datetime as dt
 import imaplib
 import logging
+import os
 import socket
 import ssl
+import threading
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from types import TracebackType
@@ -40,6 +42,12 @@ from bridge_mail_mcp.keychain import Secret
 from bridge_mail_mcp.settings import Account
 
 READ_TIMEOUT: Final = 60.0
+# The longest one tool call may use its connection to Bridge. READ_TIMEOUT
+# restarts whenever Bridge sends anything, so a Bridge that keeps the
+# connection alive without ever answering would otherwise hold a call open
+# for good. It starts once TLS is set up, after the Keychain read and the
+# handshake, which have limits of their own.
+CALL_TIMEOUT: Final = 120.0
 MAX_MESSAGE_BYTES: Final = 32 * 1024 * 1024
 MAX_SEARCH_TEXT: Final = 500
 MAX_HEADER_FETCH: Final = 200
@@ -97,6 +105,10 @@ LOGIN_REJECTED: Final = (
     "and run: bridge-mail-mcp setup"
 )
 LOST_CONNECTION: Final = "Lost the connection to Bridge. Make sure Bridge is open, then try again"
+CALL_TOO_LONG: Final = (
+    "Bridge didn't finish answering within 2 minutes, so the call was stopped. If it "
+    "keeps happening, quit and reopen Bridge, then try again"
+)
 BRIDGE_REFUSED: Final = (
     "Bridge refused the request. Try again; if it keeps happening, quit and reopen Bridge"
 )
@@ -200,34 +212,86 @@ class _PinnedClient(imapclient.IMAPClient):  # type: ignore[misc]  # untyped lib
         return self._pinned_imap4
 
 
+class _CallDeadline:
+    """Shut the connection down once one tool call has used it for CALL_TIMEOUT.
+
+    Shutdown acts on the socket itself, so a read that is waiting returns at
+    once and the call ends with CALL_TOO_LONG instead of waiting for Bridge.
+    """
+
+    def __init__(self, sock: socket.socket, seconds: float) -> None:
+        self.expired = threading.Event()
+        # The lock keeps a shutdown from running after the copy is closed,
+        # when its descriptor number may already belong to another socket.
+        self._lock = threading.Lock()
+        self._closed = False
+        self._watch = socket.socket(fileno=os.dup(sock.fileno()))
+        try:
+            self._timer = threading.Timer(seconds, self._expire)
+            self._timer.daemon = True
+            self._timer.start()
+        except BaseException:
+            self._watch.close()
+            raise
+
+    def _expire(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self.expired.set()
+            with contextlib.suppress(OSError):
+                self._watch.shutdown(socket.SHUT_RDWR)
+
+    def cancel(self) -> None:
+        self._timer.cancel()
+        with self._lock:
+            self._closed = True
+            with contextlib.suppress(OSError):
+                self._watch.close()
+
+
 @contextlib.contextmanager
-def _plain_errors() -> Iterator[None]:
-    """Turn library and socket errors into ImapError with a plain message."""
+def _plain_errors(expired: threading.Event | None = None) -> Iterator[None]:
+    """Turn library and socket errors into ImapError with a plain message.
+
+    `expired` is set when the call's time limit shut the connection down, which
+    is what made the library fail.
+    """
     try:
         yield
     except ImapError:
         raise
-    except TimeoutError as exc:
-        raise ConnectionLostError(
+    except Exception as exc:
+        if expired is not None and expired.is_set():
+            raise ConnectionLostError(CALL_TOO_LONG) from exc
+        raise _plain(exc) from exc
+
+
+def _plain(exc: Exception) -> ImapError:
+    """The plain ImapError for a library or socket error."""
+    if isinstance(exc, TimeoutError):  # before OSError, which it is a kind of
+        return ConnectionLostError(
             "Bridge stopped answering. Make sure Bridge is open, then try again"
-        ) from exc
-    except (imaplib.IMAP4.abort, OSError, ssl.SSLError) as exc:
-        raise ConnectionLostError(LOST_CONNECTION) from exc
-    except (imap_errors.IMAPClientError, imaplib.IMAP4.error) as exc:
+        )
+    if isinstance(exc, imaplib.IMAP4.abort | OSError | ssl.SSLError):
+        return ConnectionLostError(LOST_CONNECTION)
+    if isinstance(exc, imap_errors.IMAPClientError | imaplib.IMAP4.error):
         # The server's reply text is not repeated: it can echo search terms
         # or header values taken from an email.
-        raise ImapError(BRIDGE_REFUSED) from exc
-    except Exception as exc:
-        # Anything else, such as a reply too deeply nested to parse.
-        raise ImapError(UNREADABLE_REPLY) from exc
+        return ImapError(BRIDGE_REFUSED)
+    # Anything else, such as a reply too deeply nested to parse.
+    return ImapError(UNREADABLE_REPLY)
 
 
 class Mailbox:
     """A logged-in, read-only session with Bridge. Use as a context manager."""
 
-    def __init__(self, client: imapclient.IMAPClient) -> None:
+    def __init__(
+        self, client: imapclient.IMAPClient, deadline: _CallDeadline | None = None
+    ) -> None:
         self._client = client
         self._exists = 0
+        self._deadline = deadline
 
     @classmethod
     def connect(cls, account: Account, pinned: bytes, password: Secret) -> Self:
@@ -236,17 +300,22 @@ class Mailbox:
             account.imap_host, account.imap_port, account.imap_security, pinned
         )
         replay = _REPLAYED_GREETING if account.imap_security == "starttls" else b""
+        deadline: _CallDeadline | None = None
         try:
-            with _plain_errors():
+            with _plain_errors():  # a timer that can't start is a plain lost connection
+                deadline = _CallDeadline(sock, CALL_TIMEOUT)
+            with _plain_errors(deadline.expired):
                 client = _PinnedClient(
                     _PinnedIMAP4(sock, account.imap_host, account.imap_port, replay),
                     account.imap_host,
                     account.imap_port,
                 )
         except BaseException:
+            if deadline is not None:
+                deadline.cancel()
             sock.close()
             raise
-        mailbox = cls(client)
+        mailbox = cls(client, deadline)
         try:
             mailbox._login(account.bridge_user, password)
         except BaseException:
@@ -270,6 +339,10 @@ class Mailbox:
             outcome = "bad_text"
         except Exception:  # noqa: BLE001 - see above; never chained
             outcome = "unreadable"
+        # Whatever the library made of the shut-down socket, a login the time
+        # limit cut off is never reported as a rejected password.
+        if outcome != "ok" and self._expired():
+            raise ConnectionLostError(CALL_TOO_LONG)
         if outcome == "rejected":
             raise LoginRejectedError(LOGIN_REJECTED)
         if outcome == "lost":
@@ -280,10 +353,22 @@ class Mailbox:
             raise ImapError(UNREADABLE_REPLY)
 
     def close(self) -> None:
-        with contextlib.suppress(Exception):
-            self._client.logout()
-        with contextlib.suppress(Exception):
-            self._client.shutdown()
+        # The time limit stays on until the connection is closed, so logging
+        # out from a Bridge that stopped answering can't hang either.
+        try:
+            with contextlib.suppress(Exception):
+                self._client.logout()
+            with contextlib.suppress(Exception):
+                self._client.shutdown()
+        finally:
+            if self._deadline is not None:
+                self._deadline.cancel()
+
+    def _expired(self) -> bool:
+        return self._deadline is not None and self._deadline.expired.is_set()
+
+    def _errors(self) -> contextlib.AbstractContextManager[None]:
+        return _plain_errors(self._deadline.expired if self._deadline is not None else None)
 
     def __enter__(self) -> Self:
         return self
@@ -299,7 +384,7 @@ class Mailbox:
     # Folders
 
     def folders(self) -> list[Folder]:
-        with _plain_errors():
+        with self._errors():
             listed = self._client.list_folders()
         result = []
         for raw_flags, delimiter, name in listed:
@@ -316,7 +401,7 @@ class Mailbox:
         return result
 
     def counts(self, folder: str) -> FolderCounts:
-        with _plain_errors():
+        with self._errors():
             status = self._client.folder_status(folder, [b"MESSAGES", b"UNSEEN"])
         return FolderCounts(
             messages=_int_or_none(status.get(b"MESSAGES")),
@@ -329,7 +414,7 @@ class Mailbox:
 
     def _open(self, folder: str, *, readonly: bool) -> int:
         missing = False
-        with _plain_errors():
+        with self._errors():
             try:
                 status = self._client.select_folder(folder, readonly=readonly)
             except imaplib.IMAP4.abort:
@@ -356,7 +441,7 @@ class Mailbox:
 
     def can_move(self) -> bool:
         """True if Bridge offers MOVE. Without it, nothing is moved (no copy and delete)."""
-        with _plain_errors():
+        with self._errors():
             return bool(self._client.has_capability("MOVE"))
 
     # Searching (after examine)
@@ -399,7 +484,7 @@ class Mailbox:
 
     def _search(self, criteria: list[Any]) -> list[int]:
         charset = None if all(_is_ascii(item) for item in criteria) else "UTF-8"
-        with _plain_errors():
+        with self._errors():
             found = self._client.search(criteria, charset=charset)
         return sorted(int(uid) for uid in found)
 
@@ -411,7 +496,7 @@ class Mailbox:
             return {}
         if len(uids) > MAX_HEADER_FETCH:
             raise ValueError("too many messages for one fetch")
-        with _plain_errors():
+        with self._errors():
             data = self._client.fetch(
                 list(uids),
                 [b"FLAGS", b"INTERNALDATE", b"RFC822.SIZE", b"BODY.PEEK[HEADER]", b"BODYSTRUCTURE"],
@@ -437,7 +522,7 @@ class Mailbox:
 
         Uses BODY.PEEK, so the message isn't marked read.
         """
-        with _plain_errors():
+        with self._errors():
             sizes = self._client.fetch([uid], [b"RFC822.SIZE"])
         if uid not in sizes:
             raise MessageNotFoundError(
@@ -447,7 +532,7 @@ class Mailbox:
         limit = max(1, min(limit, MAX_MESSAGE_BYTES))
         cut_short = size > limit
         part = f"BODY.PEEK[]<0.{limit}>" if cut_short else "BODY.PEEK[]"
-        with _plain_errors():
+        with self._errors():
             data = self._client.fetch([uid], [part.encode("ascii")])
         item = data.get(uid, {})
         body = next((value for key, value in item.items() if key.startswith(b"BODY[]")), None)
@@ -464,7 +549,7 @@ class Mailbox:
         to_add, to_remove = _allowed_flags(add), _allowed_flags(remove)
         if not uids:
             return
-        with _plain_errors():
+        with self._errors():
             if to_add:
                 self._client.add_flags(list(uids), to_add, silent=True)
             if to_remove:
@@ -478,14 +563,14 @@ class Mailbox:
         """
         if not uids:
             return
-        with _plain_errors():
+        with self._errors():
             self._client.move(list(uids), destination.name)
 
     def append_draft(self, drafts: Folder, data: bytes) -> None:
         """Save a message in the drafts folder, marked as a draft."""
         if drafts.special_use != "\\Drafts" and not _is_drafts_name(drafts.name):
             raise ValueError("drafts are only saved in the drafts folder")
-        with _plain_errors():
+        with self._errors():
             self._client.append(drafts.name, data, flags=_DRAFT_FLAGS)
 
 
