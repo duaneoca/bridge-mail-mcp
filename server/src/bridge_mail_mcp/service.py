@@ -19,6 +19,7 @@ import socket
 import stat
 import subprocess
 import sys
+import sysconfig
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -86,7 +87,7 @@ def run_launchctl(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
 def program() -> list[str]:
     """This install's Python, by absolute path, running the remote server."""
     python = sys.executable
-    if not python or not os.path.isabs(python) or any(c in python for c in "\n\r\0"):
+    if not python or not os.path.isabs(python) or not python.isprintable():
         raise ServiceError(
             "bridge-mail-mcp couldn't find the absolute path of its own Python, "
             "so the remote server wasn't registered."
@@ -149,21 +150,34 @@ def refuse_root() -> None:
 
 def writable_by_others(path: Path) -> Path | None:
     """The first folder holding `path`, or `path` itself, that another user
-    could change: writable by its group or everyone without the sticky bit,
-    which would let them swap in other code. None if there is none."""
+    could change: owned by someone other than root or the user, or writable
+    by its group or everyone without the sticky bit, which would let them swap
+    in other code. ACLs aren't checked. None if there is none."""
     for folder in (path, *path.parents):
         try:
-            mode = folder.stat().st_mode
+            info = folder.stat()
         except OSError:
             continue
+        mode, owner = info.st_mode, info.st_uid
         if mode & (stat.S_IWGRP | stat.S_IWOTH) and not mode & stat.S_ISVTX:
+            return folder
+        if owner not in (0, os.getuid()):
             return folder
     return None
 
 
 def install_warning() -> str | None:
     """A warning if other users could change what the remote server runs."""
-    for place in (Path(sys.executable).parent, Path(__file__).resolve().parent):
+    # The venv's bin folder, the Python it links to, its standard library,
+    # and this package.
+    places = (
+        Path(sys.executable).parent,
+        Path(sys.executable).resolve().parent,
+        Path(os.__file__).resolve().parent,
+        Path(sysconfig.get_paths()["purelib"]),  # holds an editable install's .pth
+        Path(__file__).resolve().parent,
+    )
+    for place in places:
         found = writable_by_others(place)
         if found is not None:
             return (
@@ -174,8 +188,38 @@ def install_warning() -> str | None:
     return None
 
 
-def register() -> Path:
-    """Write the plist, replacing any earlier one. Doesn't load it."""
+def check_program(run: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run) -> None:
+    """Refuse to register a command that can't even import bridge-mail-mcp.
+
+    `-I` drops PYTHONPATH and the user's site folder, so an install that
+    relies on either would register fine and then fail at every login.
+    """
+    python = program()[0]
+    try:
+        result = run(
+            [python, "-I", "-c", "import bridge_mail_mcp"],
+            cwd="/",
+            capture_output=True,
+            timeout=LAUNCHCTL_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ServiceError(
+            f"bridge-mail-mcp couldn't check that its Python runs ({type(exc).__name__}), "
+            "so the remote server wasn't registered."
+        ) from exc
+    if result.returncode != 0:
+        raise ServiceError(
+            "Its Python can't load bridge-mail-mcp without PYTHONPATH or the user's site "
+            "folder, which the remote server doesn't use, so it wasn't registered. "
+            "Install it with uv as docs/install.md describes, then run this again."
+        )
+
+
+def register(run: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run) -> Path:
+    """Check the command runs, then write the plist, replacing any earlier one.
+    Doesn't load it."""
+    check_program(run)
     try:
         return _write_plist()
     except OSError as exc:
@@ -291,9 +335,17 @@ def unload(run: Runner = run_launchctl, sleep: Callable[[float], None] = time.sl
 
 
 def unregister(run: Runner = run_launchctl) -> bool:
-    """Unload the agent and remove its plist. False if there was nothing to remove."""
-    unloaded = unload(run)
+    """Unload the agent and remove its plist. False if there was nothing to remove.
+
+    The plist goes even if unloading fails, so it can't come back at the next
+    login; the unload error is raised after.
+    """
     path = plist_path()
+    try:
+        unloaded = unload(run)
+    except ServiceError:
+        path.unlink(missing_ok=True)
+        raise
     if not path.exists():
         return unloaded
     try:
@@ -318,5 +370,10 @@ def listening(port: int, timeout: float = 1.0) -> bool:
 def _failed(action: str, result: subprocess.CompletedProcess[str]) -> str:
     # launchctl's own words, first line only; they name the service, not secrets.
     said = (result.stderr or result.stdout).strip().splitlines()
-    reason = said[0][:200] if said else f"exit status {result.returncode}"
+    first = said[0][:200] if said else ""
+    reason = (
+        "".join(c if c.isprintable() else "?" for c in first)
+        if first
+        else f"exit status {result.returncode}"
+    )
     return f"launchctl {action} failed: {reason}"

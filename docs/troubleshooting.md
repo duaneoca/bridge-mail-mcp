@@ -713,11 +713,15 @@ Every file bridge-mail-mcp writes belongs to you. Under `sudo` they would become
 
 ### The remote server uses a different data folder
 
-`remote register` was run with `BRIDGE_MAIL_MCP_HOME` set, so the remote server reads its settings from that folder instead of the usual one. The menu bar app always uses the usual folder, so its **Remote access** switch can't turn this server off. Unless you set that variable on purpose, run `uv run bridge-mail-mcp remote stop` from a Terminal where it is set, then run `unset BRIDGE_MAIL_MCP_HOME` and `uv run bridge-mail-mcp remote register` again.
+`remote register` was run with `BRIDGE_MAIL_MCP_HOME` set, so the remote server reads its settings from that folder instead of the usual one. The menu bar app always uses the usual folder, so its **Remote access** switch can't turn this server off. From a Terminal whose folder doesn't match, `remote start` refuses and changes nothing, and `remote stop` stops the server but says it will start again at the next login, because it couldn't turn remote access off in the service's own settings. Unless you set that variable on purpose, run `uv run bridge-mail-mcp remote stop` from a Terminal where it is set, then run `unset BRIDGE_MAIL_MCP_HOME` and `uv run bridge-mail-mcp remote register` again.
+
+### Its Python can't load bridge-mail-mcp without PYTHONPATH or the user's site folder
+
+The remote server runs Python in isolated mode, which ignores `PYTHONPATH` and packages installed with `pip install --user`. This install depends on one of those, so it would fail at every login, and `remote register` refused. Install bridge-mail-mcp with `uv` as [the install guide](install.md) describes, then run `uv run bridge-mail-mcp remote register` from that folder.
 
 ### Other users of this Mac can change the folder that holds bridge-mail-mcp
 
-`remote register` found that a folder holding bridge-mail-mcp, or the Python it runs, can be changed by other users of this Mac. They could change what the remote server does with your mail. Move the bridge-mail-mcp folder into your home folder, for example `~/bridge-mail-mcp`, and run `uv run bridge-mail-mcp remote register` again from there.
+`remote register` or `remote status` found that a folder holding bridge-mail-mcp, or the Python it runs, can be changed by other users of this Mac, or belongs to one. They could change what the remote server does with your mail. Move the bridge-mail-mcp folder into your home folder, for example `~/bridge-mail-mcp`, and run `uv run bridge-mail-mcp remote register` again from there.
 
 ### The remote server didn't stop within 10 seconds
 

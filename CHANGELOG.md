@@ -34,7 +34,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
   - `remote unregister` turns remote access off first, a failed `remote start` unloads whatever launchd loaded, and `remote stop` tries to stop the server even when launchctl can't report its state.
   - `remote status` reports a program listening on the remote port while the service is stopped, and reads the service file safely.
   - The service runs Python with `-I`. Run `uv run bridge-mail-mcp remote register` again after updating to get it.
-  - `register` warns when other users could change what it runs, or when it uses a different data folder from the menu bar app.
+  - `register` refuses a Python that can't load bridge-mail-mcp in isolated mode, and warns when other users could change what it runs. `remote start` refuses, and `remote stop` says the server comes back at login, when the service uses a different data folder from the command.
 
 - A tool call can no longer wait forever on a Bridge that keeps its connection open but stops answering. Every call now stops after 2 minutes with "Bridge didn't finish answering within 2 minutes" ([troubleshooting](docs/troubleshooting.md#bridge-didnt-finish-answering-within-2-minutes)). Before, the 60-second read limit restarted each time Bridge sent anything, and a call could wait for good, local and remote alike.
 
