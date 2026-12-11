@@ -28,6 +28,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Fixed
 
+- The app's Remote tab offers **Stop the remote server** whenever remote access is off but a remote server is still running, and warns when the remote server uses a different data folder from the app, which its switch can't control. A failed stop no longer hides a server that is still running.
+
 - A tool call can no longer wait forever on a Bridge that keeps its connection open but stops answering. Every call now stops after 2 minutes with "Bridge didn't finish answering within 2 minutes" ([troubleshooting](docs/troubleshooting.md#bridge-didnt-finish-answering-within-2-minutes)). Before, the 60-second read limit restarted each time Bridge sent anything, and a call could wait for good, local and remote alike.
 
 ## [0.2.0] - 2026-12-09

@@ -30,6 +30,15 @@ public final class AppModel {
     /// When the app last turned remote access off, so a server's last
     /// heartbeat isn't reported as a server still running.
     public private(set) var remoteStoppedAt: Date?
+    /// Whether a remote server has a fresh heartbeat, as of the last read.
+    public private(set) var remoteServerRunning = false
+    /// The data folder the loaded remote service uses, when it isn't the
+    /// app's: then the app's switch can't turn that server's access off.
+    /// From launchctl, untrusted; nil when they match or it can't be told.
+    public private(set) var remoteOtherFolder: String?
+    /// How often launchctl is asked, since that runs a program.
+    static let folderCheckSeconds: TimeInterval = 10
+    private var folderCheckedAt: Date?
 
     private var savesInProgress = 0
     /// Reads are numbered, so one that finishes after a newer one is dropped.
@@ -74,10 +83,34 @@ public final class AppModel {
         feed.apply(read)
         settings = loaded
         remoteRegistered = registered
+        remoteServerRunning = !RemoteStatus.freshServers(feed, now: clock()).isEmpty
         status = StatusModel.evaluate(
             feed: feed, settings: loaded, now: clock(), remoteStartedAt: remoteStartedAt,
             remoteStoppedAt: remoteStoppedAt)
         hasRead = true
+    }
+
+    /// Ask launchctl which data folder the remote service uses, every
+    /// `folderCheckSeconds`. A failure leaves the last answer.
+    func checkRemoteFolder() async {
+        let registered = remoteRegistered
+        let now = clock()
+        if let last = folderCheckedAt, now >= last,
+            now.timeIntervalSince(last) < Self.folderCheckSeconds
+        {
+            return
+        }
+        folderCheckedAt = now
+        guard registered else {
+            remoteOtherFolder = nil
+            return
+        }
+        let service = service
+        let ours = (store.folder as NSString).standardizingPath
+        let answer = await Self.offPool { Result { try service.loaded() } }
+        guard case .success(let state) = answer else { return }
+        let theirs = state?.dataFolder.map { ($0 as NSString).standardizingPath }
+        remoteOtherFolder = theirs.flatMap { $0 == ours ? nil : $0 }
     }
 
     /// Start refreshing every second, once. Further calls do nothing.
@@ -87,6 +120,7 @@ public final class AppModel {
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.refresh()
+                await self.checkRemoteFolder()
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -223,8 +257,10 @@ public final class AppModel {
         if case .failure(let error) = result {
             let problem = (error as? RemoteServiceError)?.message ?? "\(error)"
             problems.append(problem + "\nThe remote server may still be running.")
+        } else {
+            // Only after a stop that worked: otherwise "still running" must show.
+            remoteStoppedAt = clock()
         }
-        remoteStoppedAt = clock()
         await refresh()
         return problems.isEmpty ? nil : problems.joined(separator: "\n\n")
     }

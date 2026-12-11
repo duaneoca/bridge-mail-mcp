@@ -54,6 +54,10 @@ public struct RemoteService: Sendable {
         public let pid: Int64?
         /// How the last run ended, as launchctl words it.
         public let lastExit: String?
+        /// The data folder the service was given with `BRIDGE_MAIL_MCP_HOME`
+        /// (by `remote register` run with it set), or nil for the default.
+        /// launchctl's text, so untrusted: shown only after DisplayText.clean.
+        public var dataFolder: String? = nil
     }
 
     /// Where the plist is.
@@ -105,7 +109,14 @@ public struct RemoteService: Sendable {
     /// count, and only the first of each.
     static func parse(_ text: String) -> Loaded {
         var fields: [String: String] = [:]
+        var dataFolder: String?
+        let variable = "\t\tBRIDGE_MAIL_MCP_HOME => "
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            // Environment blocks list `\t\tNAME => value`.
+            if dataFolder == nil, line.hasPrefix(variable) {
+                let value = line.dropFirst(variable.count)
+                if !value.isEmpty { dataFolder = String(value) }
+            }
             guard line.hasPrefix("\t"), !line.hasPrefix("\t\t") else { continue }
             let body = line.dropFirst()
             for name in ["state", "pid", "last exit code"] where fields[name] == nil {
@@ -119,7 +130,7 @@ public struct RemoteService: Sendable {
         return Loaded(
             running: fields["state"] == "running",
             pid: fields["pid"].flatMap { Int64($0) }.flatMap { $0 > 0 ? $0 : nil },
-            lastExit: fields["last exit code"])
+            lastExit: fields["last exit code"], dataFolder: dataFolder)
     }
 
     /// Start the server. False if it was already running.

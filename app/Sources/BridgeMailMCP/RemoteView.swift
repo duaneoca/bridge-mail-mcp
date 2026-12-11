@@ -111,6 +111,24 @@ private struct RemoteForm: View {
             if model.isSwitchingRemote {
                 ProgressView().controlSize(.small)
             }
+            if !remote.enabled && model.remoteServerRunning {
+                // Off in the settings refuses every call, but the listener
+                // should go too, for example after a stop that failed.
+                Button("Stop the remote server") {
+                    Alerts.saving { await model.setRemote(false) }
+                }
+                .disabled(model.isSwitchingRemote)
+            }
+            if let other = model.remoteOtherFolder {
+                Text(
+                    "The remote server uses a different data folder, so this switch can't turn its remote access off: "
+                ) + Text(verbatim: DisplayText.clean(other, limit: 200))
+                Text(
+                    "To stop it for good and register it with the usual folder, run these in a new Terminal window:"
+                )
+                CommandText(
+                    command: Self.command + " remote unregister\n" + RemoteService.registerCommand)
+            }
             if !missing.isEmpty {
                 Text("Remote access can't be switched on until these are set: ")
                     + Text(verbatim: missing.joined(separator: ", "))
