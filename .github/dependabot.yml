@@ -13,3 +13,7 @@ updates:
     schedule:
       interval: weekly
     labels: [dependencies, no-changelog]
+    groups:
+      # CodeQL fails when its init and analyze steps are on different versions.
+      codeql:
+        patterns: ["github/codeql-action/*"]

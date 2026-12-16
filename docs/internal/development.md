@@ -58,7 +58,7 @@ Every PR and every push to `main` runs these. Where noted, they also run on a sc
 | `swift` | `app` | On the pinned Xcode with a pinned, checksum-verified XcodeGen: generate the project, `swift-format lint --strict`, run the tests with warnings as errors, build Release with the install guide's command, check that `app/Config/Local.xcconfig` isn't committed, and check the built app has the hardened runtime, no entitlements, and launches and stays running |
 | `secrets` | `gitleaks` | Secret scan of the commits in each PR or push; the full history weekly and on manual runs. Accepted false positives: an inline `gitleaks:allow` comment, or a fingerprint with a reason in `.gitleaksignore` for findings already in history |
 
-These workflows are not filtered by path, because they are required checks on `main` and a required check that doesn't run blocks the PR. Actions are pinned by commit SHA; Dependabot proposes updates weekly.
+These workflows are not filtered by path, because they are required checks on `main` and a required check that doesn't run blocks the PR. Actions are pinned by commit SHA; Dependabot proposes updates weekly. The CodeQL steps must all be on one version, so `.github/dependabot.yml` groups their updates into one PR.
 
 The `integration` and `coverage` jobs were added in M1 step 6, and the `swift` workflow's `app` job in M2 step 2. The owner adds them to the required checks on `main`.
 
