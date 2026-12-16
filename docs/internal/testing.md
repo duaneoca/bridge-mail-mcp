@@ -141,8 +141,27 @@ Follow `docs/remote.md` word for word, as a new user would, and fix the guide wh
 2. Each tunnel in turn, Cloudflare Tunnel and Tailscale Funnel: `remote status` says running and listening; the public address with no token gives 401 with a `WWW-Authenticate` header naming the metadata; the metadata URL gives JSON with the issuer and `scopes_supported`. With the Cloudflare address rule on, a request from elsewhere gets Cloudflare's 403.
 3. MCP Inspector over HTTP, before adding the Cloudflare address rule (it blocks this Mac) or over Funnel: the sign-in completes, the tool list matches the remote limit, and `list_folders` and `search` work. The calls show in the app's Activity tab marked Remote, with the subject.
 4. One cloud agent (Claude custom connector): sign in, list folders, search. Leave it overnight with the Mac awake and check it still works the next day (refresh token).
-5. A token with a subject not on the list, an expired token, and a token for another audience are each refused with 401, counted on the app's Remote tab, and logged with a fixed reason, with no token text in `server.log` or `remote-stderr.log`.
-6. Remote limit: with `read_only`, `create_draft` from the cloud agent is refused with the remote limit's reason; `mark_as_read` too.
+5. A token with a subject not on the list, an expired token, and a token for another audience are each refused with 401, counted on the app's Remote tab, and logged with a fixed reason, with no token text in `server.log` or `remote-stderr.log`. Send the requests to `127.0.0.1` with the public address's `Host` header, because the Cloudflare address rule blocks this Mac. For tokens, create a temporary machine-to-machine application in Auth0 and authorize it for the API with no permissions: its subject isn't on the list, and the same token is the expired one an hour later. A second temporary API gives the token for another audience. Never authorize the agent's own application this way. Delete all of them afterwards.
+6. Remote limit: with `read_only`, reading a message with `mark_as_read` from the cloud agent is refused with the remote limit's reason, and the agent isn't offered `create_draft` at all. Turn off the agent's other mail connectors first, so it can't use one of those instead.
 7. App switch: off, and the next remote call refuses at once, the agent is unloaded, and after logging out and in it stays off. On again, and it works within 20 seconds. `remote stop` and `remote start` do the same.
 8. Remove the subject while a request is open: the request ends within 5 seconds and the next call is refused.
 9. Log out and in with remote access on: the remote server starts by itself, and the Remote line turns green.
+
+#### Results for 0.3.0
+
+Run on the owner's Mac from December 10 to 15, 2026, with Auth0, Cloudflare Tunnel, and Claude.
+
+| Item | Result |
+|---|---|
+| 1. Auth0 | Passed. Differences were fixed in the guide |
+| 2a. Cloudflare Tunnel | Passed |
+| 2b. Tailscale Funnel | Not run. `docs/remote.md` says so |
+| 3. MCP Inspector | Not run. Planned together with Tailscale Funnel |
+| 4. Cloud agent, overnight | Passed |
+| 5. Refused tokens | Passed: `subject_not_allowed`, `wrong_audience`, and `expired`, each with 401 and counted in the heartbeat. The app's own count wasn't compared |
+| 6. Remote limit | Passed: `mark_as_read` refused with `remote_not_allowed`, and `create_draft` not offered |
+| 7. App switch, `remote stop`, and `remote start` | Passed, except the logout, which was simulated. The cloud agent was tried with the app switch only |
+| 8. Subject removed during an open request | Passed with an open event stream: closed after 2.3 seconds, next call refused |
+| 9. Start at login | Simulated, not run with a real login |
+
+For the simulated login, the service was unloaded and then loaded again with `launchctl bootstrap`, which starts it through `RunAtLoad` as a login does. With remote access off it exited and stayed stopped; with it on it was listening within 6 seconds. That doesn't show that macOS loads the service at a real login, so check it at the next one.
