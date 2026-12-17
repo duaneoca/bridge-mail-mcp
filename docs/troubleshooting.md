@@ -1003,13 +1003,13 @@ mv ~/Library/Application\ Support/BridgeMailMCP ~/Library/Application\ Support/B
 
 The change would have broken a settings rule, so nothing was saved and your settings are as they were. The message names the rule, for example `move.blocked_folders: has more than 200 entries`. Undo the change, such as removing a blocked folder you no longer need, and try again. If the message doesn't match anything you changed, [report it](https://github.com/duaneoca/bridge-mail-mcp/issues).
 
-### That folder is already blocked, Enter a folder name, Folder names can be at most 512 characters, or You can block at most 200 folders
+### That folder is already on the list, Enter a folder name, Folder names can be at most 512 characters, or The list can have at most 200 folders
 
-The blocked folder you entered wasn't added. Check the name against the folder list in Proton Mail, or remove a blocked folder you no longer need. The app compares names the way the server does, so `Folders/Receipts` and `folders/RECEIPTS/` are the same folder.
+The folder wasn't added to **Don't move mail into these folders**. Check the name against the folder list in Proton Mail, or remove a folder you no longer need there. The app compares names the way the server does, so `Folders/Receipts` and `folders/RECEIPTS/` are the same folder.
 
-### Trash and Spam are always blocked
+### Trash and Spam are always on this list
 
-You tried to block Trash, Spam, or a folder inside one, such as `Folders/Trash`. The server never moves mail into those, whatever the settings say, so there's nothing to add. This covers the other names Trash and Spam go by, such as Junk and Deleted Items.
+You tried to add Trash, Spam, or a folder inside one, such as `Folders/Trash`. The server never moves mail into those, whatever the settings say, so there's nothing to add. This covers the other names Trash and Spam go by, such as Junk and Deleted Items.
 
 ### Folder names can't have an empty part, such as // or a / at the start
 
@@ -1045,9 +1045,13 @@ The app couldn't open `activity.db`, so the Activity list is empty and the statu
 
 The server was updated and the app wasn't. For example, a 0.3.0 server upgrades the activity log as soon as it starts, and a 0.2.0 app can't read the upgraded log. Download the app from the same release as your server: see [install the menu bar app](install.md#optional-install-the-menu-bar-app).
 
+### The certificate line says Not checked yet
+
+This isn't a fault. The server checks Bridge's certificate when it connects to Bridge, which happens the first time the assistant uses a tool that reads or changes mail. The app never connects to Bridge itself, so it can only show what the server found. Ask the assistant to list your mail folders, and the line changes to **Matches the certificate you trusted**.
+
 ### A call was refused in the last 5 minutes
 
-This is a notice, not a fault: the icon is yellow because the server refused a tool call recently, so nothing was changed by that call. Open the window's **Activity** tab and turn on **Show only refusals** to see which call and why. The reason is in plain words, such as "Moving to Trash or Spam is disabled". If the refusal is one you expect, there's nothing to do. Five minutes after the last refusal it stops counting, and the icon shows whatever else is true: green, or still yellow if, for example, the profile is Read only. If the assistant needs that tool, change its permission under **Permissions**.
+This is a notice, not a fault: the icon is yellow because the server refused a tool call recently, so nothing was changed by that call. Choose **Status and Activity** from the menu and turn on **Show only refusals** to see which call and why. The reason is in plain words, such as "Moving to Trash or Spam is disabled". If the refusal is one you expect, there's nothing to do. Five minutes after the last refusal it stops counting, and the icon shows whatever else is true: green, or still yellow if, for example, the profile is Read only. If the assistant needs that tool, change the profile on the **Permissions** tab in Settings.
 
 ### The activity list may be missing the newest calls
 
@@ -1059,7 +1063,7 @@ The assistant hasn't used any tools since the activity log was started, or no se
 
 ### Couldn't turn Open at Login on or off
 
-macOS didn't accept the change. Open **System Settings > General > Login Items & Extensions** and turn bridge-mail-mcp on or off there.
+macOS didn't accept the change you made on the **Permissions** tab in Settings. Open **System Settings > General > Login Items & Extensions** and turn bridge-mail-mcp on or off there.
 
 ### BridgeMailMCP is damaged and can't be opened
 

@@ -24,6 +24,7 @@ Swift Testing, run by `xcodebuild test` in the `swift` workflow. They test `Brid
 - Settings saves: 40 saves at once, before any lock file exists, all land (`SettingsStoreTests.swift`)
 - App model: reading both files, saving a change and showing it at once, blocking by the server's rules, a failed Pause giving the Terminal command, and never creating a missing file (`AppModelTests.swift`)
 - Status: every rule in SPEC section 8 as a table of cases, including red over yellow, stale and future heartbeats, several servers, and a certificate match while Bridge is unreachable; the feed's merging, 500 limit, and restart on a replaced log (`StatusModelTests.swift`)
+- What callers can do, in words: the Permissions line and the remote limit's text for every profile and limit, paused, remote access off, and no `remote` section (`CallerAccessTests.swift`)
 - Every refusal code the server can store has words in the app, and the app lists no others (`server/tests/unit/test_refusal_codes_in_app.py`)
 
 ### Integration tests (`server/tests/integration/`, marker `integration`)
@@ -128,10 +129,10 @@ Run before every release, with the owner present.
 10. Install docs: confirm the Bridge and Claude Desktop screens named in `install.md` match current versions, and that Bridge can still export its certificate so users can compare fingerprints. From M4, add or update screenshots (SPEC section 12; see `decisions/0010-screenshots-from-m4.md`).
 11. `activity.db` shows the calls with `transport = stdio` and a fresh heartbeat; no subjects unless enabled.
 12. Menu bar app, with the AI app open: the icon turns green within 5 seconds; quit the AI app and it turns red within 10 seconds, with "No AI app is running bridge-mail-mcp". VoiceOver reads the icon's meaning.
-13. Menu bar app: Pause from the menu, and the next call refuses with "paused"; Resume, and it works. Switch the profile in Permissions, and the next call obeys it without a restart.
-14. Menu bar app: block a folder, and a move into it shows as a highlighted refusal in Activity with its reason. Adding `trash` or the same folder in other capitals is refused with its message.
+13. Menu bar app: the menu opens Status and Activity, and Settings by click and by Command-Comma. Pause from the menu, and the next call refuses with "paused"; Resume, and it works. Switch the profile in Settings > Permissions, and the next call obeys it without a restart.
+14. Menu bar app: add a folder to "Don't move mail into these folders" with **+**, and a move into it shows as a highlighted refusal in Status and Activity with its reason. Remove it with **-**, add it again, and remove it with the Delete key. Adding `trash` or the same folder in other capitals is refused with its message.
 15. Menu bar app: edit `settings.json` by hand into an invalid file. The icon turns red, Permissions shows the problem and the commands, and Pause shows the Terminal command. While that alert is open, the menu's Pause can still be chosen.
-16. Menu bar app: Open at Login on, log out and in, the app starts; off again.
+16. Menu bar app: Open at Login on, in Settings > Permissions, log out and in, the app starts; off again. Turn it off in System Settings while the Settings window is open, and the switch shows it when you return to the app.
 
 ### Remote access (from 0.3.0)
 
@@ -139,7 +140,7 @@ Follow `docs/remote.md` word for word, as a new user would, and fix the guide wh
 
 1. Auth0: every screen, field, and toggle named in the guide exists with that name. Record anything renamed or moved.
 2. Each tunnel in turn, Cloudflare Tunnel and Tailscale Funnel: `remote status` says running and listening; the public address with no token gives 401 with a `WWW-Authenticate` header naming the metadata; the metadata URL gives JSON with the issuer and `scopes_supported`. With the Cloudflare address rule on, a request from elsewhere gets Cloudflare's 403.
-3. MCP Inspector over HTTP, before adding the Cloudflare address rule (it blocks this Mac) or over Funnel: the sign-in completes, the tool list matches the remote limit, and `list_folders` and `search` work. The calls show in the app's Activity tab marked Remote, with the subject.
+3. MCP Inspector over HTTP, before adding the Cloudflare address rule (it blocks this Mac) or over Funnel: the sign-in completes, the tool list matches the remote limit, and `list_folders` and `search` work. The calls show in the app's Status and Activity window marked Remote, with the subject.
 4. One cloud agent (Claude custom connector): sign in, list folders, search. Leave it overnight with the Mac awake and check it still works the next day (refresh token).
 5. A token with a subject not on the list, an expired token, and a token for another audience are each refused with 401, counted on the app's Remote tab, and logged with a fixed reason, with no token text in `server.log` or `remote-stderr.log`.
 6. Remote limit: with `read_only`, `create_draft` from the cloud agent is refused with the remote limit's reason; `mark_as_read` too.

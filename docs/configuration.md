@@ -29,7 +29,7 @@ cd ~/bridge-mail-mcp/server
 | Pause everything | `uv run bridge-mail-mcp pause` |
 | Resume | `uv run bridge-mail-mcp resume` |
 
-From release 0.2.0, if you installed the [menu bar app](app.md), its **Permissions** section changes the same settings: profile, tool switches, blocked folders, pause, and subjects. It checks each change the same way the commands do and never saves a broken file. The app and the commands can be used side by side; each waits for the other to finish saving.
+From release 0.2.0, if you installed the [menu bar app](app.md), the **Permissions** tab of its Settings window changes the same settings: profile, tool switches, the folders mail can't be moved into, pause, and subjects. It checks each change the same way the commands do and never saves a broken file. The app and the commands can be used side by side; each waits for the other to finish saving.
 
 You can also edit the file in a plain text editor. If you use TextEdit, turn off **Smart Quotes** in **Edit > Substitutions** first, because curly quotes break the file. If the **Format** menu shows **Make Plain Text**, choose it.
 
@@ -107,7 +107,9 @@ The Bridge password is never in this file. It is in your Mac's Keychain. To chan
 
 | Setting | Default | What it does |
 |---|---|---|
-| `move.blocked_folders` | `[]` | Extra folders the assistant may not move mail into, matched by name, ignoring case. Folders inside a blocked folder are blocked too. Up to 200 folders, each up to 512 characters. |
+| `move.blocked_folders` | `[]` | Extra folders the assistant may not move mail into, matched by name, ignoring case. Folders inside a blocked folder are blocked too. Up to 200 folders, each up to 512 characters. The menu bar app calls this list **Don't move mail into these folders**. |
+
+This setting only stops moves. The assistant can still read mail in a blocked folder.
 
 Trash and Spam are always blocked, whether or not they're listed. You can't unblock them. So are folders named Junk, Bin, Deleted, Deleted Items, Deleted Messages, Junk Email, or Junk E-mail, including any folder with one of those names anywhere in its path, such as `Folders/Trash` or `Trash/Old`. Case doesn't matter.
 

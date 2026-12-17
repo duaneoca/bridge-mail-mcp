@@ -14,28 +14,32 @@ The icon in the menu bar is a small envelope. Its color tells you the overall st
 |---|---|
 | Green | An AI app is running bridge-mail-mcp, Bridge is reachable, and the assistant can use the tools your profile allows |
 | Yellow | Working, with something to know: the profile is read-only, bridge-mail-mcp is paused, a call was refused in the last 5 minutes, or the activity list may be missing the newest calls |
-| Red | Something needs fixing before the assistant can get mail, or remote access is on but the remote server isn't running. Open the window to see what and how to fix it |
+| Red | Something needs fixing before the assistant can get mail, or remote access is on but the remote server isn't running. Open **Status and Activity** from the menu to see what and how to fix it |
 
 Red wins over yellow: if anything is red, the icon is red. For a moment after the app opens, before its first check, the envelope is plain. The app checks every second, so the icon catches up within a few seconds of any change. With VoiceOver, the icon reads its meaning in words.
 
-Click the icon for a menu with a one-line status, **Pause** or **Resume**, **Open bridge-mail-mcp**, **Open at Login**, and **Quit**. If the settings file is missing or has a problem, **Pause** says why it can't save and gives the command that pauses from Terminal.
+Click the icon for a menu with a one-line status, **Status and Activity**, **Pause** or **Resume**, **Settings…**, and **Quit**. While the menu is open, Command-Comma opens Settings. If the settings file is missing or has a problem, **Pause** says why it can't save and gives the command that pauses from Terminal.
 
-## Status
+## Status and Activity
+
+This window shows what's happening: the status lines at the top, and the assistant's calls below them. You can leave it open while the assistant works.
+
+### Status
 
 Each line has a colored dot: green when it's fine, yellow for something to know, red when something needs fixing, and grey when the result isn't known or isn't current, such as before the server's first check.
 
 - **AI app.** Whether an AI app on this Mac is running bridge-mail-mcp right now. While only the remote server runs, this is grey, not red, so using bridge-mail-mcp only remotely doesn't keep the icon red. Your AI app starts the server when it opens and stops it when it quits, so this is red while the AI app is closed. If two AI apps both use bridge-mail-mcp, it says so.
-- **Settings.** Your profile, or why every tool refuses: not set up, a problem in the settings file, or paused.
+- **Permissions.** What the assistant can do right now. If you've set up [remote access](remote.md), it shows callers on this Mac and remote callers separately, such as **Local: Organize · Remote: Read only**. Remote callers never get more than local ones, so they show **Read only** whenever the profile is Read only, and **Off** while remote access is off. Otherwise the line shows only your profile. If every tool refuses, it says why: not set up, a problem in the settings file, or paused.
 - **Bridge.** Whether Proton Mail Bridge answers on the port in your settings. The server checks this every 10 seconds without logging in.
-- **Certificate.** Whether Bridge's certificate matched the one you trusted during setup, the last time the server connected. Until the assistant uses a tool, and again right after you trust a new certificate with `setup --repin`, this says **Not checked yet**. If the trusted certificate is missing or can't be used, it shows the problem straight away, without waiting for a tool. While Bridge can't be reached, an earlier match says **Not checked since Bridge became unreachable**, because it says nothing about whatever answers now.
+- **Certificate.** Whether Bridge's certificate matched the one you trusted during setup, the last time the server connected. Until the assistant first uses a tool that reads or changes mail, and again right after you trust a new certificate with `setup --repin`, this says **Not checked yet**. That's normal: the server checks the certificate when it connects to Bridge, and the app never connects to Bridge itself. If the trusted certificate is missing or can't be used, it shows the problem straight away, without waiting for a tool. While Bridge can't be reached, an earlier match says **Not checked since Bridge became unreachable**, because it says nothing about whatever answers now.
 - **Remote.** Shown only once you've started setting up [remote access](remote.md). **Off** (grey) while it's switched off. **On, and the remote server is running** (green) while the remote server is running. **The remote server is starting** (yellow) for a few seconds after you switch it on. **Remote access is on, but the remote server isn't running** (red) otherwise; see [troubleshooting](troubleshooting.md#remote-access-is-on-but-the-remote-server-isnt-running). **Remote access is off, but a remote server is still running** (yellow) means remote calls are refused but something is still listening; see [troubleshooting](troubleshooting.md#remote-access-is-off-but-a-remote-server-is-still-running). If the activity log can't be read, the line says the app can't tell whether the remote server is running.
 - **Activity.** Shown only when there's something to know: a call was refused in the last 5 minutes, or the activity list may be missing the newest calls.
 
 The Bridge and certificate lines show the time the server found that result.
 
-Every red line has its fix on the [troubleshooting](troubleshooting.md#menu-bar-app) page, and the Status tab links to it while anything is red.
+Every red line has its fix on the [troubleshooting](troubleshooting.md#menu-bar-app) page, and the window links to it while anything is red.
 
-## Activity
+### Activity
 
 A live list of every tool call, newest first: the time, the tool, the folder, how many messages, and the outcome. A call that is still running shows **Running**.
 
@@ -45,25 +49,30 @@ A live list of every tool call, newest first: the time, the tool, the folder, ho
 - Calls from a remote agent are marked **Remote**, with the caller's subject from its sign-in token.
 - **Show only refusals** hides everything else, and **Show only remote calls** hides local calls. Turn both on to see only refused remote calls.
 
-The list shows up to 500 recent calls. The activity log on disk keeps 30 days. Subjects appear only if you turn them on under Permissions.
+The list shows up to 500 recent calls. The activity log on disk keeps 30 days. Subjects appear only if you turn on **Log subjects** in Settings.
 
 The activity log is a file any program running as you could write to, so the app treats what it reads there as untrusted and shows it as plain text.
 
-## Permissions
+## Settings
+
+This window is for everything you can change or look up. It has three tabs, and reopens on the one you used last.
+
+### Permissions
 
 Changes save at once and apply to the assistant's next tool call. You don't need to restart anything. Some AI apps keep showing the old list of tools until they restart, but a tool your settings don't allow still refuses.
 
-- **Profile.** **Read only** (the default), **Organize** (also drafts, moves, and flags), or **Custom**. See [profiles](configuration.md#profiles).
+- **Profile.** **Read only** (the default), **Organize** (also drafts, moves, and flags), or **Custom**. It applies to every AI app, on this Mac and remote. The Remote tab can limit remote callers further, but never give them more. See [profiles](configuration.md#profiles).
 - **Tools.** Under Custom, one switch each for `create_draft`, `move_message`, and `set_flags`. The read tools are always on. Switching to Custom turns on whichever of these the settings file already had on, so check the switches after you choose it.
-- **Blocked folders.** Folders the assistant may not move mail into, as Bridge names them (for example `Folders/Receipts`). Blocking a folder also blocks every folder inside it. The app compares names the way the server does, ignoring capitals and a trailing `/`, so it won't add the same folder twice. Trash and Spam are listed as always blocked and can't be added or removed. Invisible characters in a name, such as the ones some emoji carry, are shown as escapes like `\ufe0f`, so a name that only looks right stands out.
+- **Don't move mail into these folders.** The assistant can't move mail into these folders, or into any folder inside them. It can still read the mail in them. Click **+** to add a folder, as Bridge names it (for example `Folders/Receipts`). To remove one, select it and click **-** or press Delete. The app compares names the way the server does, ignoring capitals and a trailing `/`, so it won't add the same folder twice. Trash and Spam are always on the list and can't be removed. Invisible characters in a name, such as the ones some emoji carry, are shown as escapes like `\ufe0f`, so a name that only looks right stands out.
 - **Pause.** Makes every tool refuse, including `get_permissions`, until you resume. The same as `bridge-mail-mcp pause` for a working settings file. If the file has a problem, every tool already refuses, and only the `pause` command can replace the broken file. If Pause fails for any reason, the message gives that command to run in Terminal.
 - **Log subjects.** Adds message subjects to the activity log. Off by default, because any program running as you can read the log.
+- **Open at Login.** Opens the menu bar app when you log in to your Mac. It's off until you turn it on. The assistant's access works the same whether or not the app is open.
 
 The app saves your change the same careful way the `settings` commands do: it checks the result first, so it never writes a broken file, and it waits for any other program that is changing the settings at the same moment.
 
-If the settings file is missing or has a problem, the app won't change it, so it can't make things worse. Permissions shows the command that fixes it instead. Every call refuses meanwhile, remote ones included, and the Remote tab still offers **Stop the remote server** if it's registered.
+If the settings file is missing or has a problem, the app won't change it, so it can't make things worse. The Permissions tab shows the command that fixes it instead. Every call refuses meanwhile, remote ones included, and the Remote tab still offers **Stop the remote server** if it's registered.
 
-## Remote
+### Remote
 
 Remote access lets an AI agent in the cloud use your mail tools through a web address. Set it up first with the [remote access guide](remote.md). Until the settings have a `remote` section, this tab only links to the guide.
 
@@ -74,25 +83,25 @@ Remote access lets an AI agent in the cloud use your mail tools through a web ad
   cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp remote register
   ```
 
-- **Server.** The same as the Remote line on the Status tab.
+- **Server.** The same as the Remote line in Status and Activity.
 - **Stop the remote server.** Shown when remote access is off but a remote server is still running, for example after a stop that failed. It does the same as switching off.
 - **The remote server uses a different data folder.** Shown at the top of the tab, even before remote access is set up here, when `remote register` was run with `BRIDGE_MAIL_MCP_HOME` set. The server then reads settings the app doesn't change, so the switch can't turn its remote access off. The tab shows the commands that unregister it and register it again with the usual folder.
-- **Remote limit.** The most a remote caller may do: **Read only** (the default) or **Organize**. A remote call also needs your profile on the Permissions tab and its token's scopes to allow it. See [what a remote caller can do](remote.md#what-a-remote-caller-can-do).
+- **Remote limit.** What remote callers may use:
+  - **Read only** (the default). They can only read, even if the Permissions tab allows more.
+  - **Same as Permissions tab.** They get whatever your profile allows, and the text under it says what that is now. If you change the profile, this changes with it.
+
+  The line below says what remote callers can do right now. A remote caller's sign-in token can narrow this further, which the app can't see. Pause and the list of folders mail can't be moved into always apply to remote callers too. See [what a remote caller can do](remote.md#what-a-remote-caller-can-do).
 - **Last remote call.** The newest call from a remote agent: the tool, the caller, and the time, however long ago.
 - **Requests refused for authentication.** How many requests the running remote server refused because they had no valid token, and the newest one's time. Anyone who knows your public address can send such requests, so they don't change the icon's color. A large or growing number means someone is trying the address; the [threat model](threat-model.md) says what protects you.
 - **Setup.** The public address, issuer, allowed subjects, and port, read only. Change them with the `settings remote` commands in [step 3 of the guide](remote.md#step-3-tell-bridge-mail-mcp-about-it).
 
-## Account
+### Account
 
 Shows the Bridge username, host, port, and connection security from your settings. You can't change them here yet. To change them, or to store a new Bridge password, run setup in Terminal:
 
 ```bash
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
 ```
-
-## Open at login
-
-Choose **Open at Login** in the menu to start the app when you log in. It's off until you turn it on. Choose it again to turn it off.
 
 ## What the app doesn't do
 

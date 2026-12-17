@@ -4,6 +4,13 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+
+- The menu bar app has two windows instead of one. **Status and Activity** shows the status lines with the assistant's calls below them. **Settings…**, which replaces **Open bridge-mail-mcp**, has the Permissions, Remote, and Account tabs, and reopens on the last one you used. **Open at Login** moved from the menu to the Permissions tab. See [the menu bar app](docs/app.md).
+- The app says more clearly who a permission applies to. The Permissions line in Status and Activity, formerly Settings, shows what callers on this Mac and remote callers can do now, such as "Local: Organize · Remote: Read only". The remote limit's choices are **Same as Permissions tab** (formerly Organize) and **Read only**, with a line saying what remote callers can do right now. The permissions themselves and `settings.json` haven't changed.
+- The app's **Blocked folders** list is now called **Don't move mail into these folders**, and says that the assistant can still read mail in them. You add and remove folders with **+** and **-**. The messages for a folder that can't be added say "on the list" instead of "blocked"; see [troubleshooting](docs/troubleshooting.md#that-folder-is-already-on-the-list-enter-a-folder-name-folder-names-can-be-at-most-512-characters-or-the-list-can-have-at-most-200-folders).
+- The app explains a certificate that is [not checked yet](docs/troubleshooting.md#the-certificate-line-says-not-checked-yet).
+
 ## [0.3.0] - 2026-12-11
 
 ### Added

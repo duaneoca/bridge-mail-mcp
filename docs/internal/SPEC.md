@@ -362,14 +362,21 @@ Red wins over yellow. The icon has an accessibility label that says the color's 
 
 ### Menu
 
-A status line, Pause or Resume, Open bridge-mail-mcp, Open at Login (a checkmark, off by default), and Quit.
+A status line, Status and Activity, Pause or Resume, Settings (Command-Comma), and Quit.
 
-### Window
+### Windows
 
-- **Status:** Bridge, server, MCP client, cert. Each with a plain-language fix when it's red
+Two windows, from 0.3.1. **Status and Activity** shows what's happening, with no tabs: the status lines above the live feed. **Settings** holds everything the user can change or look up, in three tabs (Permissions, Remote, Account). It's titled "Settings" on every tab and reopens on the last one used, which is kept in the app's preferences, not in `settings.json`.
+
+Status and Activity:
+
+- **Status:** Bridge, server, MCP client, cert, permissions. Each with a plain-language fix when it's red. The Permissions line shows what local and remote callers can do now ("Local: Organize · Remote: Read only"), or only the profile when there's no `remote` section; its color, and the menu's one-line status, are about the profile alone. A certificate not checked yet says that the server checks it when it connects to Bridge and that the app never does
 - **Activity:** live feed from `activity.db`, rejected calls highlighted, with a filter to show only refusals. The newest 500 calls are kept in memory
-- **Permissions:** profile picker, per-tool toggles under Custom, blocked folders (Trash and Spam listed as always blocked; names compared as `policy.normalize_folder_name` compares them, kept in step by `shared/folder-names.json` and case-folding and unassigned-character tables generated from Python), kill switch (a failed Pause gives the `bridge-mail-mcp pause` command), subjects in the activity log
-- **Remote (M3):** whether remote access is on, whether the HTTP server is running (a fresh heartbeat with transport `http`; "starting" for 20 seconds after the switch turns it on), the public URL, the last remote call (time, tool, caller; looked up once per log file, however old, then kept current from new calls), and requests refused for authentication (summed over running HTTP servers, capped at 1,000,000, a time in the future not shown). A **Remote access** switch and the remote ceiling picker. Issuer, URL, allowed subjects, and port are shown read-only with a link to the `settings remote` commands. The Status section gets a Remote line once the settings have a `remote` section; red while remote access is on and no HTTP server runs. The AI app line counts only stdio servers. While remote access is off or the settings can't be used, a fresh HTTP heartbeat gives a yellow "still running" line (not for 15 seconds after the app's own stop, while the last row ages out); with remote access on and the activity log unreadable, the line says the app can't tell. When the only running server is the HTTP one, the AI app line is grey rather than red, so remote-only use doesn't hide every other red line. The app reads only heartbeat rows seen up to 10 seconds ahead, so rows dated in the future can't push the real ones out of the read, and the newest remote call is looked up with the row checks in SQL, again after any read that brought 500 new calls. Refused requests don't change the icon, since anyone with the public address can cause them. The Activity feed marks remote calls with their caller and can show only remote calls
+
+Settings:
+
+- **Permissions:** profile picker (with a note that it applies to local and remote callers), per-tool toggles under Custom, "Don't move mail into these folders" (`move.blocked_folders`, a list with + and -, Trash and Spam always on it, and a note that it doesn't stop reading; names compared as `policy.normalize_folder_name` compares them, kept in step by `shared/folder-names.json` and case-folding and unassigned-character tables generated from Python), kill switch (a failed Pause gives the `bridge-mail-mcp pause` command), subjects in the activity log, and Open at Login (off by default)
+- **Remote (M3):** whether remote access is on, whether the HTTP server is running (a fresh heartbeat with transport `http`; "starting" for 20 seconds after the switch turns it on), the public URL, the last remote call (time, tool, caller; looked up once per log file, however old, then kept current from new calls), and requests refused for authentication (summed over running HTTP servers, capped at 1,000,000, a time in the future not shown). A **Remote access** switch and the remote ceiling picker, whose choices are "Same as Permissions tab" (`organize`, with what the profile allows now) and "Read only" (`read_only`), with a line saying what remote callers can do now. Issuer, URL, allowed subjects, and port are shown read-only with a link to the `settings remote` commands. The Status section gets a Remote line once the settings have a `remote` section; red while remote access is on and no HTTP server runs. The AI app line counts only stdio servers. While remote access is off or the settings can't be used, a fresh HTTP heartbeat gives a yellow "still running" line (not for 15 seconds after the app's own stop, while the last row ages out); with remote access on and the activity log unreadable, the line says the app can't tell. When the only running server is the HTTP one, the AI app line is grey rather than red, so remote-only use doesn't hide every other red line. The app reads only heartbeat rows seen up to 10 seconds ahead, so rows dated in the future can't push the real ones out of the read, and the newest remote call is looked up with the row checks in SQL, again after any read that brought 500 new calls. Refused requests don't change the icon, since anyone with the public address can cause them. The Activity feed marks remote calls with their caller and can show only remote calls
 - **Account:** Bridge username, host, port, and connection security, read-only, with the `bridge-mail-mcp setup` command for changes. Editing them, writing the app password to the Keychain, and re-pinning the certificate are M4
 - **Setup (M4):** install or update the server runtime, add or repair the MCP client config entry, restart the client
 
@@ -381,7 +388,7 @@ A status line, Pause or Resume, Open bridge-mail-mcp, Open at Login (a checkmark
 - The app cannot restart the server directly. When the heartbeat goes stale, it offers to restart the MCP client (M4).
 - Editing an MCP client's config file (M4): back it up first with a timestamp, merge only the `bridge-mail-mcp` entry, keep everything else byte-for-byte where possible, validate before writing. Claude Desktop's `claude_desktop_config.json` is the first supported client; others are added per client.
 - Not sandboxed (it needs Application Support, client configs, and process checks). No App Group, so anyone can build from source with their own signing team.
-- Launch at login is opt-in, through `SMAppService`.
+- Launch at login is opt-in, through `SMAppService`, on the Permissions tab.
 
 ## 9. Packaging and distribution
 
