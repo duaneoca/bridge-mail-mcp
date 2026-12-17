@@ -39,8 +39,11 @@ public enum CallerAccess {
 
     /// What remote callers can do right now, in one or two sentences.
     public static func remoteNow(_ settings: Settings) -> String {
-        guard let remote = settings.remote, isOn(remote) else {
+        guard let remote = settings.remote, remote.enabled else {
             return "Remote access is off, so remote callers can't do anything."
+        }
+        guard isOn(remote) else {
+            return "Remote access isn't completely set up, so remote callers can't do anything."
         }
         if settings.killSwitch {
             return

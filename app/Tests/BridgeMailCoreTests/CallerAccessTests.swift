@@ -94,7 +94,9 @@ struct CallerAccessTests {
     @Test func incompleteSetupCountsAsOff() {
         var settings = Self.settings(.organize)
         settings.remote?.allowedSubjects = []
-        #expect(CallerAccess.remoteNow(settings) == Self.off)
+        #expect(
+            CallerAccess.remoteNow(settings)
+                == "Remote access isn't completely set up, so remote callers can't do anything.")
         #expect(CallerAccess.permissionsLine(settings) == "Local: Organize · Remote: Off")
     }
 }

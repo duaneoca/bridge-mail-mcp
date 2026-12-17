@@ -12,7 +12,7 @@ struct StatusWindow: View {
                 .scrollDisabled(true)
                 .fixedSize(horizontal: false, vertical: true)
             ActivityView(model: model)
-                .frame(minHeight: 180)
+                .frame(minHeight: 120)
         }
         // No minimum height here: the window's is what the lines and list need,
         // and it grows when a line is added, so none is ever cut off.

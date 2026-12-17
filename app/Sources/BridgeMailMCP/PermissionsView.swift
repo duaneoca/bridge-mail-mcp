@@ -147,6 +147,7 @@ private struct FolderSection: View {
                         Text(verbatim: BlockedFolders.display(folder))
                             .lineLimit(1)
                             .truncationMode(.middle)
+                            .help(Text(verbatim: BlockedFolders.display(folder)))
                     }
                 }
                 .environment(\.defaultMinListRowHeight, Self.rowHeight)
@@ -243,7 +244,7 @@ private struct AddFolderSheet: View {
         Task { @MainActor in
             problem = await model.block(folder)
             isAdding = false
-            if problem == nil { dismiss() }
+            if problem == nil { dismiss() } else { isFocused = true }
         }
     }
 }

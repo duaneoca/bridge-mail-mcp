@@ -457,7 +457,7 @@ User-facing, in `docs/` unless noted:
 - `install.md`: from "I have a Mac and a Proton plan" to "my assistant listed my folders," with screenshots of every Bridge and app screen involved (from M4; 0.1.0 is text-only, see `decisions/0010-screenshots-from-m4.md`)
 - `configuration.md`: every setting, its default, and what it changes
 - `remote.md` (from M3): remote access, the Auth0 walkthrough, Cloudflare Tunnel and Tailscale Funnel, and connecting a client
-- `app.md` (from M2): the menu bar app, every section of its window, what each icon color means, and every message it shows
+- `app.md` (from M2): the menu bar app, every section of its windows, what each icon color means, and every message it shows
 - `tools.md`: every tool, its inputs, its outputs, which profile allows it
 - `threat-model.md`: section 6 expanded
 - `troubleshooting.md`: every error message the server or app can produce, with its fix
