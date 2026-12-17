@@ -7,7 +7,9 @@ struct AppInfoTests {
         #expect(AppInfo.displayName == "bridge-mail-mcp")
     }
 
-    @Test func mainWindowIDIsNotEmpty() {
-        #expect(!AppInfo.mainWindowID.isEmpty)
+    @Test func windowsHaveDifferentIDs() {
+        #expect(!AppInfo.statusWindowID.isEmpty)
+        #expect(!AppInfo.settingsWindowID.isEmpty)
+        #expect(AppInfo.statusWindowID != AppInfo.settingsWindowID)
     }
 }

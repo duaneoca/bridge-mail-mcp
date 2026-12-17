@@ -23,12 +23,25 @@ struct BridgeMailMCPApp: App {
                 )
         }
 
-        Window(AppInfo.displayName, id: AppInfo.mainWindowID) {
-            MainWindow(model: model)
-        }
         // A menu bar app opens no window at launch.
+        Window(WindowTitle.status, id: AppInfo.statusWindowID) {
+            StatusWindow(model: model)
+        }
         .defaultLaunchBehavior(.suppressed)
+        .defaultSize(width: 640, height: 620)
+
+        Window(WindowTitle.settings, id: AppInfo.settingsWindowID) {
+            SettingsWindow(model: model)
+        }
+        .defaultLaunchBehavior(.suppressed)
+        .defaultSize(width: 640, height: 620)
     }
+}
+
+/// Window titles. The menu item that opens each window starts with the same words.
+enum WindowTitle {
+    static let status = "Status and Activity"
+    static let settings = "Settings"
 }
 
 /// The menu bar icon: an envelope colored by the status.
@@ -86,6 +99,7 @@ struct MenuContent: View {
 
     var body: some View {
         Text(verbatim: model.hasRead ? model.status.summary : "Checking...")
+        Button(WindowTitle.status) { open(AppInfo.statusWindowID) }
         Divider()
         // Shown for a missing or broken file too: Pause then explains why it
         // can't save and gives the Terminal command that always works.
@@ -94,23 +108,17 @@ struct MenuContent: View {
             Alerts.saving { await model.setPaused(!paused) }
         }
         .disabled(model.isSaving || !model.hasRead)
-        Button("Open \(AppInfo.displayName)") {
-            openWindow(id: AppInfo.mainWindowID)
-            NSApplication.shared.activate()
-        }
-        // Read from macOS each time the menu is drawn, so a change made in
-        // System Settings shows here too.
-        Toggle(
-            "Open at Login",
-            isOn: Binding(
-                get: { LoginItem.isEnabled },
-                set: { wanted in
-                    if let message = LoginItem.set(wanted) { Alerts.show(message) }
-                }))
+        Button(WindowTitle.settings + "\u{2026}") { open(AppInfo.settingsWindowID) }
+            .keyboardShortcut(",")
         Divider()
         Button("Quit") {
             NSApplication.shared.terminate(nil)
         }
         .keyboardShortcut("q")
+    }
+
+    private func open(_ window: String) {
+        openWindow(id: window)
+        NSApplication.shared.activate()
     }
 }

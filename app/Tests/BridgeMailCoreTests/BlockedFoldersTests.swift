@@ -74,4 +74,12 @@ import Testing
         let list = ["caf\u{e9}", "cafe\u{301}", "Other"]
         #expect(BlockedFolders.removing("cafe\u{301}", from: list) == ["caf\u{e9}", "Other"])
     }
+
+    /// These are troubleshooting headings, so a change needs the docs changed too.
+    @Test func messagesNameTheList() {
+        #expect(BlockedFolderError.alreadyBlocked.message == "That folder is already on the list")
+        #expect(BlockedFolderError.tooMany.message == "The list can have at most 200 folders")
+        #expect(
+            BlockedFolderError.alwaysBlocked.message == "Trash and Spam are always on this list")
+    }
 }

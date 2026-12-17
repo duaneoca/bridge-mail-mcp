@@ -67,7 +67,41 @@ struct StatusModelTests {
         let status = Self.status([Self.beat(bridge: nil, pin: nil)])
         #expect(status.level == .good)
         #expect(Self.line(status, .bridge)?.level == .unknown)
+        #expect(status.summary == "Working")
         #expect(Self.line(status, .certificate)?.text == "Not checked yet")
+        #expect(
+            Self.line(status, .certificate)?.detail
+                == "The server checks this when it connects to Bridge. This app never connects to Bridge itself."
+        )
+        #expect(Self.line(status, .bridge)?.detail == nil)
+    }
+
+    @Test func onlyTheUncheckedCertificateIsExplained() {
+        for beat in [
+            Self.beat(pin: true), Self.beat(pin: false), Self.beat(bridge: false, pin: true),
+        ] {
+            #expect(Self.status([beat]).lines.allSatisfy { $0.detail == nil })
+        }
+    }
+
+    /// The window shows local and remote callers; the menu and icon keep the
+    /// profile's name, and the color is about the profile alone.
+    @Test(arguments: [
+        (Profile.readOnly, "Local: Read only · Remote: Read only", StatusLevel.notice, "Read only"),
+        (.organize, "Local: Organize · Remote: Read only", .good, "Working"),
+    ])
+    func permissionsLineShowsBothCallers(
+        profile: Profile, text: String, level: StatusLevel, summary: String
+    ) {
+        let settings = CallerAccessTests.settings(profile, remote: .readOnly)
+        let remoteBeat = ServerBeat(
+            pid: 2, startedAt: Self.now, lastSeen: Self.now, version: "0.3.0", transport: "http",
+            settingsState: .ok, profile: "organize", bridgeReachable: true,
+            bridgeCheckedAt: Self.now, pinOK: nil, pinCheckedAt: nil)
+        let status = Self.status([Self.beat(), remoteBeat], settings: .valid(settings))
+        #expect(Self.line(status, .settings)?.text == text)
+        #expect(Self.line(status, .settings)?.level == level)
+        #expect(status.summary == summary)
     }
 
     @Test(arguments: [

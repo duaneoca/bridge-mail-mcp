@@ -1,55 +1,23 @@
 import BridgeMailCore
 import SwiftUI
 
-struct MainWindow: View {
+/// What's happening: the status lines, with the assistant's calls below them.
+struct StatusWindow: View {
     let model: AppModel
 
     var body: some View {
-        TabView {
-            Tab("Status", systemImage: "checkmark.circle") {
-                StatusView(model: model)
-            }
-            Tab("Activity", systemImage: "list.bullet") {
-                ActivityView(model: model)
-            }
-            Tab("Permissions", systemImage: "lock") {
-                PermissionsView(model: model)
-            }
-            Tab("Remote", systemImage: "globe") {
-                RemoteView(model: model)
-            }
-            Tab("Account", systemImage: "person") {
-                AccountView(model: model)
-            }
+        VStack(spacing: 0) {
+            StatusView(model: model)
+                // As tall as its lines, so the activity list gets the rest.
+                .scrollDisabled(true)
+                .fixedSize(horizontal: false, vertical: true)
+            ActivityView(model: model)
+                .frame(minHeight: 180)
         }
-        .frame(minWidth: 560, minHeight: 420)
+        // No minimum height here: the window's is what the lines and list need,
+        // and it grows when a line is added, so none is ever cut off.
+        .frame(minWidth: 560)
     }
-}
-
-/// A command to copy into Terminal.
-struct CommandText: View {
-    let command: String
-
-    var body: some View {
-        Text(verbatim: command)
-            .font(.system(.body, design: .monospaced))
-            .textSelection(.enabled)
-            .padding(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-    }
-}
-
-enum Links {
-    static let troubleshooting = URL(
-        string:
-            "https://github.com/duaneoca/bridge-mail-mcp/blob/main/docs/troubleshooting.md#menu-bar-app"
-    )
-    static let setupCommand = "cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup"
-    static let settingsShowCommand =
-        "cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp settings show"
-    static let remoteGuide = URL(
-        string: "https://github.com/duaneoca/bridge-mail-mcp/blob/main/docs/remote.md")
 }
 
 extension StatusLevel {
@@ -87,6 +55,12 @@ struct StatusView: View {
                     VStack(alignment: .trailing, spacing: 2) {
                         Text(verbatim: line.text)
                             .multilineTextAlignment(.trailing)
+                        if let detail = line.detail {
+                            Text(verbatim: detail)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.trailing)
+                        }
                         if let checked = line.checkedAt {
                             Text("Checked at \(checked.formatted(date: .omitted, time: .standard))")
                                 .font(.caption)
@@ -112,7 +86,7 @@ struct StatusView: View {
     static func title(_ kind: StatusLine.Kind) -> String {
         switch kind {
         case .aiApp: return "AI app"
-        case .settings: return "Settings"
+        case .settings: return "Permissions"
         case .bridge: return "Bridge"
         case .certificate: return "Certificate"
         case .refusals: return "Activity"
@@ -145,11 +119,15 @@ struct ActivityView: View {
 
     var body: some View {
         VStack(alignment: .leading) {
+            Text("Activity")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+                .padding([.horizontal])
             HStack {
                 Toggle("Show only refusals", isOn: $onlyRefusals)
                 Toggle("Show only remote calls", isOn: $onlyRemote)
             }
-            .padding([.horizontal, .top])
+            .padding(.horizontal)
             if let problem = model.feed.shownProblem {
                 ContentUnavailableView(
                     "The activity log can't be read", systemImage: "exclamationmark.triangle",
@@ -222,43 +200,5 @@ struct CallRow: View {
         .clipped()
         .padding(.vertical, 2)
         .listRowBackground(call.outcome == .refused ? Color.red.opacity(0.12) : nil)
-    }
-}
-
-// MARK: Account
-
-struct AccountView: View {
-    let model: AppModel
-
-    var body: some View {
-        Form {
-            switch model.settings {
-            case .valid(let settings):
-                if let account = settings.account {
-                    LabeledContent("Bridge username") {
-                        Text(verbatim: DisplayText.clean(account.bridgeUser, limit: 320))
-                            .textSelection(.enabled)
-                    }
-                    LabeledContent("Host") { Text(verbatim: account.imapHost) }
-                    LabeledContent("Port") { Text(verbatim: String(account.imapPort)) }
-                    LabeledContent("Security") {
-                        Text(account.imapSecurity == .starttls ? "STARTTLS" : "SSL")
-                    }
-                } else {
-                    Text("No account is set up.")
-                }
-            case .missing:
-                Text("bridge-mail-mcp isn't set up yet.")
-            case .invalid:
-                Text("The settings file has a problem. See Permissions.")
-            }
-            Section {
-                Text(
-                    "You can't change these here yet. To change them, or to store a new Bridge password, run setup in Terminal:"
-                )
-                CommandText(command: Links.setupCommand)
-            }
-        }
-        .formStyle(.grouped)
     }
 }

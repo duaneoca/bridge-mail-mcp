@@ -1,8 +1,10 @@
+import AppKit
 import BridgeMailCore
 import SwiftUI
 
-/// Profile, tools, blocked folders, pause, and subjects. Every control saves
-/// through `AppModel.change`, which changes only that one setting.
+/// Profile, tools, folders mail can't be moved into, pause, and subjects. Every
+/// control saves through `AppModel.change`, which changes only that one setting.
+/// Open at Login is at the end; it's macOS's setting, not in the settings file.
 struct PermissionsView: View {
     let model: AppModel
 
@@ -15,6 +17,7 @@ struct PermissionsView: View {
                 Text("Settings can't be changed here until bridge-mail-mcp is set up.")
                 Text("Run setup in Terminal. It creates a read-only settings file:")
                 CommandText(command: Links.setupCommand)
+                OpenAtLoginSection()
             }
             .formStyle(.grouped)
         case .invalid(let problem):
@@ -28,6 +31,7 @@ struct PermissionsView: View {
                 CommandText(command: Links.settingsShowCommand)
                 Text("To make every tool refuse on purpose while you fix it, run:")
                 CommandText(command: AppModel.pauseCommand)
+                OpenAtLoginSection()
             }
             .formStyle(.grouped)
         }
@@ -37,8 +41,6 @@ struct PermissionsView: View {
 private struct PermissionsForm: View {
     let model: AppModel
     let settings: BridgeMailCore.Settings
-    @State private var newFolder = ""
-    @State private var folderError: String?
 
     private func save(_ edit: @escaping @Sendable (inout BridgeMailCore.Settings) -> Void) {
         Alerts.saving { await model.change(edit) }
@@ -87,38 +89,13 @@ private struct PermissionsForm: View {
                     Text("The read tools are always on.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                Text(
+                    "Applies to every AI app, on this Mac and remote. The Remote tab can limit remote callers further."
+                )
+                .font(.caption).foregroundStyle(.secondary)
             }
 
-            Section("Blocked folders") {
-                LabeledContent("Trash and Spam") {
-                    Text("Always blocked").foregroundStyle(.secondary)
-                }
-                // By position: Swift treats some differently written names as equal.
-                ForEach(Array(settings.blockedFolders.enumerated()), id: \.offset) { _, folder in
-                    LabeledContent {
-                        Button("Remove") {
-                            Alerts.saving { await model.unblock(folder) }
-                        }
-                    } label: {
-                        Text(verbatim: BlockedFolders.display(folder))
-                            .lineLimit(1)
-                            .clipped()
-                    }
-                }
-                HStack {
-                    TextField(
-                        "Folder, as Bridge names it (for example Folders/Receipts)",
-                        text: $newFolder
-                    )
-                    .onSubmit(add)
-                    Button("Add", action: add)
-                }
-                if let folderError {
-                    Text(verbatim: folderError).foregroundStyle(.red)
-                }
-                Text("Blocking a folder also blocks every folder inside it.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            FolderSection(model: model, folders: settings.blockedFolders)
 
             Section("Activity log") {
                 Toggle(
@@ -134,20 +111,167 @@ private struct PermissionsForm: View {
 
             Text("Changes apply to the assistant's next tool call.")
                 .font(.caption).foregroundStyle(.secondary)
+
+            OpenAtLoginSection()
         }
         .formStyle(.grouped)
         .disabled(model.isSaving)
     }
+}
+
+/// The folders mail can't be moved into, with + and - below the list.
+private struct FolderSection: View {
+    let model: AppModel
+    let folders: [String]
+    /// By position: Swift treats some differently written names as equal.
+    @State private var selection: Int?
+    @State private var isAdding = false
+
+    /// A row's height and the most rows shown before the list scrolls.
+    private static let rowHeight: CGFloat = 28
+    private static let maxRows = 8
+
+    private var selectedFolder: String? {
+        guard let selection, folders.indices.contains(selection) else { return nil }
+        return folders[selection]
+    }
+
+    var body: some View {
+        Section {
+            VStack(spacing: 0) {
+                List(selection: $selection) {
+                    LabeledContent("Trash and Spam") { Text("Always on this list") }
+                        .foregroundStyle(.secondary)
+                        .selectionDisabled()
+                    ForEach(Array(folders.enumerated()), id: \.offset) { _, folder in
+                        Text(verbatim: BlockedFolders.display(folder))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                .environment(\.defaultMinListRowHeight, Self.rowHeight)
+                .frame(height: Self.rowHeight * CGFloat(min(folders.count + 2, Self.maxRows)))
+                .onDeleteCommand(perform: remove)
+                Divider()
+                HStack(spacing: 0) {
+                    Button {
+                        isAdding = true
+                    } label: {
+                        Image(systemName: "plus").frame(width: 28, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Add folder")
+                    .help("Add folder")
+                    Divider()
+                    Button(action: remove) {
+                        Image(systemName: "minus").frame(width: 28, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Remove folder")
+                    .help("Remove folder")
+                    .disabled(selectedFolder == nil)
+                    Divider()
+                    Spacer()
+                }
+                .buttonStyle(.borderless)
+                .frame(height: 24)
+            }
+            .listRowInsets(EdgeInsets())
+        } header: {
+            Text("Don't move mail into these folders")
+        } footer: {
+            Text(
+                "Folders inside these are covered too. The assistant can still read mail in all of them."
+            )
+            .font(.caption).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        // By bytes, for the same reason as above. After any change, the same
+        // position can be another folder.
+        .onChange(of: folders.map { Array($0.utf8) }) { selection = nil }
+        .sheet(isPresented: $isAdding) { AddFolderSheet(model: model) }
+    }
+
+    private func remove() {
+        guard let folder = selectedFolder else { return }
+        Alerts.saving { await model.unblock(folder) }
+    }
+}
+
+/// Asks for a folder's name, and stays open with the reason if it can't be added.
+private struct AddFolderSheet: View {
+    let model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var isFocused: Bool
+    @State private var name = ""
+    @State private var problem: String?
+    @State private var isAdding = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Add a folder").font(.headline)
+            TextField("Folder name", text: $name, prompt: Text("Folders/Receipts"))
+                .textFieldStyle(.roundedBorder)
+                .focused($isFocused)
+                .onChange(of: name) { problem = nil }
+            if let problem {
+                Text(verbatim: problem)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text("Type the name as Bridge shows it, such as Folders/Receipts.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Add", action: add)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(isAdding)
+            }
+            .padding(.top, 4)
+        }
+        .padding(20)
+        .frame(width: 380)
+        .onAppear { isFocused = true }
+    }
 
     private func add() {
-        let folder = newFolder
+        guard !isAdding else { return }
+        isAdding = true
+        let folder = name
         Task { @MainActor in
-            if let message = await model.block(folder) {
-                folderError = message
-            } else {
-                folderError = nil
-                newFolder = ""
-            }
+            problem = await model.block(folder)
+            isAdding = false
+            if problem == nil { dismiss() }
         }
+    }
+}
+
+/// Open at Login. macOS keeps this setting and System Settings can change it
+/// too, so it's read again whenever the user comes back to the app.
+private struct OpenAtLoginSection: View {
+    @State private var isOn = LoginItem.isEnabled
+
+    var body: some View {
+        Section("This app") {
+            Toggle(
+                "Open at Login",
+                isOn: Binding(
+                    get: { isOn },
+                    set: { wanted in
+                        let message = LoginItem.set(wanted)
+                        isOn = LoginItem.isEnabled
+                        if let message { Alerts.show(message) }
+                    }))
+            Text(
+                "Opens this menu bar app when you log in to your Mac. The assistant's access works the same whether or not this app is open."
+            )
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        .onAppear { isOn = LoginItem.isEnabled }
+        .onReceive(
+            NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+        ) { _ in isOn = LoginItem.isEnabled }
     }
 }
