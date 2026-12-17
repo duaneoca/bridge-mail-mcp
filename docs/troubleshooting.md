@@ -1047,7 +1047,7 @@ The server was updated and the app wasn't. For example, a 0.3.0 server upgrades 
 
 ### The certificate line says Not checked yet
 
-The server checks Bridge's certificate a few seconds after it starts, and again when Bridge opens, without logging in. The app never connects to Bridge itself, so it can only show what the server found. If the line stays at **Not checked yet**:
+The server checks Bridge's certificate a few seconds after it starts, and again when Bridge opens or you resume it, without logging in. The app never connects to Bridge itself, so it can only show what the server found. If the line stays at **Not checked yet**:
 
 - **Bridge isn't open.** Open Proton Mail Bridge. The line changes within about 10 seconds.
 - **The server is paused.** A paused server leaves Bridge alone. Choose **Resume** from the menu, or run `bridge-mail-mcp resume`.

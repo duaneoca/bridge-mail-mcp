@@ -2027,3 +2027,45 @@ def test_the_real_check_against_a_fake_bridge_fills_the_row(
         heartbeat.tick()
         assert pin_row(log)[0] == 0
     assert bridge.after_tls == []  # nothing sent over TLS: no LOGIN, no command
+
+
+def test_a_match_is_checked_again_when_bridge_comes_back(
+    log: ActivityLog, clock: FakeClock, tmp_path: Path, bridge_cert: BridgeCertificate
+) -> None:
+    """Bridge can restart with a new certificate, so an old match isn't trusted."""
+    heartbeat, _, _, _ = pinned_heartbeat(log, tmp_path, bridge_cert)
+    checker = cast(Checker, heartbeat.pin_checker)
+    heartbeat.tick()
+    finish_check(heartbeat)
+    heartbeat.tick()
+    assert pin_row(log)[0] == 1
+    heartbeat.probe = Probe(False)
+    clock.advance(10)
+    heartbeat.tick()  # Bridge quit
+    heartbeat.probe = Probe(True)
+    clock.advance(10)
+    heartbeat.tick()  # and came back, within the minute: checked again at once
+    finish_check(heartbeat)
+    clock.advance(10)
+    heartbeat.tick()
+    finish_check(heartbeat)
+    assert checker.calls == [ENDPOINT, ENDPOINT]
+
+
+def test_a_match_is_checked_again_after_resume(
+    log: ActivityLog, tmp_path: Path, bridge_cert: BridgeCertificate
+) -> None:
+    heartbeat, settings_file, _, _ = pinned_heartbeat(log, tmp_path, bridge_cert)
+    checker = cast(Checker, heartbeat.pin_checker)
+    heartbeat.tick()
+    finish_check(heartbeat)
+    save(settings_file, replace(DEFAULT_SETTINGS, account=ACCOUNT, kill_switch=True))
+    heartbeat.tick()
+    finish_check(heartbeat)
+    assert checker.calls == [ENDPOINT]  # paused: left alone
+    save(settings_file, replace(DEFAULT_SETTINGS, account=ACCOUNT))
+    heartbeat.tick()
+    finish_check(heartbeat)
+    heartbeat.tick()
+    finish_check(heartbeat)
+    assert checker.calls == [ENDPOINT, ENDPOINT]

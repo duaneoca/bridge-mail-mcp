@@ -737,12 +737,14 @@ class Heartbeat:
     unusable shows as a failure straight away. Reading the pin is a local file
     read.
 
-    While that status is unknown, the settings are usable and not paused, and
+    While that status is unknown (or Bridge has just become reachable, or the
+    server has just been resumed), the settings are usable and not paused, and
     the last probe found Bridge reachable, the heartbeat checks the
     certificate itself with `pin_checker` (`tls.check_pin`: TLS, compare,
     close; no login, and the password is never read). It runs on its own
     thread, one at a time, at most once every `pin_retry_interval` seconds
-    for the same pin and address (decision 0021). Its result reaches the row
+    for the same pin and address, apart from once each time Bridge comes back
+    or the server is resumed (decision 0021). Its result reaches the row
     through `pin_checks` like a tool call's. Tools still check the pin
     themselves on every connection; this check only tells the app sooner.
     """
@@ -779,6 +781,8 @@ class Heartbeat:
     _pin_attempt_at: float = field(default=0.0, init=False)
     _pin_thread: threading.Thread | None = field(default=None, init=False)
     _pin_last_problem: str | None = field(default=None, init=False)
+    _recheck_pin: bool = field(default=False, init=False)
+    _last_state: SettingsState | None = field(default=None, init=False)
 
     def record_rejection(self, _reason: object = None) -> None:
         """Count one remote request refused for authentication.
@@ -855,8 +859,11 @@ class Heartbeat:
         self._report_tools(policy.allowed_tools(loaded.settings, self._widest_caller(loaded)))
         self._check_bridge(loaded, now)
         pin_ok, pin_checked_at = self._pin_status(loaded, now)
-        if pin_ok is None and state == "ok":
-            self._check_pin_if_due(loaded)
+        if state == "ok" and self._last_state not in (None, "ok"):
+            self._recheck_pin = True  # resumed: whatever answers now may be new
+        self._last_state = state
+        if state == "ok" and (pin_ok is None or self._recheck_pin):
+            self._check_pin_if_due(loaded, again=self._recheck_pin)
         self._prune_if_due()
         if self._stop.is_set():
             return  # stop() removes the row; don't put it back
@@ -918,7 +925,12 @@ class Heartbeat:
             self._bridge_checked_at is None
             or elapsed - self._bridge_checked_at >= self.bridge_interval
         ):
-            self._bridge = self.probe(account.imap_host, account.imap_port)
+            reachable = self.probe(account.imap_host, account.imap_port)
+            if reachable and self._bridge is False:
+                # Bridge came (back) up. It may have a new certificate, so an
+                # earlier answer no longer counts for the heartbeat's own check.
+                self._recheck_pin = True
+            self._bridge = reachable
             self._bridge_checked, self._bridge_checked_at = now, elapsed
 
     def _pin_status(self, loaded: LoadedSettings, now: datetime) -> tuple[bool | None, str | None]:
@@ -939,11 +951,13 @@ class Heartbeat:
             return None, None
         return last.ok, timestamp(last.at)
 
-    def _check_pin_if_due(self, loaded: LoadedSettings) -> None:
+    def _check_pin_if_due(self, loaded: LoadedSettings, *, again: bool = False) -> None:
         """Start a certificate check on its own thread if one is due (decision 0021).
 
-        The caller has found the settings usable and not paused, and the pin
-        status unknown for the pin and address saved now.
+        The caller has found the settings usable and not paused, and either the
+        pin status unknown for the pin and address saved now, or (`again`)
+        Bridge just became reachable or the server was just resumed, so a
+        result already held may be for a certificate Bridge no longer has.
         """
         account = loaded.settings.account
         if account is None or self.pin_path is None or self._bridge is not True:
@@ -957,9 +971,13 @@ class Heartbeat:
         endpoint = (account.imap_host, account.imap_port, account.imap_security)
         key = (hashlib.sha256(pinned).digest(), endpoint)
         elapsed = self.monotonic()
-        if key == self._pin_attempt and elapsed - self._pin_attempt_at < self.pin_retry_interval:
+        recent = (
+            key == self._pin_attempt and elapsed - self._pin_attempt_at < self.pin_retry_interval
+        )
+        if recent and not again:
             return
         self._pin_attempt, self._pin_attempt_at = key, elapsed
+        self._recheck_pin = False
         thread = threading.Thread(
             target=self._check_pin,
             args=(account.imap_host, account.imap_port, account.imap_security, pinned),
