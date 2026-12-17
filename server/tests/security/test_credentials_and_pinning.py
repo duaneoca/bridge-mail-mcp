@@ -6,7 +6,11 @@ import ast
 import inspect
 from pathlib import Path
 
+import pytest
+
 from bridge_mail_mcp import keychain, setup_flow, tls
+from bridge_mail_mcp.activity import Heartbeat
+from tests.fakebridge import BridgeCertificate, FakeBridge
 
 SOURCE = Path(keychain.__file__).parent
 
@@ -111,3 +115,28 @@ def test_unverified_context_is_made_in_one_place() -> None:
     users = sorted(name for name, text in sources().items() if "CERT_NONE" in text)
     assert users == ["tls.py"]
     assert inspect.getsource(tls).count("CERT_NONE") == 1
+
+
+def test_the_startup_check_never_logs_in_or_reads_the_password(
+    bridge_cert: BridgeCertificate, other_cert: BridgeCertificate
+) -> None:
+    """Decision 0021: the heartbeat's own check is TLS, compare, close. Hard rules 7 and 8."""
+    for pinned, error in ((bridge_cert.der, None), (other_cert.der, tls.PinMismatchError)):
+        with FakeBridge(bridge_cert, imap=True) as bridge:
+            if error is None:
+                tls.check_pin("127.0.0.1", bridge.port, "starttls", pinned)
+            else:
+                with pytest.raises(error):
+                    tls.check_pin("127.0.0.1", bridge.port, "starttls", pinned)
+        assert bridge.received == [b"bmm1 STARTTLS\r\n"]
+        assert bridge.after_tls == []  # no CAPABILITY, no LOGIN
+    for code in (inspect.getsource(tls.check_pin), inspect.getsource(Heartbeat._check_pin)):
+        assert "keychain" not in code
+        assert "password" not in code.lower()
+        assert "open_verified" in code or "pin_checker" in code
+    assert "keychain" not in sources()["activity.py"]
+
+
+def test_the_startup_check_only_reaches_loopback() -> None:
+    with pytest.raises(tls.BridgeUnreachableError, match="only connects to Bridge on this Mac"):
+        tls.check_pin("192.0.2.1", 1143, "starttls", b"\x30\x00")

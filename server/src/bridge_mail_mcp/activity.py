@@ -55,6 +55,7 @@ DAMAGED_COPIES_KEPT: Final = 3
 HEARTBEAT_SECONDS: Final = 2.0
 BRIDGE_CHECK_SECONDS: Final = 10.0
 BRIDGE_CONNECT_TIMEOUT: Final = 1.0
+PIN_RETRY_SECONDS: Final = 60.0
 PRUNE_SECONDS: Final = 24 * 60 * 60.0
 ERROR_REPEAT_SECONDS: Final = 300.0
 BUSY_TIMEOUT_MS: Final = 5000
@@ -712,6 +713,11 @@ def bridge_reachable(host: str, port: int, timeout: float = BRIDGE_CONNECT_TIMEO
 
 Probe = Callable[[str, int], bool]
 PinChecks = Callable[[], tls.PinCheck | None]
+PinChecker = Callable[[str, int, tls.Security, bytes], None]
+
+# What a new Heartbeat checks the certificate with, looked up when it's made
+# so the test suite can make sure no unit test ever contacts a real Bridge.
+DEFAULT_PIN_CHECKER: PinChecker = tls.check_pin
 ToolsChanged = Callable[[frozenset[str]], None]
 
 
@@ -729,7 +735,16 @@ class Heartbeat:
     and the Bridge address in the settings now, so a repin or a new port shows
     as not checked yet. A pin file that is missing or
     unusable shows as a failure straight away. Reading the pin is a local file
-    read; nothing connects to Bridge to find out.
+    read.
+
+    While that status is unknown, the settings are usable and not paused, and
+    the last probe found Bridge reachable, the heartbeat checks the
+    certificate itself with `pin_checker` (`tls.check_pin`: TLS, compare,
+    close; no login, and the password is never read). It runs on its own
+    thread, one at a time, at most once every `pin_retry_interval` seconds
+    for the same pin and address (decision 0021). Its result reaches the row
+    through `pin_checks` like a tool call's. Tools still check the pin
+    themselves on every connection; this check only tells the app sooner.
     """
 
     log: ActivityLog
@@ -739,6 +754,8 @@ class Heartbeat:
     probe: Probe = bridge_reachable
     pin_path: Path | None = None
     pin_checks: PinChecks = tls.last_pin_check
+    pin_checker: PinChecker = field(default_factory=lambda: DEFAULT_PIN_CHECKER)
+    pin_retry_interval: float = PIN_RETRY_SECONDS
     interval: float = HEARTBEAT_SECONDS
     bridge_interval: float = BRIDGE_CHECK_SECONDS
     prune_interval: float = PRUNE_SECONDS
@@ -758,6 +775,10 @@ class Heartbeat:
     _rejected_count: int = field(default=0, init=False)
     _rejected_at: str | None = field(default=None, init=False)
     _rejected_lock: threading.Lock = field(default_factory=threading.Lock, init=False)
+    _pin_attempt: tuple[bytes, tuple[str, int, str]] | None = field(default=None, init=False)
+    _pin_attempt_at: float = field(default=0.0, init=False)
+    _pin_thread: threading.Thread | None = field(default=None, init=False)
+    _pin_last_problem: str | None = field(default=None, init=False)
 
     def record_rejection(self, _reason: object = None) -> None:
         """Count one remote request refused for authentication.
@@ -834,6 +855,8 @@ class Heartbeat:
         self._report_tools(policy.allowed_tools(loaded.settings, self._widest_caller(loaded)))
         self._check_bridge(loaded, now)
         pin_ok, pin_checked_at = self._pin_status(loaded, now)
+        if pin_ok is None and state == "ok":
+            self._check_pin_if_due(loaded)
         self._prune_if_due()
         if self._stop.is_set():
             return  # stop() removes the row; don't put it back
@@ -915,6 +938,66 @@ class Heartbeat:
         ):
             return None, None
         return last.ok, timestamp(last.at)
+
+    def _check_pin_if_due(self, loaded: LoadedSettings) -> None:
+        """Start a certificate check on its own thread if one is due (decision 0021).
+
+        The caller has found the settings usable and not paused, and the pin
+        status unknown for the pin and address saved now.
+        """
+        account = loaded.settings.account
+        if account is None or self.pin_path is None or self._bridge is not True:
+            return
+        if self._stop.is_set() or (self._pin_thread is not None and self._pin_thread.is_alive()):
+            return
+        try:
+            pinned = tls.load_pin(self.pin_path)
+        except (tls.TlsError, OSError):
+            return  # _pin_status already shows this as a failure
+        endpoint = (account.imap_host, account.imap_port, account.imap_security)
+        key = (hashlib.sha256(pinned).digest(), endpoint)
+        elapsed = self.monotonic()
+        if key == self._pin_attempt and elapsed - self._pin_attempt_at < self.pin_retry_interval:
+            return
+        self._pin_attempt, self._pin_attempt_at = key, elapsed
+        thread = threading.Thread(
+            target=self._check_pin,
+            args=(account.imap_host, account.imap_port, account.imap_security, pinned),
+            name="pin-check",
+            daemon=True,
+        )
+        self._pin_thread = thread
+        thread.start()
+
+    def _check_pin(self, host: str, port: int, security: tls.Security, pinned: bytes) -> None:
+        """Check Bridge's certificate and log the answer. Never raises."""
+        try:
+            self.pin_checker(host, port, security, pinned)
+        except tls.PinMismatchError as exc:
+            self._pin_last_problem = None
+            _log.warning(
+                "Bridge's certificate changed since you trusted it. Mail tools refuse until "
+                "you run: bridge-mail-mcp setup --repin"
+            )
+            _log.warning(
+                "Trusted certificate %s, Bridge presented %s",
+                exc.expected,
+                exc.actual,
+                extra=logs.FILE_ONLY,
+            )
+        except tls.TlsError as exc:
+            # Bridge half started, or the security setting is wrong. Said once
+            # until something changes; the heartbeat tries again later.
+            problem = str(exc)
+            if problem != self._pin_last_problem:
+                self._pin_last_problem = problem
+                _log.info("Couldn't check Bridge's certificate yet: %s", problem)
+        except Exception as exc:  # noqa: BLE001 - a failed check must not stop the server
+            _log.error("Couldn't check Bridge's certificate (%s)", type(exc).__name__)
+            _log.error("Details:", exc_info=exc, extra=logs.FILE_ONLY)
+        else:
+            self._pin_last_problem = None
+            _log.info("Bridge's certificate matches the one you trusted")
 
     def _prune_if_due(self) -> None:
         elapsed = self.monotonic()

@@ -15,7 +15,10 @@ Reading the certificate never logs in and never sends a password. Only
 loopback addresses are contacted.
 
 `open_verified` remembers the result of its last pin check, for the
-heartbeat to report (decision 0013). It never connects just to find out.
+heartbeat to report (decision 0013). `check_pin` is the one connection made
+only to find out: the heartbeat uses it while that result is unknown
+(decision 0021). It completes TLS, compares the certificate, and closes,
+sending nothing over TLS.
 """
 
 import contextlib
@@ -300,6 +303,25 @@ def open_verified(
         secure.close()
         raise
     return secure
+
+
+def check_pin(
+    host: str,
+    port: int,
+    security: Security,
+    pinned: bytes,
+    *,
+    timeout: float = CONNECT_TIMEOUT,
+    total: float = TOTAL_TIMEOUT,
+) -> None:
+    """Check Bridge's certificate against the pin, then disconnect.
+
+    Never logs in and sends nothing over TLS: the socket is closed as soon as
+    `open_verified` returns it. The result is recorded for the heartbeat like
+    any other connection's. Raises BridgeUnreachableError or PinMismatchError.
+    """
+    secure = open_verified(host, port, security, pinned, timeout=timeout, total=total)
+    secure.close()
 
 
 def _unreachable(host: str, port: int, reason: str) -> BridgeUnreachableError:

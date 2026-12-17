@@ -1,6 +1,6 @@
 # 0013: The server reports certificate pin status in its heartbeat
 
-Status: accepted, 2026-12-08
+Status: accepted, 2026-12-08. Amended by [0021](0021-pin-check-at-start.md): the server also checks the certificate on its own while the status is unknown.
 
 ## Decision
 

@@ -86,7 +86,8 @@ public enum StatusModel {
         "bridge-mail-mcp's settings file has a problem, so every tool refuses until it's fixed"
 
     static let certificateNotChecked =
-        "The server checks this when it connects to Bridge. This app never connects to Bridge itself."
+        "The server checks this as soon as Bridge is open, unless it's paused. "
+        + "This app never connects to Bridge itself."
 
     /// The status for what was read, at `now`. `remoteStartedAt` and
     /// `remoteStoppedAt` are when the app last switched remote access on and off.

@@ -35,7 +35,7 @@ from bridge_mail_mcp.settings import (
     SettingsStore,
     save,
 )
-from tests.fakebridge import BridgeCertificate
+from tests.fakebridge import BridgeCertificate, FakeBridge
 
 START = datetime(2026, 12, 7, 14, 3, 22, 125_000, tzinfo=UTC)
 ACCOUNT = Account("user@example.test", "127.0.0.1", 1143, "starttls")
@@ -888,12 +888,53 @@ class Probe:
         return self.result
 
 
+class Checker:
+    """Stands in for tls.check_pin: records each check and answers as told.
+
+    With `checks`, a match or mismatch is recorded there, as open_verified
+    records it for the heartbeat.
+    """
+
+    def __init__(
+        self,
+        checks: "PinChecks | None" = None,
+        *,
+        ok: bool = True,
+        error: Exception | None = None,
+        gate: threading.Event | None = None,
+    ) -> None:
+        self.checks, self.ok, self.error, self.gate = checks, ok, error, gate
+        self.calls: list[tuple[str, int, str]] = []
+
+    def __call__(self, host: str, port: int, security: tls.Security, pinned: bytes) -> None:
+        self.calls.append((host, port, security))
+        if self.gate is not None:
+            assert self.gate.wait(5)
+        if self.error is not None:
+            raise self.error
+        endpoint = (host, port, security)
+        if self.checks is not None:
+            digest = hashlib.sha256(pinned).digest()
+            self.checks.last = tls.PinCheck(digest, endpoint, self.ok, START)
+        if not self.ok:
+            raise tls.PinMismatchError(tls.fingerprint(pinned), "AA:BB")
+
+
+def finish_check(heartbeat: Heartbeat) -> None:
+    """Wait for the heartbeat's certificate check thread, if one started."""
+    thread = heartbeat._pin_thread
+    if thread is not None:
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+
+
 def make_heartbeat(
     log: ActivityLog, settings_file: Path, **kwargs: Any
 ) -> tuple[Heartbeat, list[frozenset[str]], Probe]:
     changes: list[frozenset[str]] = []
     probe = kwargs.pop("probe", Probe())
     kwargs.setdefault("monotonic", cast(FakeClock, log.clock).monotonic)
+    kwargs.setdefault("pin_checker", Checker())
     heartbeat = Heartbeat(
         log=log,
         store=SettingsStore(settings_file),
@@ -1752,3 +1793,237 @@ def test_a_failing_clock_doesnt_stop_rejection_counting_from_returning(
     log.clock = broken
     heartbeat.record_rejection("expired")
     assert "Couldn't count a refused remote request (OSError)" in caplog.text
+
+
+def pinned_heartbeat(
+    log: ActivityLog, tmp_path: Path, bridge_cert: BridgeCertificate, **kwargs: Any
+) -> tuple[Heartbeat, Path, Path, PinChecks]:
+    settings_file = tmp_path / "settings.json"
+    save(settings_file, replace(DEFAULT_SETTINGS, account=ACCOUNT))
+    pin = tmp_path / "pin" / "bridge-cert.pem"
+    tls.save_pin(pin, bridge_cert.der)
+    checks = kwargs.setdefault("pin_checks", PinChecks())
+    kwargs.setdefault("pin_checker", Checker(checks))
+    heartbeat, _, _ = make_heartbeat(log, settings_file, pin_path=pin, **kwargs)
+    return heartbeat, settings_file, pin, checks
+
+
+def test_the_certificate_is_checked_without_a_tool_call(
+    log: ActivityLog, tmp_path: Path, bridge_cert: BridgeCertificate
+) -> None:
+    """Decision 0021: an unknown status and a reachable Bridge start one check."""
+    heartbeat, _, _, _ = pinned_heartbeat(log, tmp_path, bridge_cert)
+    checker = cast(Checker, heartbeat.pin_checker)
+    heartbeat.tick()
+    finish_check(heartbeat)
+    assert checker.calls == [ENDPOINT]
+    assert pin_row(log) == (None, None)  # this beat was written before the answer
+    heartbeat.tick()
+    assert pin_row(log) == (1, timestamp(START))
+    heartbeat.tick()
+    finish_check(heartbeat)
+    assert checker.calls == [ENDPOINT]  # answered: no more connections
+
+
+def test_a_mismatch_found_at_start_shows_and_is_logged(
+    log: ActivityLog,
+    tmp_path: Path,
+    bridge_cert: BridgeCertificate,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    checks = PinChecks()
+    heartbeat, _, _, _ = pinned_heartbeat(
+        log, tmp_path, bridge_cert, pin_checks=checks, pin_checker=Checker(checks, ok=False)
+    )
+    with caplog.at_level(logging.INFO, logger="bridge_mail_mcp"):
+        heartbeat.tick()
+        finish_check(heartbeat)
+    heartbeat.tick()
+    assert pin_row(log) == (0, timestamp(START))
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert "Bridge's certificate changed since you trusted it" in warnings[0].getMessage()
+    assert "setup --repin" in warnings[0].getMessage()
+    # The fingerprints stay in server.log.
+    assert warnings[1].__dict__.get("bridge_mail_mcp_audience") == "file"
+    assert "AA:BB" not in warnings[0].getMessage()
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        (lambda s: replace(s, kill_switch=True), "paused"),
+        (lambda s: replace(s, account=None), "no account"),
+    ],
+)
+def test_no_check_while_paused_or_without_an_account(
+    log: ActivityLog,
+    tmp_path: Path,
+    bridge_cert: BridgeCertificate,
+    change: Any,
+    why: str,
+) -> None:
+    heartbeat, settings_file, _, _ = pinned_heartbeat(log, tmp_path, bridge_cert)
+    save(settings_file, change(replace(DEFAULT_SETTINGS, account=ACCOUNT)))
+    heartbeat.tick()
+    finish_check(heartbeat)
+    assert cast(Checker, heartbeat.pin_checker).calls == [], why
+
+
+@pytest.mark.parametrize("content", ["{oops", None])
+def test_no_check_with_missing_or_invalid_settings(
+    log: ActivityLog, tmp_path: Path, bridge_cert: BridgeCertificate, content: str | None
+) -> None:
+    heartbeat, settings_file, _, _ = pinned_heartbeat(log, tmp_path, bridge_cert)
+    if content is None:
+        settings_file.unlink()
+    else:
+        settings_file.write_text(content, encoding="utf-8")
+    heartbeat.tick()
+    finish_check(heartbeat)
+    assert cast(Checker, heartbeat.pin_checker).calls == []
+
+
+def test_no_check_without_a_usable_pin_or_a_reachable_bridge(
+    log: ActivityLog, tmp_path: Path, bridge_cert: BridgeCertificate
+) -> None:
+    heartbeat, _, pin, _ = pinned_heartbeat(log, tmp_path, bridge_cert, probe=Probe(False))
+    checker = cast(Checker, heartbeat.pin_checker)
+    heartbeat.tick()
+    finish_check(heartbeat)
+    assert checker.calls == []  # Bridge isn't listening
+
+    heartbeat.probe = Probe(True)
+    heartbeat._bridge_checked_at = None  # probe again on the next beat
+    pin.write_bytes(b"not a certificate")
+    heartbeat.tick()
+    finish_check(heartbeat)
+    assert checker.calls == []  # the pin can't be used, so the status is already a failure
+    assert pin_row(log)[0] == 0
+
+
+def test_no_check_once_a_tool_call_answered(
+    log: ActivityLog, tmp_path: Path, bridge_cert: BridgeCertificate
+) -> None:
+    heartbeat, _, _, checks = pinned_heartbeat(log, tmp_path, bridge_cert)
+    checks.last = tls.PinCheck(hashlib.sha256(bridge_cert.der).digest(), ENDPOINT, True, START)
+    heartbeat.tick()
+    finish_check(heartbeat)
+    assert cast(Checker, heartbeat.pin_checker).calls == []
+
+
+def test_a_failed_check_is_retried_once_a_minute_and_logged_once(
+    log: ActivityLog,
+    clock: FakeClock,
+    tmp_path: Path,
+    bridge_cert: BridgeCertificate,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    failing = Checker(error=tls.BridgeUnreachableError("Bridge closed the connection"))
+    heartbeat, _, _, _ = pinned_heartbeat(log, tmp_path, bridge_cert, pin_checker=failing)
+    with caplog.at_level(logging.INFO, logger="bridge_mail_mcp"):
+        heartbeat.tick()
+        finish_check(heartbeat)
+        clock.advance(30)
+        heartbeat.tick()
+        finish_check(heartbeat)
+        assert len(failing.calls) == 1
+        clock.advance(31)
+        heartbeat.tick()
+        finish_check(heartbeat)
+        assert len(failing.calls) == 2
+    lines = [
+        r.getMessage() for r in caplog.records if "check Bridge's certificate" in r.getMessage()
+    ]
+    assert lines == ["Couldn't check Bridge's certificate yet: Bridge closed the connection"]
+    assert pin_row(log) == (None, None)
+
+
+def test_a_repin_or_new_port_is_checked_at_once(
+    log: ActivityLog,
+    tmp_path: Path,
+    bridge_cert: BridgeCertificate,
+    other_cert: BridgeCertificate,
+) -> None:
+    failing = Checker(error=tls.BridgeUnreachableError("no"))
+    heartbeat, settings_file, pin, _ = pinned_heartbeat(
+        log, tmp_path, bridge_cert, pin_checker=failing
+    )
+    heartbeat.tick()
+    finish_check(heartbeat)
+    tls.save_pin(pin, other_cert.der)
+    heartbeat.tick()
+    finish_check(heartbeat)
+    save(settings_file, replace(DEFAULT_SETTINGS, account=replace(ACCOUNT, imap_port=1144)))
+    heartbeat._bridge_checked_at = None
+    heartbeat.tick()
+    finish_check(heartbeat)
+    assert failing.calls == [ENDPOINT, ENDPOINT, ("127.0.0.1", 1144, "starttls")]
+
+
+def test_one_check_at_a_time(
+    log: ActivityLog, clock: FakeClock, tmp_path: Path, bridge_cert: BridgeCertificate
+) -> None:
+    gate = threading.Event()
+    slow = Checker(gate=gate)
+    heartbeat, _, _, _ = pinned_heartbeat(log, tmp_path, bridge_cert, pin_checker=slow)
+    heartbeat.tick()
+    clock.advance(120)
+    heartbeat.tick()  # the first check hasn't finished, and the beat isn't held up
+    assert len(rows(log, "heartbeat")) == 1
+    gate.set()
+    finish_check(heartbeat)
+    assert slow.calls == [ENDPOINT]
+
+
+def test_a_broken_check_never_stops_the_server(
+    log: ActivityLog,
+    tmp_path: Path,
+    bridge_cert: BridgeCertificate,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    broken = Checker(error=RuntimeError("boom"))
+    heartbeat, _, _, _ = pinned_heartbeat(log, tmp_path, bridge_cert, pin_checker=broken)
+    with caplog.at_level(logging.ERROR, logger="bridge_mail_mcp"):
+        heartbeat.tick()
+        finish_check(heartbeat)
+        heartbeat.tick()
+    assert pin_row(log) == (None, None)
+    assert "Couldn't check Bridge's certificate (RuntimeError)" in caplog.text
+    assert heartbeat._last_error is None  # the beat itself never failed
+
+
+def test_no_check_starts_after_stop(
+    log: ActivityLog, tmp_path: Path, bridge_cert: BridgeCertificate
+) -> None:
+    heartbeat, _, _, _ = pinned_heartbeat(log, tmp_path, bridge_cert)
+    heartbeat._stop.set()
+    heartbeat._check_pin_if_due(heartbeat.store.current())
+    assert cast(Checker, heartbeat.pin_checker).calls == []
+
+
+def test_the_real_check_against_a_fake_bridge_fills_the_row(
+    log: ActivityLog,
+    tmp_path: Path,
+    bridge_cert: BridgeCertificate,
+    other_cert: BridgeCertificate,
+) -> None:
+    """End to end: tls.check_pin, the recorded result, and the heartbeat row."""
+    with FakeBridge(bridge_cert, imap=True) as bridge:
+        settings_file = tmp_path / "settings.json"
+        account = replace(ACCOUNT, imap_port=bridge.port)
+        save(settings_file, replace(DEFAULT_SETTINGS, account=account))
+        pin = tmp_path / "pin" / "bridge-cert.pem"
+        tls.save_pin(pin, bridge_cert.der)
+        heartbeat, _, _ = make_heartbeat(
+            log, settings_file, pin_path=pin, pin_checker=tls.check_pin
+        )
+        heartbeat.tick()
+        finish_check(heartbeat)
+        heartbeat.tick()
+        assert pin_row(log)[0] == 1
+        tls.save_pin(pin, other_cert.der)
+        heartbeat.tick()
+        finish_check(heartbeat)
+        heartbeat.tick()
+        assert pin_row(log)[0] == 0
+    assert bridge.after_tls == []  # nothing sent over TLS: no LOGIN, no command
