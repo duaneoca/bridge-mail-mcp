@@ -233,7 +233,7 @@ Register it with macOS once. This records where bridge-mail-mcp is installed, so
 uv run bridge-mail-mcp remote register
 ```
 
-Then turn remote access on. In the [menu bar app](app.md), open the window and switch on **Remote access**. Or run the command below, which does the same thing: it sets `remote.enabled` to `true` and starts the server. Either one refuses until the address, issuer, and at least one subject from step 3 are set.
+Then turn remote access on. In the [menu bar app](app.md), choose **Settings…**, open the **Remote** tab, and switch on **Remote access**. Or run the command below, which does the same thing: it sets `remote.enabled` to `true` and starts the server. Either one refuses until the address, issuer, and at least one subject from step 3 are set.
 
 ```bash
 uv run bridge-mail-mcp remote start
@@ -245,7 +245,7 @@ Check it:
 uv run bridge-mail-mcp remote status
 ```
 
-It should say `Server: running` and `Listening on 127.0.0.1:8765`. In the [menu bar app](app.md#remote), the Remote line on the Status tab says **On, and the remote server is running**. From now on the remote server starts by itself when you log in to your Mac, as long as remote access is on. After `remote stop` it stays stopped. If the status says `not running`, the [troubleshooting](troubleshooting.md#server-not-running) entry says what to check. From any computer, opening your public address with no token should give an error 401. That's correct: it means the tunnel works and the server is refusing requests without a token. If you added the Cloudflare address rule in step 1, you'll get Cloudflare's block page (error 403) instead, which is also correct; check from your agent in step 5.
+It should say `Server: running` and `Listening on 127.0.0.1:8765`. In the [menu bar app](app.md#remote), the Remote line in **Status and Activity** says **On, and the remote server is running**. From now on the remote server starts by itself when you log in to your Mac, as long as remote access is on. After `remote stop` it stays stopped. If the status says `not running`, the [troubleshooting](troubleshooting.md#server-not-running) entry says what to check. From any computer, opening your public address with no token should give an error 401. That's correct: it means the tunnel works and the server is refusing requests without a token. If you added the Cloudflare address rule in step 1, you'll get Cloudflare's block page (error 403) instead, which is also correct; check from your agent in step 5.
 
 ## Step 5: connect your AI agent
 
@@ -254,7 +254,7 @@ In your agent's settings, add a remote MCP server with:
 - **URL:** your public address, such as `https://mail.yourdomain.com/mcp`
 - **Client ID** and **Client Secret:** of the application you created in step 2.5, if your agent asks for them. Not the Test Application's.
 
-The agent opens an Auth0 sign-in page. Sign in as the user from step 2.4 and allow access. Then ask the agent to list your mail folders. The call shows up in the menu bar app's **Activity** tab with the transport `http` and your subject as the caller.
+The agent opens an Auth0 sign-in page. Sign in as the user from step 2.4 and allow access. Then ask the agent to list your mail folders. The call shows up in the menu bar app's **Status and Activity** window, marked **Remote**, with your subject as the caller.
 
 ### Example: Claude
 
@@ -286,7 +286,7 @@ Claude connects from Anthropic's servers, not your device, on every Claude app, 
 
 ## What a remote caller can do
 
-Two settings on your Mac decide this: your local profile, for every AI app, and the remote limit, for remote callers only. If you granted both permissions in step 2.4, those two are all you need to think about. To let remote agents draft, move, and flag mail, set both to `organize`.
+Two settings on your Mac decide this: your local profile, for every AI app, and the remote limit, for remote callers only. If you granted both permissions in step 2.4, those two are all you need to think about. To let remote agents draft, move, and flag mail, set both to `organize`. In the menu bar app, a remote limit of `organize` is called **Same as Permissions tab**, because remote callers then get whatever your local profile allows, and `read_only` is called **Read only**.
 
 In full, a remote call may use a tool only if all three allow it:
 

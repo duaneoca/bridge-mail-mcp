@@ -26,9 +26,9 @@ public enum BlockedFolderError: Error, Equatable, Sendable {
         case .empty: return "Enter a folder name"
         case .tooLong: return "Folder names can be at most 512 characters"
         case .controlCharacter: return "Folder names can't contain control characters"
-        case .tooMany: return "You can block at most 200 folders"
-        case .alreadyBlocked: return "That folder is already blocked"
-        case .alwaysBlocked: return "Trash and Spam are always blocked"
+        case .tooMany: return "The list can have at most 200 folders"
+        case .alreadyBlocked: return "That folder is already on the list"
+        case .alwaysBlocked: return "Trash and Spam are always on this list"
         case .emptyPart:
             return "Folder names can't have an empty part, such as // or a / at the start"
         case .unknownCharacter:

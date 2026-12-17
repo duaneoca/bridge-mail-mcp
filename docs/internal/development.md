@@ -86,7 +86,7 @@ The menu bar app lives in `app/`. `app/project.yml` describes it for XcodeGen, w
 
 | Target | What it is |
 |---|---|
-| `BridgeMailMCP` | The app: SwiftUI, a `MenuBarExtra` and one window. Keep it thin |
+| `BridgeMailMCP` | The app: SwiftUI, a `MenuBarExtra` and two windows. Keep it thin |
 | `BridgeMailCore` | A static framework with no UI. Settings, activity, and status logic go here |
 | `BridgeMailCoreTests` | Tests for `BridgeMailCore`, with Swift Testing. They run without starting the app |
 

@@ -22,7 +22,8 @@ struct RemoteView: View {
         case .invalid:
             Form {
                 Text(
-                    "The settings file has a problem, so the app won't change it. See Permissions.")
+                    "The settings file has a problem, so the app won't change it. See the Permissions tab."
+                )
                 Text("Every tool refuses until it's fixed, remote calls included.")
                 StopWithoutSettings(model: model)
                 OtherFolderWarning(model: model)
@@ -170,24 +171,38 @@ private struct RemoteForm: View {
 
     private func limitSection(_ remote: RemoteSettings) -> some View {
         Section("Remote limit") {
+            Text("Remote callers may use")
             Picker(
-                "Remote callers may",
+                "Remote callers may use",
                 selection: Binding(
                     get: { remote.maxProfile },
                     set: { profile in
                         Alerts.saving { await model.change { $0.remote?.maxProfile = profile } }
                     })
             ) {
-                Text("Read only").tag(RemoteProfile.readOnly)
-                Text("Organize").tag(RemoteProfile.organize)
+                Self.choice(
+                    "Same as Permissions tab", CallerAccess.permissionsDescription(settings)
+                )
+                .tag(RemoteProfile.organize)
+                Self.choice("Read only", "Even if the Permissions tab allows more")
+                    .tag(RemoteProfile.readOnly)
             }
-            .pickerStyle(.radioGroup)
+            .pickerStyle(.inline)
+            .labelsHidden()
             .disabled(model.isSaving)
             Text(
-                "A remote call needs your profile on the Permissions tab, this limit, and the token's scopes to allow it."
+                verbatim: CallerAccess.remoteNow(
+                    settings, otherFolder: model.remoteOtherFolder != nil)
             )
             .font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    /// A choice's name with a description under it, as one text so
+    /// that VoiceOver reads them together.
+    private static func choice(_ name: String, _ description: String) -> Text {
+        Text(verbatim: name + "\n")
+            + Text(verbatim: description).font(.caption).foregroundStyle(.secondary)
     }
 
     private var activitySection: some View {

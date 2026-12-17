@@ -29,14 +29,23 @@ public struct StatusLine: Sendable, Equatable {
     public let level: StatusLevel
     /// Plain words. For a problem, the heading of its troubleshooting section.
     public let text: String
+    /// A shorter form for the menu and the icon's spoken label, if `text` is long.
+    public let shortText: String?
+    /// An explanation shown under the text, if it needs one.
+    public let detail: String?
     /// When the server found what the line says, for Bridge and the certificate.
     public let checkedAt: Date?
 
     /// A line.
-    public init(_ kind: Kind, _ level: StatusLevel, _ text: String, checkedAt: Date? = nil) {
+    public init(
+        _ kind: Kind, _ level: StatusLevel, _ text: String, shortText: String? = nil,
+        detail: String? = nil, checkedAt: Date? = nil
+    ) {
         self.kind = kind
         self.level = level
         self.text = text
+        self.shortText = shortText
+        self.detail = detail
         self.checkedAt = checkedAt
     }
 }
@@ -54,7 +63,7 @@ public struct AppStatus: Sendable, Equatable {
         guard level > .good, let worst = lines.first(where: { $0.level == level }) else {
             return "Working"
         }
-        return worst.text
+        return worst.shortText ?? worst.text
     }
 
     /// What VoiceOver reads for the icon.
@@ -76,11 +85,15 @@ public enum StatusModel {
     static let settingsProblem =
         "bridge-mail-mcp's settings file has a problem, so every tool refuses until it's fixed"
 
+    static let certificateNotChecked =
+        "The server checks this when it connects to Bridge. This app never connects to Bridge itself."
+
     /// The status for what was read, at `now`. `remoteStartedAt` and
     /// `remoteStoppedAt` are when the app last switched remote access on and off.
+    /// `remoteOtherFolder` is whether the remote server reads other settings.
     public static func evaluate(
         feed: ActivityFeed, settings: LoadedSettings, now: Date, remoteStartedAt: Date? = nil,
-        remoteStoppedAt: Date? = nil
+        remoteStoppedAt: Date? = nil, remoteOtherFolder: Bool = false
     ) -> AppStatus {
         var lines: [StatusLine] = []
         let fresh = feed.heartbeats.filter { beat in
@@ -125,11 +138,12 @@ public enum StatusModel {
                 lines.append(
                     StatusLine(.settings, .notice, "bridge-mail-mcp is paused by the user"))
             } else {
-                switch current.profile {
-                case .readOnly: lines.append(StatusLine(.settings, .notice, "Read only"))
-                case .organize: lines.append(StatusLine(.settings, .good, "Organize"))
-                case .custom: lines.append(StatusLine(.settings, .good, "Custom"))
-                }
+                // The color and the menu's words are about the profile alone.
+                lines.append(
+                    StatusLine(
+                        .settings, current.profile == .readOnly ? .notice : .good,
+                        CallerAccess.permissionsLine(current, otherFolder: remoteOtherFolder),
+                        shortText: CallerAccess.name(current.profile)))
             }
         }
 
@@ -179,7 +193,9 @@ public enum StatusModel {
                         checkedAt: newest(matched, \.pinCheckedAt)))
             }
         } else {
-            lines.append(StatusLine(.certificate, .unknown, "Not checked yet"))
+            lines.append(
+                StatusLine(
+                    .certificate, .unknown, "Not checked yet", detail: certificateNotChecked))
         }
 
         if let remote = RemoteStatus.line(
