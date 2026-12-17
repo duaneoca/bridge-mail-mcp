@@ -649,6 +649,9 @@ struct RemoteSwitchTests {
         await model.refresh()
         await model.checkRemoteFolder()
         #expect(model.remoteOtherFolder == "/else/where")
+        await model.refresh()
+        let line = model.status.lines.first { $0.kind == .settings }
+        #expect(line?.text.hasSuffix("Remote: Unknown") == true)
 
         let same = FakeLaunchctl(loaded: true, running: true)
         let ours = try RemoteSwitchTests(fake: same, file: Self.settings(enabled: true))

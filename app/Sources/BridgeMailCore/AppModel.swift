@@ -94,7 +94,7 @@ public final class AppModel {
         remoteServerRunning = !justStopped && !RemoteStatus.freshServers(feed, now: now).isEmpty
         status = StatusModel.evaluate(
             feed: feed, settings: loaded, now: clock(), remoteStartedAt: remoteStartedAt,
-            remoteStoppedAt: remoteStoppedAt)
+            remoteStoppedAt: remoteStoppedAt, remoteOtherFolder: remoteOtherFolder != nil)
         hasRead = true
     }
 

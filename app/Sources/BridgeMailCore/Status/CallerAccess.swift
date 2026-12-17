@@ -14,8 +14,11 @@ public enum CallerAccess {
     }
 
     /// The Status window's Permissions line while nothing is paused or broken.
-    static func permissionsLine(_ settings: Settings) -> String {
+    /// With `otherFolder`, the remote server reads another folder's settings,
+    /// so these say nothing about remote callers.
+    static func permissionsLine(_ settings: Settings, otherFolder: Bool = false) -> String {
         let local = name(settings.profile)
+        if otherFolder { return "Local: \(local) · Remote: Unknown" }
         guard let remote = settings.remote else { return local }
         let remoteName: String
         if !isOn(remote) {
@@ -38,7 +41,12 @@ public enum CallerAccess {
     }
 
     /// What remote callers can do right now, in one or two sentences.
-    public static func remoteNow(_ settings: Settings) -> String {
+    /// `otherFolder` is as for the Permissions line.
+    public static func remoteNow(_ settings: Settings, otherFolder: Bool = false) -> String {
+        if otherFolder {
+            return
+                "The remote server uses a different data folder, so this app can't tell what remote callers can do."
+        }
         guard let remote = settings.remote, remote.enabled else {
             return "Remote access is off, so remote callers can't do anything."
         }

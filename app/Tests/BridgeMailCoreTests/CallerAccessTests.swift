@@ -99,4 +99,20 @@ struct CallerAccessTests {
                 == "Remote access isn't completely set up, so remote callers can't do anything.")
         #expect(CallerAccess.permissionsLine(settings) == "Local: Organize · Remote: Off")
     }
+
+    /// The remote server reads another folder's settings, so whatever these
+    /// say, the app must not claim that remote callers can do less.
+    @Test(arguments: [
+        settings(.organize, remoteOn: false), settings(.organize, remote: .readOnly),
+        settings(.organize, remote: nil), settings(.organize, paused: true),
+    ])
+    func anotherDataFolderIsUnknown(settings: Settings) {
+        #expect(
+            CallerAccess.remoteNow(settings, otherFolder: true)
+                == "The remote server uses a different data folder, so this app can't tell what remote callers can do."
+        )
+        #expect(
+            CallerAccess.permissionsLine(settings, otherFolder: true)
+                == "Local: Organize · Remote: Unknown")
+    }
 }

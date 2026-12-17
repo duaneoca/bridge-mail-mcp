@@ -190,8 +190,11 @@ private struct RemoteForm: View {
             .pickerStyle(.inline)
             .labelsHidden()
             .disabled(model.isSaving)
-            Text(verbatim: CallerAccess.remoteNow(settings))
-                .font(.caption).foregroundStyle(.secondary)
+            Text(
+                verbatim: CallerAccess.remoteNow(
+                    settings, otherFolder: model.remoteOtherFolder != nil)
+            )
+            .font(.caption).foregroundStyle(.secondary)
         }
     }
 

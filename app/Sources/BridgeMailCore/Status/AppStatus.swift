@@ -90,9 +90,10 @@ public enum StatusModel {
 
     /// The status for what was read, at `now`. `remoteStartedAt` and
     /// `remoteStoppedAt` are when the app last switched remote access on and off.
+    /// `remoteOtherFolder` is whether the remote server reads other settings.
     public static func evaluate(
         feed: ActivityFeed, settings: LoadedSettings, now: Date, remoteStartedAt: Date? = nil,
-        remoteStoppedAt: Date? = nil
+        remoteStoppedAt: Date? = nil, remoteOtherFolder: Bool = false
     ) -> AppStatus {
         var lines: [StatusLine] = []
         let fresh = feed.heartbeats.filter { beat in
@@ -141,7 +142,7 @@ public enum StatusModel {
                 lines.append(
                     StatusLine(
                         .settings, current.profile == .readOnly ? .notice : .good,
-                        CallerAccess.permissionsLine(current),
+                        CallerAccess.permissionsLine(current, otherFolder: remoteOtherFolder),
                         shortText: CallerAccess.name(current.profile)))
             }
         }
