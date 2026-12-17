@@ -909,7 +909,7 @@ The app found no running server. Your AI app starts bridge-mail-mcp when it open
 
 ### Bridge's certificate didn't match the last time the server connected
 
-The server connected to Bridge and the certificate wasn't the one you trusted. The app shows the same message, without any connection, when the pinned certificate file is missing or can't be used. The server didn't send your password. Run the health check to see which:
+The server connected to Bridge and the certificate wasn't the one you trusted. The server checks when it starts and when Bridge opens, so this can show before the assistant uses any tool. `server.log` has a line saying "Bridge's certificate changed since you trusted it". The app shows the same message, without any connection, when the pinned certificate file is missing or can't be used. The server didn't send your password. Run the health check to see which:
 
 ```bash
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp check
@@ -1047,7 +1047,17 @@ The server was updated and the app wasn't. For example, a 0.3.0 server upgrades 
 
 ### The certificate line says Not checked yet
 
-This isn't a fault. The server checks Bridge's certificate when it connects to Bridge, which happens the first time the assistant uses a tool that reads or changes mail. The app never connects to Bridge itself, so it can only show what the server found. Ask the assistant to list your mail folders, and the line changes to **Matches the certificate you trusted**.
+The server checks Bridge's certificate a few seconds after it starts, and again when Bridge opens or you resume it, without logging in. The app never connects to Bridge itself, so it can only show what the server found. If the line stays at **Not checked yet**:
+
+- **Bridge isn't open.** Open Proton Mail Bridge. The line changes within about 10 seconds.
+- **The server is paused.** A paused server leaves Bridge alone. Choose **Resume** from the menu, or run `bridge-mail-mcp resume`.
+- **The server couldn't finish the check.** It tries again every minute. The reason is in `server.log`, on a line starting "Couldn't check Bridge's certificate yet". Run the health check to see what's wrong:
+
+```bash
+cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp check
+```
+
+Then follow the fix for the line marked `FIX`. A wrong security setting is the usual cause; see [Bridge didn't send an IMAP greeting in time](#bridge-didnt-send-an-imap-greeting-in-time).
 
 ### A call was refused in the last 5 minutes
 

@@ -66,6 +66,7 @@ Bridge runs on your Mac and listens only on this computer. bridge-mail-mcp conne
 
 - The connection is encrypted with TLS, and the server trusts only the certificate you confirmed during setup. It never trusts a certificate on its own.
 - Setup shows the certificate's fingerprint and asks you to compare it with the copy Bridge exports. This protects against another program on your Mac pretending to be Bridge to collect your Bridge password.
+- The server also checks the certificate on its own when it starts, when Bridge opens, and when you resume it, so the menu bar app can show the result. That check stops after the secure connection is set up: it never logs in and never reads the password.
 - If the certificate changes, every tool call fails with a message saying so, and the password isn't sent. Bridge changes its certificate on some updates. [Troubleshooting](troubleshooting.md#bridges-certificate-changed) explains how to check and trust the new one.
 
 ## The menu bar app

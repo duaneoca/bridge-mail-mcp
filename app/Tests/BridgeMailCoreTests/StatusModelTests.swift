@@ -71,7 +71,8 @@ struct StatusModelTests {
         #expect(Self.line(status, .certificate)?.text == "Not checked yet")
         #expect(
             Self.line(status, .certificate)?.detail
-                == "The server checks this when it connects to Bridge. This app never connects to Bridge itself."
+                == "The server checks this as soon as Bridge is open, unless it's paused. "
+                + "This app never connects to Bridge itself."
         )
         #expect(Self.line(status, .bridge)?.detail == nil)
     }

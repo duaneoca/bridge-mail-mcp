@@ -16,7 +16,7 @@ One short record per product or architecture decision. Each says what was decide
 | [0010](0010-screenshots-from-m4.md) | Add install screenshots in M4, not M1 | Accepted |
 | [0011](0011-minimum-macos-15.md) | The menu bar app requires macOS 15 | Accepted |
 | [0012](0012-swift-settings-writer.md) | The menu bar app validates and writes settings in Swift | Accepted |
-| [0013](0013-pin-status-in-heartbeat.md) | The server reports certificate pin status in its heartbeat | Accepted, built in M2 |
+| [0013](0013-pin-status-in-heartbeat.md) | The server reports certificate pin status in its heartbeat | Accepted, built in M2; amended by 0021 |
 | [0014](0014-m2-window-scope.md) | The 0.2.0 app has Status, Activity, and Permissions; Account editing and Setup wait for M4 | Accepted; install path changed by 0015 |
 | [0015](0015-signed-app-from-0-2-0.md) | Ship the menu bar app signed and notarized from 0.2.0 | Accepted |
 | [0016](0016-oauth-client-registration.md) | Client registration is the identity provider's job | Accepted |
@@ -24,3 +24,4 @@ One short record per product or architecture decision. Each says what was decide
 | [0018](0018-remote-ceiling-and-scopes.md) | Remote calls are capped by a ceiling and by token scopes | Accepted |
 | [0019](0019-app-starts-remote-service.md) | The CLI registers the remote service and the app turns it on and off | Accepted |
 | [0020](0020-rejected-requests-in-heartbeat.md) | The heartbeat counts rejected remote requests | Accepted |
+| [0021](0021-pin-check-at-start.md) | The server checks Bridge's certificate when it starts | Accepted, amends 0013 |
