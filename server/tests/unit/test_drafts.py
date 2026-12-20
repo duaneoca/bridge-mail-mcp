@@ -1,6 +1,8 @@
 import email
 import email.policy
+from datetime import datetime
 from email.message import EmailMessage
+from email.utils import parsedate_to_datetime
 
 import pytest
 from hypothesis import given, settings
@@ -224,6 +226,16 @@ def test_new_message() -> None:
             sender=ME, to=["a@example.test"], cc=[], bcc=[], subject_text="", text="a\nb"
         ).data
     )
+
+
+def test_saved_at_is_the_date_header() -> None:
+    draft = drafts.build(
+        sender=ME, to=["a@example.test"], cc=[], bcc=[], subject_text="s", text="t"
+    )
+    saved_at = datetime.fromisoformat(draft.saved_at)
+    assert saved_at.tzinfo is not None
+    assert saved_at.microsecond == 0
+    assert parsedate_to_datetime(parsed(draft)["Date"]) == saved_at
 
 
 def test_unicode_survives() -> None:

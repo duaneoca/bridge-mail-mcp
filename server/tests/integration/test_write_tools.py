@@ -8,6 +8,8 @@ import email
 import email.policy
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import pytest
@@ -234,7 +236,9 @@ def test_new_draft(call: Call) -> None:
     )
     assert result["saved_to"] == "Drafts"
     assert "has not been sent" in result["note"]
+    assert result["note"].endswith(tools.REPLACED_DRAFT_NOTE)
     flags, message = only_draft()
+    assert parsedate_to_datetime(message["Date"]) == datetime.fromisoformat(result["saved_at"])
     assert {b"\\Draft", b"\\Seen"} <= flags
     assert message["From"] == seed.USER
     assert message["To"] == "Sam <sam@example.com>"
@@ -247,6 +251,7 @@ def test_reply_draft(call: Call, seeded: seed.Seeded) -> None:
     lunch = inbox_ref(call, seeded, "lunch")
     result = tools.create_draft(call, {"reply_to": lunch, "body": "Yes, noon works."})
     assert result["subject"] == "Re: Lunch on Friday?"
+    assert result["note"].endswith(tools.REPLACED_DRAFT_NOTE)
     _flags, message = only_draft()
     assert message["To"] == "sam@example.com"
     assert result["to"] == ["sam@example.com"]

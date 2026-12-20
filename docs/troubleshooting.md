@@ -895,6 +895,14 @@ cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp client-config
 
 Some apps only refresh the tool list when they restart. The server still refuses those tools when they're called. Restart your AI app to update the list.
 
+### Old drafts pile up in Drafts
+
+A saved draft can't be changed, and bridge-mail-mcp can't delete one, so each time the assistant changes a draft, reply, or forward, it saves a new draft and the old one stays. Proton Mail won't move a draft to Trash, so the assistant can't clear it either. See [changing a draft](tools.md#changing-a-draft).
+
+To have fewer leftovers, ask the assistant to show you the text in the chat and to save it only when you say it's ready. When it does save a new version, it should tell you which older draft to delete, by subject and time.
+
+To delete an older draft, open Proton Mail, go to **Drafts**, select the draft with that subject and time, and delete it. Check the time before you delete: replies in one conversation often have the same subject.
+
 ## Menu bar app
 
 These are the messages the [menu bar app](app.md) shows, from release 0.2.0. When the app shows a message that the server or a command also gives, such as "Can't reach Proton Mail Bridge", the fix is in the section for that message above.

@@ -25,3 +25,4 @@ One short record per product or architecture decision. Each says what was decide
 | [0019](0019-app-starts-remote-service.md) | The CLI registers the remote service and the app turns it on and off | Accepted |
 | [0020](0020-rejected-requests-in-heartbeat.md) | The heartbeat counts rejected remote requests | Accepted |
 | [0021](0021-pin-check-at-start.md) | The server checks Bridge's certificate when it starts | Accepted, amends 0013 |
+| [0022](0022-draft-guidance.md) | Drafts are changed by saving a new one, with guidance to delete the old | Accepted |

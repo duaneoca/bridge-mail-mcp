@@ -12,9 +12,10 @@ email, so it is only ever placed in the body, never in a header.
 import email.policy
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from email.headerregistry import Address
 from email.message import EmailMessage
-from email.utils import formatdate, make_msgid
+from email.utils import format_datetime, make_msgid
 from typing import Any, Final
 
 from bridge_mail_mcp.mime import Headers
@@ -247,6 +248,7 @@ def _references(original: Headers, parent: str) -> list[str]:
 class Draft:
     data: bytes
     subject: str
+    saved_at: str  # the Date header, as ISO 8601 with the local offset
 
 
 def build(
@@ -281,7 +283,8 @@ def build(
         if isinstance(exc, DraftError):
             raise
         raise DraftError(UNUSABLE_TEXT) from exc
-    message["Date"] = formatdate(localtime=True)
+    now = datetime.now().astimezone().replace(microsecond=0)
+    message["Date"] = format_datetime(now)
     message["Message-ID"] = make_msgid(domain=_domain(sender))
     content = text
     if reply is not None:
@@ -293,4 +296,4 @@ def build(
     elif forward is not None:
         content = f"{text}\n\n{quote_forward(forward)}" if text else quote_forward(forward)
     message.set_content(content, charset="utf-8")
-    return Draft(message.as_bytes(policy=_OUTPUT_POLICY), subject_text)
+    return Draft(message.as_bytes(policy=_OUTPUT_POLICY), subject_text, now.isoformat())
