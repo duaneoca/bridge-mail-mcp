@@ -3,8 +3,11 @@
 The tools against a real IMAP server are in tests/integration.
 """
 
+import email
 import time
 from dataclasses import replace
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
@@ -551,6 +554,39 @@ def test_reply_to_another_address_is_pointed_out() -> None:
     result = tools.create_draft(call, {"reply_to": REF})
     assert result["to"] == ["list@example.test"]
     assert "different address than its sender" in result["note"]
+    assert result["note"].endswith(tools.REPLACED_DRAFT_NOTE)
+
+
+# Drafts can't be changed or deleted, so the assistant is told to show first and
+# to name the older draft the user should delete
+
+
+def test_draft_description_says_to_show_the_text_before_saving() -> None:
+    description = tools.SPECS["create_draft"].description
+    assert "Replies and forwards are drafts too" in description
+    assert "can't be changed or deleted here" in description
+    assert "Show the user the text in the chat first" in description
+    assert "which older draft to delete in Proton Mail" in description
+    assert "saved_at" in description
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"to": ["sam@example.test"], "subject": "Hi", "body": "b"},
+        {"reply_to": REF, "body": "b"},
+        {"forward": REF, "to": ["kim@example.test"]},
+    ],
+)
+def test_every_draft_result_reminds_about_replaced_drafts(args: dict[str, Any]) -> None:
+    mailbox = ScriptedMailbox({1: b"From: sam@example.test\r\nSubject: s\r\n\r\nbody"})
+    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS, context=LOCAL_STDIO)  # type: ignore[arg-type, return-value]
+    result = tools.create_draft(call, args)
+    assert result["note"].startswith("The draft is saved in Drafts and has not been sent.")
+    assert result["note"].endswith(tools.REPLACED_DRAFT_NOTE)
+    assert datetime.fromisoformat(result["saved_at"]).tzinfo is not None
+    saved = email.message_from_bytes(mailbox.appended[0][1])
+    assert parsedate_to_datetime(saved["Date"]) == datetime.fromisoformat(result["saved_at"])
 
 
 # Refusals inside a tool are logged as refusals, with their code

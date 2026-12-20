@@ -62,6 +62,11 @@ DRAFT_NOTE: Final = (
     "The draft is saved in {folder} and has not been sent. Tell the user to review and send "
     "it from Proton Mail."
 )
+REPLACED_DRAFT_NOTE: Final = (
+    " If this draft replaces one saved earlier, tell the user to delete the older draft in "
+    "Proton Mail, naming its subject and the time it was saved. Replies in one "
+    "conversation often share a subject, so the time tells them apart."
+)
 NOT_FORWARDED_NOTE: Final = " The original's attachments were not included."
 REPLY_TO_NOTE: Final = (
     " The original asked for replies to go to a different address than its sender; "
@@ -276,7 +281,12 @@ SPECS: Final = {
             "Saves a draft in the Drafts folder. It is not sent: tell the user to review and "
             "send it from Proton Mail. reply_to makes it a reply (threaded, quoting the "
             "original, addressed to the sender unless to is given); forward quotes the "
-            "original without its attachments.",
+            "original without its attachments. Replies and forwards are drafts too. Each "
+            "save makes a new draft, and drafts can't be changed or deleted here. Show the "
+            "user the text in the chat first (for a reply or forward, the text you will add; "
+            "the original is quoted when it is saved) and save it only once they are happy "
+            "with it. To change a saved draft, save a new one and tell the user which older "
+            "draft to delete in Proton Mail, by its subject and saved_at time.",
             _schema(
                 {
                     "to": _ADDRESSES,
@@ -727,12 +737,14 @@ def create_draft(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
     defaulted = reply_ref is not None and original is not None and not args.get("to")
     if defaulted and original is not None and drafts.reply_goes_elsewhere(original.headers):
         note += REPLY_TO_NOTE
+    note += REPLACED_DRAFT_NOTE
     return {
         "saved_to": folder.name,
         "to": _plain_list(to),
         "cc": _plain_list(cc),
         "bcc": _plain_list(bcc),
         "subject": neutralize(draft.subject),
+        "saved_at": draft.saved_at,
         "note": note,
     }
 

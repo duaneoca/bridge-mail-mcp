@@ -244,11 +244,23 @@ The draft is from your Bridge account address and is saved with the Draft flag i
   "to": ["sam@example.com"],
   "cc": [],
   "bcc": [],
-  "note": "The draft is saved in Drafts and has not been sent. Tell the user to review and send it from Proton Mail."
+  "saved_at": "2026-12-20T14:05:00-05:00",
+  "note": "The draft is saved in Drafts and has not been sent. Tell the user to review and send it from Proton Mail. If this draft replaces one saved earlier, tell the user to delete the older draft in Proton Mail, naming its subject and the time it was saved. Replies in one conversation often share a subject, so the time tells them apart."
 }
 ```
 
-`to`, `cc`, and `bcc` are the recipients as written in the draft. When a forwarded message had attachments, `note` also says they were not included. When a reply's recipients came from the original's Reply-To and that differs from its sender, `note` says so, so the user can check who the reply goes to.
+`to`, `cc`, and `bcc` are the recipients as written in the draft. `saved_at` is the draft's date, in your Mac's time zone, written the same way as `date` in the read tools. When a forwarded message had attachments, `note` also says they were not included. When a reply's recipients came from the original's Reply-To and that differs from its sender, `note` says so, so the user can check who the reply goes to.
+
+### Changing a draft
+
+New messages, replies, and forwards are all drafts. Proton Mail saves each one as a new message, and a draft can't be changed after it's saved. bridge-mail-mcp can't delete drafts (there is no delete tool), and Proton Mail won't move a draft to Trash. So when the assistant changes a draft it has saved, the old one stays in your Drafts folder.
+
+To keep that from piling up, the assistant is told to:
+
+- Show you the text in the chat first, and save the draft only once you're happy with it. For a reply or forward, it shows the text it will add; the original is quoted when the draft is saved.
+- When it saves a new version of a draft, tell you which older draft to delete, by its subject and the time it was saved. Two replies in one conversation usually have the same subject, so the time tells them apart.
+
+You delete the older draft yourself in Proton Mail. This is guidance for the assistant, not a rule the server can enforce, so an assistant may still save an extra draft now and then. See [old drafts pile up in Drafts](troubleshooting.md#old-drafts-pile-up-in-drafts).
 
 **Settings are checked again before saving.** If the user pauses the server or changes the profile while the draft is being built, nothing is saved. The same check runs before every move and every flag change.
 

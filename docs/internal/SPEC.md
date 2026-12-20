@@ -261,7 +261,7 @@ There is no delete tool and no general send tool. These are not disabled; they d
 - Only messages whose content is returned are marked. Each returned message carries its own `marked_read` value. If marking fails for some messages (connection drop, stale reference), the content is still returned, those messages show `marked_read: false`, and a plain-language note says which failed.
 - A call with `mark_as_read: true` is logged in `activity.db` as a write, with the number of messages marked.
 - Tool descriptions tell the assistant to peek by default and use `mark_as_read` only when the user asks.
-- `create_draft` accepts any recipient, because a draft does nothing until a person sends it. The result tells the assistant to tell the user where the draft is. Forwarding quotes the original inline; forwarding attachments is deferred past M1.
+- `create_draft` accepts any recipient, because a draft does nothing until a person sends it. The result tells the assistant to tell the user where the draft is, gives the draft's `saved_at` time, and reminds the assistant that when a draft replaces an earlier one, it tells the user which older draft to delete by subject and time. The description tells the assistant to show the text in chat and save only once the user is happy, because a saved draft can't be changed or deleted (decision 0022). Forwarding quotes the original inline; forwarding attachments is deferred past M1.
 - Every write (saving a draft, a move, a flag change, marking read) reads the settings again just before the IMAP command is sent and refuses with "Nothing was changed" if they no longer allow it. `Call.current_settings` is required, so the guard must supply a reader.
 - `create_draft` returns the recipients as written. Reply recipients are bare addresses from Reply-To or From, and the result notes when Reply-To differs from the sender. Display names can't contain `@`, `<`, or `>`, and address domains must be ASCII.
 - Draft addresses must each parse, with the email package's strict header parser, as exactly one address; header values can't contain control characters; quoted email text only ever goes in the body. The draft is from `account.bridge_user`, saved with `\Draft` and `\Seen` in the folder with the `\Drafts` role (or named Drafts), and its Message-ID uses the sender's domain, never the Mac's host name.
@@ -444,6 +444,7 @@ CI cannot run Bridge. The docs state what CI covers and what the manual checklis
 | Running the remote service | CLI writes the launchd plist; app and CLI turn it on and off | `decisions/0019-app-starts-remote-service.md` |
 | Rejected remote requests | Counted in the heartbeat, `activity.db` format 3, no token contents | `decisions/0020-rejected-requests-in-heartbeat.md` |
 | Certificate check at start | The heartbeat checks the certificate (TLS, compare, close; no login) while the status is unknown and Bridge answers | `decisions/0021-pin-check-at-start.md` |
+| Changing drafts | No delete or Trash for drafts; the tool description and result tell the assistant to show the text before saving and to name the older draft for the user to delete | `decisions/0022-draft-guidance.md` |
 
 ### Open
 
