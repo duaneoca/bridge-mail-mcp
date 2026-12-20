@@ -1,0 +1,37 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "extended-srgb:0.13333,0.70196,0.65098,1.00000",
+      "extended-srgb:0.03922,0.30196,0.28235,1.00000"
+    ]
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "envelope.svg",
+          "name": "envelope"
+        },
+        {
+          "image-name": "spark.svg",
+          "name": "spark"
+        },
+        {
+          "image-name": "plug.svg",
+          "name": "plug"
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

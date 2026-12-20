@@ -8,7 +8,7 @@ The app is a download from release 0.2.0 on, signed and checked by Apple. See [i
 
 ## The icon
 
-The icon in the menu bar is a small envelope. Its color tells you the overall state:
+In Finder, the app's icon is a plug about to connect to an envelope. The icon in the menu bar is a small envelope. Its color tells you the overall state:
 
 | Color | Meaning |
 |---|---|

@@ -4,6 +4,10 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- The menu bar app has its own icon, shown in Finder, Spotlight, and Login Items: a plug about to connect to an envelope. On macOS 26 and later it follows your Mac's icon style, including dark and tinted icons. Building the app from source now needs Xcode 26 or later.
+
 ### Changed
 
 - The menu bar app has two windows instead of one. **Status and Activity** shows the status lines with the assistant's calls below them. **Settings…**, which replaces **Open bridge-mail-mcp**, has the Permissions, Remote, and Account tabs, and reopens on the last one you used. **Open at Login** moved from the menu to the Permissions tab. See [the menu bar app](docs/app.md).

@@ -6,7 +6,7 @@
 - [uv](https://docs.astral.sh/uv/) (installs Python 3.13 for you)
 - Docker Desktop, for integration tests
 - GitHub CLI (`gh`), for PRs
-- For the Swift app: Xcode 16 or later (CI uses 27.2) and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+- For the Swift app: Xcode 26 or later (CI uses 27.2), which the app icon needs, and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
 
 ## Python server
 
@@ -157,6 +157,12 @@ Users download the signed release (see the [install guide](../install.md#optiona
 ```
 
 You can also open `app/BridgeMailMCP.xcodeproj` in Xcode after generating it, and run the `BridgeMailMCP` scheme.
+
+### App icon
+
+The app icon is `app/Sources/BridgeMailMCP/AppIcon.icon`, an Icon Composer file. Each layer (the plug and cord, the spark, and the envelope) is an SVG in its `Assets` folder, and `icon.json` holds the teal background, the layer order, and the shadow. macOS adds the shape, the glass, and the dark and tinted versions itself. Xcode also builds a plain `AppIcon.icns` from it for macOS 15.
+
+To change it, open `AppIcon.icon` in Icon Composer, which is in Xcode (**Xcode > Open Developer Tool > Icon Composer**), or edit the SVG files directly. Then build, and check the icon in Finder. Finder caches icons by path, so look at a copy of the app in a new folder.
 
 ### Signing
 
