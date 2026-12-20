@@ -50,6 +50,9 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: bridge-mail-mcp
         INFOPLIST_KEY_LSUIElement: YES
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+        # Sources/BridgeMailMCP/AppIcon.icon, an Icon Composer file. Xcode
+        # also makes a plain icon from it for macOS 15.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # Not sandboxed: the app reads Application Support and, from M4, MCP
         # client configs. See SPEC section 8.
         ENABLE_APP_SANDBOX: NO

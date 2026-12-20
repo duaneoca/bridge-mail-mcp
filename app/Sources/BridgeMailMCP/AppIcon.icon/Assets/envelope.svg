@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E3E9F0"/>
+    </linearGradient>
+    <linearGradient id="flap" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F8FAFC"/>
+      <stop offset="1" stop-color="#D3DCE6"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(512 512) scale(1.2427) translate(-512 -512) translate(512 490) scale(1.1) translate(-547 -512)">
+    <rect x="572" y="376" width="300" height="272" rx="30" fill="url(#paper)"/>
+    <path d="M584 620 L722 520 M860 620 L722 520" stroke="#C5CFDA" stroke-width="6" stroke-linecap="round" fill="none"/>
+    <path d="M582 392 Q582 384 590 384 L854 384 Q862 384 862 392 L734 536 Q722 548 710 536 Z" fill="url(#flap)"/>
+    <path d="M584 392 L710 534 Q722 546 734 534 L860 392" stroke="#A3B0BF" stroke-width="7" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+    <rect x="590" y="388" width="264" height="10" rx="5" fill="#FFFFFF" fill-opacity="0.9"/>
+  </g>
+</svg>
