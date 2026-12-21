@@ -14,7 +14,7 @@ Each option keeps its own list, so switching never turns a private list into an 
 
 ## Settings
 
-An optional `read` section holds `mode` (`all`, `all_except`, or `only`), `hidden_folders`, and `readable_folders`. A file with it needs `schema_version` 3. Other files keep their version, so updating changes nothing. An older server refuses every tool when it meets version 3, which is safer than ignoring the choice.
+An optional `read` section holds `mode` (`all`, `all_except`, or `only`), `hidden_folders`, and `readable_folders`. A file with it needs `schema_version` 3, whether or not it also has a `remote` section. Other files keep their version, so updating changes nothing. An older server refuses every tool when it meets version 3, which is safer than ignoring the choice.
 
 ## Enforcement
 
@@ -23,6 +23,7 @@ An optional `read` section holds `mode` (`all`, `all_except`, or `only`), `hidde
 - A hidden folder and one that doesn't exist get the same answer. Folder lists, `get_permissions`, and threads leave hidden folders out, and a thread says it may be incomplete.
 - Saving a draft still works when Drafts is hidden, because it reads nothing.
 - Repairing a damaged settings file keeps a valid `read` section. If the repair can't tell what the section said, no folder is readable until the user chooses. Resetting it to all folders would reveal private mail (hard rule 5).
+- If the settings file is missing, there is nothing to keep, and every tool refuses until Setup runs again. Setup then says that the assistant will be able to read all folders, and offers the choice, before it adds the server to an AI app.
 
 ## Why
 

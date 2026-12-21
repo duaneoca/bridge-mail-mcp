@@ -58,6 +58,8 @@ Setup now checks each part, including one login to Bridge. Every line should be 
 
 ## Step 5: add it to your AI app
 
+The assistant will be able to read all your folders. To keep some private, click **Choose folders** first.
+
 For Claude Desktop, click **Add to Claude Desktop**. Setup asks before it closes and reopens Claude, because Claude reads its list of servers only when it starts. Finish anything Claude is working on first. Setup keeps a backup of Claude's settings and doesn't change your other servers.
 
 For any other app, click **Copy settings** and paste them into that app's MCP settings.
@@ -91,7 +93,7 @@ The app looks for a new release once a day and shows it in the menu. You can swi
 
 ## Coming from an earlier version
 
-Follow the uninstall steps for your version first, then start at step 1. If you use remote access, write down your public address, issuer, allowed subjects, and port before you start, and enter them again in the **Remote** tab afterward. You don't need to change your tunnel or your identity provider.
+Follow the [uninstall steps for versions 0.1 to 0.3](https://github.com/duaneoca/bridge-mail-mcp/blob/9bd1388/docs/install.md#uninstall) first, then start at step 1. If you use remote access, write down your public address, issuer, allowed subjects, and port before you start, and enter them again in the **Remote** tab afterward. You don't need to change your tunnel or your identity provider.
 
 ## Uninstall
 
