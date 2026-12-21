@@ -6,6 +6,8 @@ Status: accepted, 2026-12-21. To be built in M4.
 
 The app adds or replaces only the `bridge-mail-mcp` entry in `claude_desktop_config.json`. Every other byte of the file stays the same. The steps are: ask the user, quit Claude Desktop, back the file up, make the change, check the result, replace the file in one step, and open Claude Desktop again.
 
+If the file is missing or empty, as on a new Claude Desktop, the app creates it with only our entry. If Claude Desktop itself isn't installed, the app offers only the settings to copy.
+
 The app leaves the file alone, and shows settings to copy instead, if the file isn't valid JSON, has duplicate names, is a link, or changed while the app was working.
 
 Other AI apps get settings to copy. Support for more of them can be added one at a time.

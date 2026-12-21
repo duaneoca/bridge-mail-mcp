@@ -4,7 +4,7 @@ Status: accepted, 2026-12-21. To be built in M4. Changes the packaging in SPEC s
 
 ## Decision
 
-The app contains a complete, signed copy of the server: Python, the packages, and the server itself. When the app opens and the installed copy is missing or older, it copies this into `~/Library/Application Support/BridgeMailMCP/runtime/versions/<version>/` and points the link `runtime/current` at it. The user downloads nothing else and doesn't need `uv`.
+The app contains a complete, signed copy of the server: Python, the packages, and the server itself. When the app opens and the installed copy is missing, older, or a different build of the same version, it copies this into `~/Library/Application Support/BridgeMailMCP/runtime/versions/<version>-<build>/` and points the link `runtime/current` at it. The user downloads nothing else and doesn't need `uv`.
 
 Every program that runs the server uses `runtime/current/bin/python3 -I -m bridge_mail_mcp`, local and remote alike.
 
@@ -17,9 +17,10 @@ Every program that runs the server uses `runtime/current/bin/python3 -I -m bridg
 ## How
 
 - The release script builds the copy with a pinned `uv`. Python is an exact version checked against uv's checksums. Packages are checked against the hashes in `uv.lock`, and none is built from source.
+- Each copy carries a build identifier. Trial builds have the same version number as the release that follows them, so the version alone can't tell them apart. A different build of the same version gets its own folder, `<version>-<build>`.
 - A new version is copied beside the old one and tested. Only then does `current` change, in one step. If anything fails, the old one stays in use.
 - The previous version is kept. Older ones are removed at a later install if no running server reports that version.
-- After each install, the app registers the remote server again if it was registered, and restarts it if remote access is on.
+- After each install, the app registers the remote server again if it was registered, and restarts it if remote access is on. It checks this every time it opens too, and finishes the job if an earlier update stopped part way, so an old remote server can't stay in use unnoticed.
 
 ## Consequences
 
