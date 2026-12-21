@@ -1,6 +1,6 @@
 # 0014: The 0.2.0 app has Status, Activity, and Permissions; Account editing and Setup wait for M4
 
-Status: accepted, 2026-12-08
+Status: accepted, 2026-12-08. App rules changed by 0024.
 
 ## Decision
 

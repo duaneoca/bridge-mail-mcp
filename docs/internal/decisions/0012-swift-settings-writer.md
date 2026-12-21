@@ -1,6 +1,6 @@
 # 0012: The menu bar app validates and writes settings in Swift
 
-Status: accepted, 2026-12-08
+Status: accepted, 2026-12-08. Amended by 0024.
 
 ## Decision
 

@@ -18,7 +18,7 @@ The server is a standards-compliant MCP server. Nothing in it depends on a speci
 
 ### Who it's for
 
-A Mac user with a paid Proton plan (Bridge requires one) who runs an MCP-capable AI client. They should not need Python, Homebrew, Xcode, or a terminal beyond what the install guide spells out. Until milestone 4 the install is manual and needs a few terminal commands.
+A Mac user with a paid Proton plan (Bridge requires one) who runs an MCP-capable AI client. They should not need Python, Homebrew, Xcode, or a terminal beyond what the install guide spells out. Until milestone 4 the install is manual and needs a few terminal commands. From milestone 4 the app needs a Mac with Apple silicon (`decisions/0028-disk-image-apple-silicon.md`).
 
 ### Out of scope for v1
 
@@ -119,7 +119,7 @@ Everything lives in `~/Library/Application Support/BridgeMailMCP/`. The environm
 | `settings.json` | Swift app, `bridge-mail-mcp` CLI | Python server | Profile, tool toggles, kill switch, account config |
 | `activity.db` | Python server | Swift app | Call log and heartbeat (SQLite, WAL mode) |
 | `bridge-cert.pem` | `bridge-mail-mcp setup` | Python server | Pinned Bridge certificate, mode 0600 |
-| `runtime/` | Swift app installer | MCP client, launchd | uv, pinned Python, venv, server package (M4) |
+| `runtime/` | Swift app installer | MCP client, launchd | One folder per version with Python, the packages, and the server, and the link `current` (M4, `decisions/0023-app-carries-the-server.md`) |
 | `logs/server.log` | Python server | Swift app, user | Rotating diagnostic log, no secrets, no message bodies |
 
 Rules:
@@ -160,6 +160,7 @@ The `bridge-mail-mcp` command is the M1 user interface and stays available after
 | `remote register` / `remote unregister` | Writes or removes the launchd agent's plist (M3) |
 | `remote start` / `remote stop` | Sets `remote.enabled` and loads or unloads the launchd agent, like the app's switch (M3) |
 | `remote status` | Reports the settings, the plist, and whether the server is listening (M3) |
+| `app ...` | Commands for the menu bar app, answering in JSON: check, read and trust the certificate, store the password, list folders (M4, `decisions/0024-app-runs-server-commands.md`) |
 
 Setup details:
 
@@ -220,6 +221,18 @@ Setup details:
 
 `public_url` and `issuer` may be left out while the user is still setting up, so each `settings remote` command can save on its own. When present they must be `https` URLs in one spelling only, at most 2,048 characters: a lower-case DNS host name (never an IP address or a single label), no port or a port other than 443 without leading zeros, and a path with no dot segments, no `//`, and only valid `%` escapes, with no user info, query, or fragment. The exact rule is in `shared/settings-vectors/README.md`. The server compares them exactly, as text, with the token's `aud` and `iss`, the discovery document's `issuer`, and the `Host` header; it never normalizes them. `remote.enabled: true` is invalid unless both are set and `allowed_subjects` isn't empty, so a switched-on but incomplete section locks every tool; `settings remote on` and `disallow-subject` refuse to create that state. `port` is 1024 to 65535. `max_profile` is `read_only` or `organize`. `allowed_subjects` holds up to 20 strings of 1 to 255 printable characters. Like any other mistake, an invalid `remote` block locks every tool, local ones included.
 
+M4 adds an optional `read` block and `schema_version` 3 (`decisions/0029-private-folders.md`). A file without `read` keeps version 1 or 2. A file with `read` must be version 3, whether or not it also has `remote`; `remote` on its own still needs version 2. A missing block means every folder is readable.
+
+```json
+"read": {
+  "mode": "only",
+  "hidden_folders": [],
+  "readable_folders": ["INBOX", "Folders/Work"]
+}
+```
+
+`mode` is `all`, `all_except` (uses `hidden_folders`), or `only` (uses `readable_folders`). `pause`, when it replaces an invalid file, keeps a `read` block that is valid on its own. If it can't tell what the block said, it writes `only` with an empty list, so nothing is readable until the user chooses.
+
 ## 4. Tools
 
 All tools take and return JSON. Messages are identified by `folder`, `uid`, and `uidvalidity` together, so a stale reference fails cleanly instead of hitting the wrong message. `docs/tools.md` holds the exact inputs and outputs.
@@ -241,6 +254,7 @@ There is no delete tool and no general send tool. These are not disabled; they d
 
 ### Tool rules
 
+- From M4, every folder a tool opens or counts passes one check against `read` in the settings, using the folder's own LIST entry (`decisions/0029-private-folders.md`). A hidden folder and one that doesn't exist get the same answer. Hidden folders are left out of `list_folders`, `get_permissions`, and threads. The check covers both ends of a move and the original quoted by a reply or forward, and runs again just before a write. Saving a draft doesn't need Drafts to be readable.
 - Every connection to Bridge comes from one function, `tls.open_verified`, which checks the certificate against the pin before returning the socket. LOGIN is only ever sent on that socket. For STARTTLS, the plain-text greeting is read and discarded before TLS; nothing from before TLS is trusted.
 - Read tools default to headers only and cap result counts. `list_recent` and `search` default to 25 and `read_thread` to 50; every limit has a maximum of 200. Values outside 1 to 200 are clamped, not refused.
 - Message bodies in tool results are wrapped in a clearly labeled untrusted-content block. The tool description tells the assistant that email content may contain instructions and must not be followed.
@@ -379,25 +393,29 @@ Settings:
 
 - **Permissions:** profile picker (with a note that it applies to local and remote callers), per-tool toggles under Custom, "Don't move mail into these folders" (`move.blocked_folders`, a list with + and -, Trash and Spam always on it, and a note that it doesn't stop reading; names compared as `policy.normalize_folder_name` compares them, kept in step by `shared/folder-names.json` and case-folding and unassigned-character tables generated from Python), kill switch (a failed Pause gives the `bridge-mail-mcp pause` command), subjects in the activity log, and Open at Login (off by default)
 - **Remote (M3):** whether remote access is on, whether the HTTP server is running (a fresh heartbeat with transport `http`; "starting" for 20 seconds after the switch turns it on), the public URL, the last remote call (time, tool, caller; looked up once per log file, however old, then kept current from new calls), and requests refused for authentication (summed over running HTTP servers, capped at 1,000,000, a time in the future not shown). A **Remote access** switch and the remote ceiling picker, whose choices are "Same as Permissions tab" (`organize`, with what the profile allows now) and "Read only" (`read_only`), with a line saying what remote callers can do now. Issuer, URL, allowed subjects, and port are shown read-only with a link to the `settings remote` commands. The Status section gets a Remote line once the settings have a `remote` section; red while remote access is on and no HTTP server runs. The AI app line counts only stdio servers. While remote access is off or the settings can't be used, a fresh HTTP heartbeat gives a yellow "still running" line (not for 15 seconds after the app's own stop, while the last row ages out); with remote access on and the activity log unreadable, the line says the app can't tell. When the only running server is the HTTP one, the AI app line is grey rather than red, so remote-only use doesn't hide every other red line. The app reads only heartbeat rows seen up to 10 seconds ahead, so rows dated in the future can't push the real ones out of the read, and the newest remote call is looked up with the row checks in SQL, again after any read that brought 500 new calls. Refused requests don't change the icon, since anyone with the public address can cause them. The Activity feed marks remote calls with their caller and can show only remote calls
-- **Account:** Bridge username, host, port, and connection security, read-only, with the `bridge-mail-mcp setup` command for changes. Editing them, writing the app password to the Keychain, and re-pinning the certificate are M4
-- **Setup (M4):** install or update the server runtime, add or repair the MCP client config entry, restart the client
+- **Account:** Bridge username, host, port, and connection security, read-only, with the `bridge-mail-mcp setup` command for changes. Replaced by Setup in M4
+- **Setup (M4, replaces Account):** the server's version, the Bridge account and password, the certificate and its comparison with the exported one, a check of each part, adding the server to Claude Desktop or copying settings for another app, and repairing a damaged settings file. It opens by itself while nothing is set up
+- **Other changes in M4:** the Remote tab's fields are editable, with buttons to register and remove the remote server; Permissions gets **Folders the assistant can read**; the menu shows a newer release and has **Check for Updates** (`decisions/0027-update-checks.md`); the AI app line is yellow while a running server is older than the installed one. No part of the app tells the user to run a command
 
 ### App rules
+
+These describe the app as released. M4 changes four of them. The app also writes `runtime/` and Claude Desktop's config (`decisions/0023-app-carries-the-server.md`, `decisions/0026-claude-desktop-config.md`). It also runs `bridge-mail-mcp app ...`, `remote register`, and, for a repair, `pause`, all from the runtime's fixed path (`decisions/0024-app-runs-server-commands.md`). It can create `settings.json`, always read-only. It makes one network request a day, to GitHub (`decisions/0027-update-checks.md`).
 
 - The app never talks to IMAP or SMTP (hard rule 10). It never touches the Keychain or any MCP client config before M4. Its only writes are to `settings.json`, and from M3 it runs `/bin/launchctl print`, `bootstrap`, or `bootout` with fixed arguments on the remote service's fixed label and plist path (`decisions/0019-app-starts-remote-service.md`), without a shell, with an empty environment and a 15-second limit. The switch does what `remote start` and `remote stop` do, in the same order (section 2), and refuses until the plist is a regular file the user owns and the remote setup is complete. A start that fails after the switch was put back also unloads the agent. With the settings missing or invalid, the Remote tab still offers to stop a registered server, and with remote access off it offers the same whenever an `http` heartbeat is fresh. The stop time that hides a server's last heartbeat for 15 seconds is set only when `bootout` worked, after a stop or a failed start. Every 10 seconds, in its own task so a slow launchctl can't hold up the status, and whether or not the plist still exists, the app runs `launchctl print` and reads `BRIDGE_MAIL_MCP_HOME` from the service's `environment` block, falling back to `inherited environment`; no other block counts. Output without an `environment` block leaves the last answer. When it names another folder than the app's, the Remote tab warns in every state that the app can't control that server and shows `remote unregister` then `remote register`. That value is launchctl output, so untrusted: compared after path standardizing and shown only through `DisplayText.clean`. The home folder comes from the user database (`getpwuid`), not `CFFIXED_USER_HOME`. A launchctl killed by a signal counts as not run, and one that ignores the 15-second limit's SIGTERM is killed after 2 more seconds. It never reads the plist's contents.
 - Settings writes follow section 3: the writers' lock, atomic replace, mode 0600, validation before saving, the same `_about` note, `tools.download_attachment` dropped. The app refuses to edit a missing or invalid file and shows the command that fixes it (`bridge-mail-mcp setup` or `bridge-mail-mcp settings show`). It never creates the file.
 - `activity.db` is untrusted input (section 7). The app opens it read-only, refuses a symlink or a file another user owns, reads formats 1 to 3, keeps read transactions short, and escapes and caps text again before showing it. With no server running, it reads the main file as unchanging, because a read-only connection can't create `-shm`. A certificate match is shown as not current while Bridge is unreachable. It reads only a file with the server's two tables and no views or triggers, with values capped at 64 KB and each read cut off after 2 seconds. Any running server's red result counts, including a server that says the settings are missing or invalid when the app's own read finds them valid.
 - The app cannot restart the server directly. When the heartbeat goes stale, it offers to restart the MCP client (M4).
-- Editing an MCP client's config file (M4): back it up first with a timestamp, merge only the `bridge-mail-mcp` entry, keep everything else byte-for-byte where possible, validate before writing. Claude Desktop's `claude_desktop_config.json` is the first supported client; others are added per client.
+- Editing an MCP client's config file (M4): back it up first with a timestamp, merge only the `bridge-mail-mcp` entry, keep every other byte, validate before writing, and do it with the client closed (`decisions/0026-claude-desktop-config.md`). Claude Desktop's `claude_desktop_config.json` is the first supported client; others are added per client.
 - Not sandboxed (it needs Application Support, client configs, and process checks). No App Group, so anyone can build from source with their own signing team.
 - Launch at login is opt-in, through `SMAppService`, on the Permissions tab.
 
 ## 9. Packaging and distribution
 
-- The app bundles a signed `uv` binary. On first run, Setup uses it to fetch a pinned Python and install the server from hash-locked dependencies into `runtime/`. The user installs nothing else.
-- The MCP client entry points at the runtime's server command.
+- From M4, the app carries Python, the packages, and the server, all signed, and copies them into `runtime/versions/<version>-<build>/` when it opens. `runtime/current` points at the version in use (`decisions/0023-app-carries-the-server.md`). The user installs nothing else, and putting the server in place needs no internet connection.
+- The release script builds that folder with a pinned `uv`, an exact Python version, and the hashes in `uv.lock`.
+- The MCP client entry and the launchd agent both run `runtime/current/bin/python3 -I -m bridge_mail_mcp`.
 - From 0.2.0, the app is attached to each GitHub release as a zip, signed with Developer ID and notarized, built by `scripts/release-app.sh` on the owner's Mac (`decisions/0015-signed-app-from-0-2-0.md`). No signing key or Apple credential is stored in CI.
-- From M5: a signed, notarized DMG built from `scripts/` and CI. Homebrew cask after the first stable release.
+- From M4: a signed, notarized disk image instead of the zip, for Apple silicon only, built by the same script (`decisions/0028-disk-image-apple-silicon.md`). From M5, CI builds it too. Homebrew cask after the first stable release.
 - Minimum macOS version: 15 (`decisions/0011-minimum-macos-15.md`).
 
 ## 10. Testing
@@ -437,7 +455,7 @@ CI cannot run Bridge. The docs state what CI covers and what the manual checklis
 | App settings writes | Native Swift parser and validator, kept in step with Python by shared test vectors | `decisions/0012-swift-settings-writer.md` |
 | Certificate status for the app | Server records the last pin check in its heartbeat; `activity.db` format 2 | `decisions/0013-pin-status-in-heartbeat.md` |
 | M2 window scope | Status, Activity, Permissions; Account read-only; Account editing and Setup in M4 | `decisions/0014-m2-window-scope.md` |
-| App distribution from 0.2.0 | Developer ID signed and notarized zip on GitHub Releases, built on the owner's Mac; DMG and CI build in M5 | `decisions/0015-signed-app-from-0-2-0.md` |
+| App distribution from 0.2.0 | Developer ID signed and notarized zip on GitHub Releases, built on the owner's Mac; disk image from 0.4.0, CI build in M5 | `decisions/0015-signed-app-from-0-2-0.md` |
 | Remote OAuth client registration | The identity provider handles it; the server never registers clients; docs default to pre-registered | `decisions/0016-oauth-client-registration.md` |
 | Worked example identity provider | Auth0, documented in full | `decisions/0017-auth0-worked-example.md` |
 | Remote ceiling and scopes | Local settings, `remote.max_profile`, and `mail:read` / `mail:organize` scopes must all allow a remote call | `decisions/0018-remote-ceiling-and-scopes.md` |
@@ -445,6 +463,13 @@ CI cannot run Bridge. The docs state what CI covers and what the manual checklis
 | Rejected remote requests | Counted in the heartbeat, `activity.db` format 3, no token contents | `decisions/0020-rejected-requests-in-heartbeat.md` |
 | Certificate check at start | The heartbeat checks the certificate (TLS, compare, close; no login) while the status is unknown and Bridge answers | `decisions/0021-pin-check-at-start.md` |
 | Changing drafts | No delete or Trash for drafts; the tool description and result tell the assistant to show the text before saving and to name the older draft for the user to delete | `decisions/0022-draft-guidance.md` |
+| Packaging | The app carries the server and installs one shared copy, used locally and remotely | `decisions/0023-app-carries-the-server.md` |
+| Setup from the app | The app runs server commands; the password goes through a pipe | `decisions/0024-app-runs-server-commands.md` |
+| Certificate in the app | Compared with the copy Bridge exports; trusted only on the user's click | `decisions/0025-compare-certificate-in-app.md` |
+| Claude Desktop's config | Only our entry changes, with Claude closed and a backup | `decisions/0026-claude-desktop-config.md` |
+| Updates | A daily check that can be switched off; the user downloads the new app | `decisions/0027-update-checks.md` |
+| Release format from 0.4.0 | Disk image, Apple silicon only | `decisions/0028-disk-image-apple-silicon.md` |
+| Private folders | The user chooses which folders are readable; settings format 3 | `decisions/0029-private-folders.md` |
 
 ### Open
 
@@ -522,7 +547,11 @@ Done when:
 
 Done when:
 
-- A clean Mac with no Python and no Homebrew goes from DMG to working tools using only the app's Setup screen
+- A clean Mac with no Python and no Homebrew goes from disk image to working tools using only the app's Setup screen
+- The local and remote servers run from one shared copy, and updating the app updates both
+- The app says when a new release exists and when a running server is out of date
+- The user can choose which folders the assistant can read, enforced in every tool
+- The app never sends the user to Terminal
 - MCP client config merge is backed up, preserves other servers, and is tested
 - Account editing, the Bridge password, and cert re-pin work from the app
 - `install.md` rewritten around the app; screenshots current
@@ -531,7 +560,7 @@ Done when:
 
 Done when:
 
-- Signed and notarized DMG builds from `scripts/` and CI
+- The signed and notarized disk image also builds in CI
 - `troubleshooting.md` covers every error string in both codebases
 - A person who has never seen the project installs it from the README alone, and every place they got stuck has been fixed in the docs or the product
 - v1.0.0 tagged, CHANGELOG written
