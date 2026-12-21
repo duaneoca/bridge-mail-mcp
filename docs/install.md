@@ -224,6 +224,8 @@ Then restart everything that runs bridge-mail-mcp, because a program that is alr
    ```
 
    Skip this if you had turned remote access off, because `remote start` turns it on.
+
+   If you registered the remote server from a different folder, first run `uv run bridge-mail-mcp remote register` in `~/bridge-mail-mcp/server`. Otherwise it starts the copy in the old folder again.
 3. If you installed the menu bar app, quit it and repeat [install the menu bar app](#optional-install-the-menu-bar-app) with the new release.
 
 ## Uninstall
