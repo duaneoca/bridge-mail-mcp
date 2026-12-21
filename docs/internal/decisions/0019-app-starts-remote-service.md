@@ -1,6 +1,6 @@
 # 0019: The CLI registers the remote service and the app turns it on and off
 
-Status: accepted, 2026-12-09. Changes the app rules in SPEC section 8.
+Status: accepted, 2026-12-09. Changes the app rules in SPEC section 8. Amended by 0023 and 0024.
 
 ## Context
 

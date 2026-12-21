@@ -1,6 +1,6 @@
 # 0004: Pin Bridge's certificate only when the user confirms
 
-Status: accepted, 2026-12-07
+Status: accepted, 2026-12-07. Extended by 0025.
 
 ## Decision
 

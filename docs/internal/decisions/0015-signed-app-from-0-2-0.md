@@ -1,6 +1,6 @@
 # 0015: Ship the menu bar app signed and notarized from 0.2.0
 
-Status: accepted, 2026-12-09. Changes the M2 install path in 0014 and the packaging timeline in SPEC section 9.
+Status: accepted, 2026-12-09. Changes the M2 install path in 0014 and the packaging timeline in SPEC section 9. Amended by 0028.
 
 ## Decision
 
