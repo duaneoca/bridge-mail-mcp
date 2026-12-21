@@ -1,4 +1,5 @@
 import pickle
+import sys
 from pathlib import Path
 
 import pytest
@@ -147,11 +148,23 @@ def test_secret_reveals_only_on_request() -> None:
 # store_password_given, for the menu bar app (decision 0024)
 
 
+# Reads the hex after -X from what `-i` was given and prints the password, as
+# `find-generic-password -w` would.
+_READ_BACK = (
+    "import re, sys; "
+    "print(bytes.fromhex(re.search(r'-X ([0-9a-f]+)', open(sys.argv[1]).read())[1]).decode())"
+)
+
+
 def fake_interactive_security(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, interactive: str, find: str = "exit 0"
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, interactive: str, find: str = ""
 ) -> tuple[Path, Path]:
-    """A fake security that keeps every call's arguments and what `-i` read on stdin."""
+    """A fake security that keeps every call's arguments and what `-i` read on stdin.
+
+    By default `find-generic-password` gives back the password `-i` stored.
+    """
     calls, stdin = tmp_path / "calls", tmp_path / "stdin"
+    find = find or f'"{sys.executable}" -c "{_READ_BACK}" {stdin}'
     script = tmp_path / "security"
     script.write_text(
         "#!/bin/sh\n"
@@ -172,7 +185,7 @@ def test_store_given_writes_hex_to_stdin_and_never_to_arguments(
     keychain.store_password_given("bridge_mail_mcp", "user@example.test", Secret(PASSWORD))
     assert calls.read_text(encoding="utf-8").splitlines() == [
         "-i",
-        "find-generic-password -s bridge_mail_mcp -a user@example.test",
+        "find-generic-password -s bridge_mail_mcp -a user@example.test -w",
     ]
     hex_password = PASSWORD.encode().hex()
     assert stdin.read_text(encoding="utf-8") == (
@@ -183,9 +196,9 @@ def test_store_given_writes_hex_to_stdin_and_never_to_arguments(
 
 def test_store_given_quotes_the_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _, stdin = fake_interactive_security(tmp_path, monkeypatch, interactive="exit 0")
-    keychain.store_password_given("svc", 'a "b" \\c@example.test', Secret("pw"))
+    keychain.store_password_given("svc", "with space@example.test", Secret("pw"))
     assert stdin.read_text(encoding="utf-8").startswith(
-        'add-generic-password -U -s "svc" -a "a \\"b\\" \\\\c@example.test" -X '
+        'add-generic-password -U -s "svc" -a "with space@example.test" -X '
     )
 
 
@@ -200,13 +213,18 @@ def test_store_given_failure_is_plain(tmp_path: Path, monkeypatch: pytest.Monkey
     assert PASSWORD.encode().hex() not in str(caught.value)
 
 
-def test_store_given_checks_the_item_was_kept(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("find", ["exit 44", "echo 'an-older-password'", "echo ''"])
+def test_store_given_checks_the_password_was_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, find: str
 ) -> None:
-    """`security -i` can exit 0 without storing, so the item is looked up afterwards."""
-    fake_interactive_security(tmp_path, monkeypatch, interactive="exit 0", find="exit 44")
-    with pytest.raises(KeychainError, match="didn't keep the Bridge password"):
-        keychain.store_password_given("svc", "user@example.test", Secret("pw"))
+    """`security -i` can exit 0 without storing, so the password is read back and compared.
+
+    An older password still in the Keychain doesn't count.
+    """
+    fake_interactive_security(tmp_path, monkeypatch, interactive="exit 0", find=find)
+    with pytest.raises(KeychainError, match="didn't keep the Bridge password") as caught:
+        keychain.store_password_given("svc", "user@example.test", Secret(PASSWORD))
+    assert PASSWORD not in str(caught.value)
 
 
 @pytest.mark.parametrize(
@@ -216,6 +234,10 @@ def test_store_given_checks_the_item_was_kept(
         ("user@example.test", "x" * (keychain.MAX_PASSWORD_BYTES + 1)),
         ("user@example.test\nadd-generic-password", "pw"),
         ("user@example.test\x00", "pw"),
+        ('quote"@example.test', "pw"),
+        ("back\\slash@example.test", "pw"),
+        ("user@example.test", "p\u00e4ssword"),
+        ("user@example.test", "tab\there"),
     ],
 )
 def test_store_given_refuses_before_running_security(
@@ -277,3 +299,24 @@ def test_store_given_without_the_security_program(
     with pytest.raises(KeychainError, match="Couldn't run") as caught:
         keychain.store_password_given("svc", "user@example.test", Secret(PASSWORD))
     assert PASSWORD not in str(caught.value)
+
+
+def test_store_given_wipes_the_line_when_security_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No local variable in the traceback still holds the password, plain or as hex."""
+    monkeypatch.setattr(keychain, "SECURITY", str(tmp_path / "nowhere"))
+    with pytest.raises(KeychainError) as caught:
+        keychain.store_password_given("svc", "user@example.test", Secret(PASSWORD))
+    hex_password = PASSWORD.encode().hex().encode()
+    assert caught.value.__traceback__ is not None
+    traceback = caught.value.__traceback__.tb_next  # skip this test's own frame
+    assert traceback is not None
+    while traceback is not None:
+        for value in traceback.tb_frame.f_locals.values():
+            if isinstance(value, bytes | bytearray):
+                assert hex_password not in value
+                assert PASSWORD.encode() not in value
+            if isinstance(value, str):
+                assert PASSWORD not in value
+        traceback = traceback.tb_next

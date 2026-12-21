@@ -3,6 +3,7 @@
 import io
 import json
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -222,6 +223,16 @@ def test_certificate_refuses_a_file_that_isnt_one_certificate(
     assert answer["error"] == "exported_unreadable"
 
 
+def test_certificate_refuses_an_unfinished_block_quickly(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A BEGIN line with no END, padded to the limit, mustn't make the pattern backtrack."""
+    write_account(1, "ssl")
+    padded = b"-----BEGIN CERTIFICATE-----" + b" \n" * (app_commands.MAX_EXPORTED_BYTES // 2 - 20)
+    started = time.monotonic()
+    _, answer, _ = run(monkeypatch, "certificate", "--compare", stdin=padded)
+    assert answer["error"] == "exported_unreadable"
+    assert time.monotonic() - started < 2
+
+
 def test_certificate_refuses_two_certificates(
     monkeypatch: pytest.MonkeyPatch, bridge_cert: BridgeCertificate, other_cert: BridgeCertificate
 ) -> None:
@@ -359,6 +370,7 @@ def test_store_password(
         (b"two\nlines", "password_invalid"),
         (b"tab\there", "password_invalid"),
         (b"\xff\xfe", "password_invalid"),
+        ("p\u00e4ssword".encode(), "password_invalid"),
     ],
 )
 def test_store_password_refuses_odd_input(
@@ -372,9 +384,10 @@ def test_store_password_refuses_odd_input(
     assert status == cli.EXIT_REFUSED
     assert answer["error"] == code
     assert stored == []
-    readable = given.decode(errors="ignore").strip()
-    if readable:
-        assert readable not in text
+    message = str(answer["message"])
+    for fragment in given.decode(errors="ignore").split():
+        assert fragment not in message
+        assert fragment not in text
 
 
 def test_store_password_longest_allowed(
@@ -441,6 +454,7 @@ def test_store_password_passes_the_password_only_on_stdin(
         "#!/bin/sh\n"
         f'echo "$*" >> {calls}\n'
         f'if [ "$1" = "-i" ]; then cat > {stdin_copy}; env > {environment}; fi\n'
+        f"if [ \"$1\" = find-generic-password ]; then echo '{PASSWORD}'; fi\n"
         "exit 0\n",
         encoding="utf-8",
     )
@@ -466,3 +480,14 @@ def test_an_unexpected_os_error_still_answers_in_json(monkeypatch: pytest.Monkey
         "error": "failed",
         "message": "It didn't work (Permission denied).",
     }
+
+
+def test_any_other_error_answers_without_its_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*_args: object) -> object:
+        raise RuntimeError(f"something holding {PASSWORD}")
+
+    monkeypatch.setattr(setup_flow, "check_results", broken)
+    status, answer, text = run(monkeypatch, "check")
+    assert status == cli.EXIT_REFUSED
+    assert answer["error"] == "failed"
+    assert PASSWORD not in text

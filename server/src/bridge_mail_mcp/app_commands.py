@@ -34,9 +34,9 @@ EXIT_REFUSED: Final = 1
 MAX_EXPORTED_BYTES: Final = 64 * 1024
 _FINGERPRINT_HEX: Final = re.compile(r"[0-9A-F]{64}")
 _PEM_BLOCK: Final = re.compile(
-    rb"-----BEGIN CERTIFICATE-----\s*[A-Za-z0-9+/=\s]+?-----END CERTIFICATE-----"
+    rb"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+?-----END CERTIFICATE-----"
 )
-_CONTROL: Final = re.compile(r"[\x00-\x1f\x7f]")
+_PRINTABLE_ASCII: Final = re.compile(rb"[\x20-\x7e]+")
 _FOR_THE_APP: Final = (
     "This command is for the menu bar app. In Terminal, use: bridge-mail-mcp setup"
 )
@@ -77,6 +77,17 @@ def run(action: str, args: argparse.Namespace, out: TextIO, stdin: BinaryIO) -> 
         _write(
             out,
             {"ok": False, "error": "failed", "message": f"It didn't work ({exc.strerror or exc})."},
+        )
+        return EXIT_REFUSED
+    except Exception:  # noqa: BLE001 - the app always gets one JSON answer
+        # The exception's text is never shown: it could hold anything.
+        _write(
+            out,
+            {
+                "ok": False,
+                "error": "failed",
+                "message": "It didn't work, for an unexpected reason.",
+            },
         )
         return EXIT_REFUSED
     _write(out, answer)
@@ -236,19 +247,15 @@ def _password_from(stdin: BinaryIO) -> keychain.Secret:
         problem = AppError("no_password", "Paste the Bridge password first.")
     elif len(data) > keychain.MAX_PASSWORD_BYTES:
         problem = AppError("password_invalid", "That's too long for a Bridge password.")
+    elif not _PRINTABLE_ASCII.fullmatch(data):
+        # Bridge's passwords are printable ASCII, and the Keychain hands any
+        # other password back as hex.
+        problem = AppError(
+            "password_invalid",
+            "That doesn't look like a Bridge password. Copy it from Bridge again.",
+        )
     else:
-        try:
-            text = data.decode("utf-8")
-        except UnicodeDecodeError:
-            text = ""
-        if not text or _CONTROL.search(text):
-            problem = AppError(
-                "password_invalid",
-                "That doesn't look like a Bridge password. Copy it from Bridge again.",
-            )
-        else:
-            secret = keychain.Secret(text)
-        del text
+        secret = keychain.Secret(data.decode("ascii"))
     del data  # keep the plaintext out of any traceback's local variables
     if problem is not None:
         raise problem

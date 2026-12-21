@@ -20,6 +20,7 @@ and any process running as the user can read it without a prompt. This keeps
 the password off disk; it isn't protection from other programs you run.
 """
 
+import hmac
 import re
 import subprocess
 from typing import Final
@@ -33,7 +34,8 @@ MAX_PASSWORD_BYTES: Final = 1024
 _MAX_LINE: Final = 3000
 _NOT_FOUND: Final = 44  # security's exit status when no item matches
 _ENVIRONMENT: Final = {"PATH": "/usr/bin:/bin", "LANG": "C"}
-_CONTROL: Final = re.compile(r"[\x00-\x1f\x7f]")
+_UNQUOTABLE: Final = re.compile(r'[\x00-\x1f\x7f"\\]')
+_PRINTABLE_ASCII: Final = re.compile(rb"[\x20-\x7e]+")
 
 
 class KeychainError(Exception):
@@ -96,45 +98,60 @@ def store_password(service: str, account: str) -> None:
         raise _failed("save", result.returncode)
 
 
-def _quoted(text: str) -> str:
-    """One argument for `security -i`, which splits its input like a shell."""
-    escaped = text.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
-
-
 def store_password_given(service: str, account: str, password: Secret) -> None:
     """Store a password the menu bar app passed in, replacing any earlier one.
 
     No keychain is named, so the item goes to the default keychain, as with
-    `store_password`. The item is looked up afterwards, because `security -i`
-    can exit with status 0 without having stored it.
+    `store_password`. The password is read back and compared afterwards,
+    because `security -i` can exit with status 0 without having stored it.
+
+    Names may not hold quotes, backslashes, or control characters, so wrapping
+    them in double quotes is all `security -i`'s splitting needs. The password
+    must be printable ASCII, because `find-generic-password -w` prints any
+    other password as hex, which would then be sent to Bridge.
     """
-    if _CONTROL.search(service) or _CONTROL.search(account):
+    if _UNQUOTABLE.search(service) or _UNQUOTABLE.search(account):
         raise KeychainError(
-            "The Bridge username in the settings has a line break or other control character"
+            "The Bridge username in the settings has a quote, backslash, or control "
+            "character, which the Keychain command can't take"
         )
     encoded = password.reveal().encode("utf-8")
-    if not encoded or len(encoded) > MAX_PASSWORD_BYTES:
+    if not _PRINTABLE_ASCII.fullmatch(encoded) or len(encoded) > MAX_PASSWORD_BYTES:
         raise KeychainError("That Bridge password can't be stored. Copy it from Bridge again")
-    command = (
-        f"add-generic-password -U -s {_quoted(service)} -a {_quoted(account)} -X {encoded.hex()}\n"
-    ).encode()
+    # A mutable buffer, wiped in `finally`, so the hex password isn't left in
+    # a traceback's local variables if running `security` fails.
+    command = bytearray(f'add-generic-password -U -s "{service}" -a "{account}" -X '.encode())
+    command += encoded.hex().encode()
+    command += b"\n"
     del encoded
-    if len(command) > _MAX_LINE:
-        del command
-        raise KeychainError("That Bridge password can't be stored. Copy it from Bridge again")
-    code = _run_interactive(command)
-    del command
+    try:
+        if len(command) > _MAX_LINE:
+            raise KeychainError("That Bridge password can't be stored. Copy it from Bridge again")
+        code = _run_interactive(command)
+    finally:
+        command[:] = bytes(len(command))
     if code != 0:
         raise _failed("save", code)
-    if not has_password(service, account):
+    _check_kept(service, account, password)
+
+
+def _check_kept(service: str, account: str, password: Secret) -> None:
+    kept = False
+    try:
+        stored = read_password(service, account)
+    except PasswordMissingError:
+        pass
+    else:
+        kept = hmac.compare_digest(stored.reveal().encode(), password.reveal().encode())
+        del stored
+    if not kept:
         raise KeychainError(
             "The Keychain didn't keep the Bridge password. If the Keychain is locked, "
             "unlock it and try again"
         )
 
 
-def _run_interactive(command: bytes) -> int:
+def _run_interactive(command: bytearray) -> int:
     """Give `security -i` one command on standard input. Its output is thrown away."""
     timed_out = False
     try:

@@ -24,9 +24,10 @@ The app keeps writing `settings.json` with its own Swift code (0012). It can now
 
 ## Tested on a throwaway keychain
 
-`security -i` was tried on 2026-12-21 against keychains made for the test with `security create-keychain`. It works: `add-generic-password -U -s "<service>" -a "<account>" -X <hex>` stores the password, `-U` replaces an earlier one, and double quotes with backslash escapes carry spaces, quotes, and backslashes in the names. Invalid hex makes it exit 2. No private terminal session is needed.
+`security -i` was tried on 2026-12-21 against keychains made for the test with `security create-keychain`. It works: `add-generic-password -U -s "<service>" -a "<account>" -X <hex>` stores the password, `-U` replaces an earlier one, and double quotes carry spaces in the names. Backslash escapes also worked for quotes and backslashes, but the command refuses names with either, so it doesn't depend on `security`'s escaping, which tests can't check without the real Keychain. Invalid hex makes it exit 2. No private terminal session is needed.
 
-Two things it showed, which the server command guards against:
+Three things it showed or confirmed, which the server command guards against:
 
 - `security -i` reads about 4096 characters at a time and runs the rest of a longer line as a separate command. The first part of a cut line can store a shortened password in the default keychain. The command limits the password to 1024 bytes and refuses any line over 3000 characters before running `security`.
-- Naming a keychain file that doesn't exist made `security -i` store the item in the default keychain and exit 0. The command names no keychain, and looks the item up afterwards instead of trusting the exit status.
+- Naming a keychain file that doesn't exist made `security -i` store the item in the default keychain and exit 0. The command names no keychain, and reads the password back and compares it instead of trusting the exit status. An older password left in place therefore counts as a failure.
+- `find-generic-password -w` prints a password that isn't printable ASCII as hex. The command accepts only printable ASCII, which is what Bridge generates.
