@@ -52,12 +52,13 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.sha }}
-        # Runs the app job whenever it can't tell: a manual run, a new branch,
-        # or a git error. --no-renames lists both paths of a moved file, and
-        # core.quotePath=false keeps names with accents unquoted, so neither
-        # hides a change under app/. The paths are the app, the shared schema and vectors,
-        # this workflow, and the server code and test that read what the app
-        # writes.
+        # Skips the app job only when every changed file is on a known list
+        # of files the app job never reads: docs other than the install guide,
+        # the top-level notes, the other workflows, and server files other
+        # than those the settings cross-check imports. Anything else, including
+        # a new top-level folder, a name in another case such as App/, or a
+        # name git had to quote, runs it. So do a manual run, a new branch,
+        # and a git error. --no-renames lists both paths of a moved file.
         run: |
           app=true
           case "$EVENT" in
@@ -65,12 +66,20 @@ jobs:
             push) range="$PUSH_BEFORE..$PUSH_AFTER" ;;
             *) range="" ;;
           esac
+          skippable='^(docs/.*|[A-Z]+\.md|LICENSE|\.gitleaksignore|\.markdownlint-cli2\.jsonc|\.pre-commit-config\.yaml|\.github/(dependabot\.yml|pull_request_template\.md|workflows/(python|docs|codeql|secrets)\.yml)|server/.*)$'
+          needed='^(docs/install\.md|server/(pyproject\.toml|uv\.lock|tests/conftest\.py|tests/unit/conftest\.py|tests/unit/test_swift_written_settings\.py|src/bridge_mail_mcp/(__init__|settings|paths)\.py|src/bridge_mail_mcp/[^/]*\.json))$'
           if [ -n "$range" ] && [ "$PUSH_BEFORE" != 0000000000000000000000000000000000000000 ] \
-             && files=$(git -c core.quotePath=false diff --no-renames --name-only "$range"); then
+             && files=$(git -c core.quotePath=false diff --no-renames --name-only "$range" --) \
+             && [ -n "$files" ]; then
+            # File names come from the PR. Stop the runner reading any line
+            # of the list as a workflow command, such as ::add-mask::.
+            token=$(openssl rand -hex 16)
+            echo "::stop-commands::$token"
             echo "Changed files:"
-            echo "$files"
-            if ! echo "$files" | grep -qE \
-              '^(app/|shared/|\.github/workflows/swift\.yml$|server/(pyproject\.toml|uv\.lock)$|server/src/bridge_mail_mcp/(settings|paths)\.py$|server/src/bridge_mail_mcp/[^/]*\.json$|server/tests/unit/test_swift_written_settings\.py$)'; then
+            printf '%s\n' "$files"
+            echo "::$token::"
+            if ! grep -vE "$skippable" <<<"$files" >/dev/null \
+               && ! grep -E "$needed" <<<"$files" >/dev/null; then
               app=false
             fi
           fi
@@ -78,9 +87,10 @@ jobs:
 
   app:
     needs: changes
-    # Also runs if the changes job failed, so a broken check never lets the
-    # app job pass by being skipped.
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.app == 'true') }}
+    # Skips only on an explicit false from a changes job that succeeded. A
+    # failed changes job or a missing answer runs it, so a broken check never
+    # lets the app job pass by being skipped.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.app != 'false') }}
     # GitHub-hosted macOS image with Xcode 27 (actions/runner-images issue 15397).
     runs-on: xcode-27
     timeout-minutes: 30
