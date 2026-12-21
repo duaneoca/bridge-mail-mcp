@@ -396,12 +396,12 @@ def load_pin(path: Path) -> bytes:
         der = ssl.PEM_cert_to_DER_cert(data.decode("ascii"))
     except (UnicodeDecodeError, ValueError) as exc:
         raise PinUnreadableError(path, "it isn't a certificate") from exc
-    if not _looks_like_der(der):
+    if not looks_like_der(der):
         raise PinUnreadableError(path, "it isn't a certificate")
     return der
 
 
-def _looks_like_der(der: bytes) -> bool:
+def looks_like_der(der: bytes) -> bool:
     """True if `der` is one complete DER SEQUENCE, as every certificate is.
 
     PEM decoding only undoes base64, so this catches a damaged pin file before

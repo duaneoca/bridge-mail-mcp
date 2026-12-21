@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from bridge_mail_mcp import __version__, keychain, paths, policy, service, setup_flow
+from bridge_mail_mcp import __version__, app_commands, keychain, paths, policy, service, setup_flow
 from bridge_mail_mcp.context import LOCAL_STDIO
 from bridge_mail_mcp.settings import (
     LoadedSettings,
@@ -94,11 +94,29 @@ def build_parser() -> argparse.ArgumentParser:
     service_actions.add_parser("stop", help="turn remote access off and stop the server")
     service_actions.add_parser("status", help="show whether the remote server is running")
     commands.add_parser("check", help="check every part of the setup")
+    _add_app_commands(commands)
     commands.add_parser("client-config", help="print the settings an MCP app needs")
 
     commands.add_parser("pause", help="make every tool refuse (kill switch on)")
     commands.add_parser("resume", help="turn the kill switch off")
     return parser
+
+
+def _add_app_commands(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    app = commands.add_parser("app", help="commands the menu bar app runs; they answer in JSON")
+    actions = app.add_subparsers(dest="app_action", metavar="action", required=True)
+    actions.add_parser("check", help="check every part of the setup")
+    certificate = actions.add_parser("certificate", help="describe the certificate Bridge presents")
+    certificate.add_argument(
+        "--compare",
+        action="store_true",
+        help="also compare it with the certificate exported from Bridge, read from standard input",
+    )
+    trust = actions.add_parser(
+        "trust", help="trust Bridge's certificate if it has this fingerprint"
+    )
+    trust.add_argument("--fingerprint", required=True)
+    actions.add_parser("store-password", help="store the Bridge password read from standard input")
 
 
 def _add_remote_settings(actions: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
@@ -702,6 +720,8 @@ def _run(args: argparse.Namespace, out: TextIO) -> int:  # noqa: PLR0911, PLR091
         return _run_setup(args, out)
     if args.command == "remote":
         return _run_service(path, args.service_action, out)
+    if args.command == "app":
+        return app_commands.run(args.app_action, args, out, sys.stdin.buffer)
     if args.command == "check":
         ok = setup_flow.check(_console(out), path, paths.bridge_cert_path())
         return EXIT_OK if ok else EXIT_REFUSED

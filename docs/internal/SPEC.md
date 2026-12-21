@@ -160,7 +160,7 @@ The `bridge-mail-mcp` command is the M1 user interface and stays available after
 | `remote register` / `remote unregister` | Writes or removes the launchd agent's plist (M3) |
 | `remote start` / `remote stop` | Sets `remote.enabled` and loads or unloads the launchd agent, like the app's switch (M3) |
 | `remote status` | Reports the settings, the plist, and whether the server is listening (M3) |
-| `app ...` | Commands for the menu bar app, answering in JSON: check, read and trust the certificate, store the password, list folders (M4, `decisions/0024-app-runs-server-commands.md`) |
+| `app ...` | Commands for the menu bar app, answering in JSON: `check`, `certificate`, `trust`, `store-password`, and from step 9 of M4 a folder list (M4, `decisions/0024-app-runs-server-commands.md`). See "App commands" below |
 
 Setup details:
 
@@ -172,6 +172,15 @@ Setup details:
 - `check` prints `OK` or `FIX` lines for settings, Keychain password (existence only, never read), pinned certificate, Bridge reachable, and certificate matches the pin. It exits 1 if any line is `FIX`. A paused server is `OK` with a note. Logging in arrives with the IMAP code in step 6.
 - Reading the certificate contacts only loopback addresses, sends nothing before TLS except `STARTTLS`, and refuses any bytes Bridge sends after agreeing to STARTTLS and before the handshake, which could otherwise be injected into the encrypted session. TLS 1.2 is the minimum. The pin is compared as the SHA-256 of the whole certificate.
 - `client-config` prints the JSON block with the absolute path of the installed `bridge-mail-mcp` in the running environment, and never includes a password.
+
+App commands (M4):
+
+- Each prints exactly one JSON object on one line. Every answer has `ok`. A refusal has `error`, a fixed code, and `message`, plain text the app can show. The exit status is 0 when `ok` is true and 1 otherwise. None of them writes `settings.json`; they read the account from it.
+- Codes any of them can give: `settings_missing`, `settings_invalid`, `no_account`, `bridge_unreachable`, `failed` (an unexpected error, whose text is never shown).
+- `app check` runs the same checks as `check` and answers `results`, a list of `key`, `name`, `ok`, and `note`. The keys are `settings`, `password`, `pin`, `reachable`, `matches`, and `login`, in that order, stopping where `check` stops.
+- `app certificate` reads Bridge's certificate without logging in and answers `fingerprint`, `trusted` (the pin is this certificate), `pinned_fingerprint`, and `pin_problem` (why a pin file can't be used). With `--compare`, it also reads the certificate the user exported from Bridge on standard input and answers `exported` with its `fingerprint` and `matches`. The file must hold exactly one PEM certificate, at most 64 KiB. A file with a private key gets `exported_is_key`, anything else `exported_unreadable`, and neither message quotes the file. It never pins.
+- `app trust --fingerprint <fp>` reads Bridge's certificate again and pins it only if its SHA-256 is `<fp>` (colons, spaces, and case don't matter). Otherwise it answers `certificate_changed` and keeps any earlier pin. Other codes: `fingerprint_invalid`, `pin_not_saved`.
+- `app store-password` reads the Bridge password on standard input, up to 1024 characters of printable ASCII, as Bridge generates; one final line break is ignored. `find-generic-password -w` prints any other password as hex, which would then be sent to Bridge. It refuses a terminal (`needs_app`), since the password would show as it is typed. It writes `add-generic-password -U -s "<service>" -a "<user>" -X <hex>` to `/usr/bin/security -i` on standard input, names no keychain, so the item goes to the default keychain like `setup`'s, then reads the password back and compares it. Names with a quote, backslash, or control character are refused, so the double quotes need no escaping. Other codes: `no_password`, `password_invalid`, `keychain`. The password is never in an argument, the environment, a file, a log, or an answer.
 
 ### settings.json (v1 shape)
 

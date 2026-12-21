@@ -27,7 +27,7 @@ One short record per product or architecture decision. Each says what was decide
 | [0021](0021-pin-check-at-start.md) | The server checks Bridge's certificate when it starts | Accepted, amends 0013 |
 | [0022](0022-draft-guidance.md) | Drafts are changed by saving a new one, with guidance to delete the old | Accepted |
 | [0023](0023-app-carries-the-server.md) | The app carries the server and installs one shared copy | Accepted, to be built in M4 |
-| [0024](0024-app-runs-server-commands.md) | The app runs server commands for setup, and passes the password through a pipe | Accepted, to be built in M4 |
+| [0024](0024-app-runs-server-commands.md) | The app runs server commands for setup, and passes the password through a pipe | Accepted; server commands built in M4 step 2, the app's side to follow |
 | [0025](0025-compare-certificate-in-app.md) | The app compares Bridge's certificate with the exported one | Accepted, to be built in M4 |
 | [0026](0026-claude-desktop-config.md) | How the app adds the server to Claude Desktop | Accepted, to be built in M4 |
 | [0027](0027-update-checks.md) | The app checks for updates once a day | Accepted, to be built in M4 |
