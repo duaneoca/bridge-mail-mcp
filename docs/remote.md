@@ -247,6 +247,8 @@ uv run bridge-mail-mcp remote status
 
 It should say `Server: running` and `Listening on 127.0.0.1:8765`. In the [menu bar app](app.md#remote), the Remote line in **Status and Activity** says **On, and the remote server is running**. From now on the remote server starts by itself when you log in to your Mac, as long as remote access is on. After `remote stop` it stays stopped. If the status says `not running`, the [troubleshooting](troubleshooting.md#server-not-running) entry says what to check. From any computer, opening your public address with no token should give an error 401. That's correct: it means the tunnel works and the server is refusing requests without a token. If you added the Cloudflare address rule in step 1, you'll get Cloudflare's block page (error 403) instead, which is also correct; check from your agent in step 5.
 
+After you update bridge-mail-mcp, restart the remote server, or it keeps running the old version. See [update](install.md#update).
+
 ## Step 5: connect your AI agent
 
 In your agent's settings, add a remote MCP server with:
