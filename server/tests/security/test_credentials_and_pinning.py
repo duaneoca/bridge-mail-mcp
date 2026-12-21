@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from bridge_mail_mcp import keychain, setup_flow, tls
+from bridge_mail_mcp import app_commands, keychain, setup_flow, tls
 from bridge_mail_mcp.activity import Heartbeat
 from tests.fakebridge import BridgeCertificate, FakeBridge
 
@@ -93,11 +93,48 @@ def test_setup_never_reads_the_password() -> None:
 
 
 def test_only_setup_saves_a_pin() -> None:
-    """Behavior (only the word yes saves a pin) is tested in test_setup_flow.py."""
+    """Behavior is tested in test_setup_flow.py (only the word yes) and test_app_commands.py
+    (only the certificate the user was shown)."""
     users = sorted(name for name, text in sources().items() if "save_pin(" in text)
     assert sorted(users) == ["setup_flow.py", "tls.py"]
     assert inspect.getsource(setup_flow).count("tls.save_pin(") == 1
-    assert "tls.save_pin(" in inspect.getsource(setup_flow._pin)
+    assert "tls.save_pin(" in inspect.getsource(setup_flow.save_trusted_pin)
+    callers = sorted(name for name, text in sources().items() if "save_trusted_pin(" in text)
+    assert callers == ["app_commands.py", "setup_flow.py"]
+    assert inspect.getsource(setup_flow).count("save_trusted_pin(") == 2  # the definition, and _pin
+    assert "save_trusted_pin(" in inspect.getsource(setup_flow._pin)
+    assert inspect.getsource(app_commands).count("save_trusted_pin(") == 1
+    trust = inspect.getsource(app_commands.trust)
+    assert trust.index("certificate_changed") < trust.index("save_trusted_pin(")
+
+
+def test_the_app_stores_the_password_only_through_stdin() -> None:
+    """Decision 0024: `security -i` is the only program run, with no password in its arguments."""
+    tree = ast.parse(inspect.getsource(keychain._run_interactive))
+    runs = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "run"
+    ]
+    assert len(runs) == 1
+    (call,) = runs
+    command = call.args[0]
+    assert isinstance(command, ast.List)
+    assert [ast.unparse(item) for item in command.elts] == ["SECURITY", "'-i'"]
+    assert {k.arg for k in call.keywords} >= {"input", "env", "timeout", "capture_output"}
+    assert not any(k.arg == "shell" for k in call.keywords)
+    users = sorted(name for name, text in sources().items() if "-X " in text)
+    assert users == ["keychain.py"]
+
+
+def test_app_commands_never_read_or_show_the_password() -> None:
+    text = sources()["app_commands.py"]
+    for word in ("keychain.read_password", "reveal", "logging", "logs."):
+        assert word not in text
+    calls = [node.func for node in ast.walk(ast.parse(text)) if isinstance(node, ast.Call)]
+    assert not [f for f in calls if isinstance(f, ast.Name) and f.id == "print"]
 
 
 def test_reading_the_certificate_never_logs_in() -> None:

@@ -38,14 +38,15 @@ Every registered tool is wrapped by the guard. A test enforces this.
 
 | Module | Responsibility |
 |---|---|
-| `cli.py` | The commands in SPEC section 3: `serve`, `setup`, `check`, `client-config`, `settings` subcommands, `pause`, `resume` |
+| `cli.py` | The commands in SPEC section 3: `serve`, `setup`, `check`, `client-config`, `settings` subcommands, `pause`, `resume`, `remote`, and `app` |
 | `paths.py` | Data folder location and file paths |
 | `context.py` | `CallContext` |
 | `settings.py` | Schema validation, fail-closed loading, reload when the file's bytes change, atomic writes, the writers' lock |
 | `policy.py` | Profiles, `required_permissions(tool, args)`, move blocking, flag filtering. Pure functions, no I/O |
-| `keychain.py` | Store and read the Bridge password through `/usr/bin/security`. Writes let `security` prompt on the terminal, so the password never appears in argv |
+| `keychain.py` | Store and read the Bridge password through `/usr/bin/security`. `setup` lets `security` prompt on the terminal; the app's password goes to `security -i` on standard input as hex. Either way the password never appears in argv |
 | `tls.py` | Reading Bridge's certificate (STARTTLS or SSL, no login), fingerprints, the pin file, and `open_verified`, the only way to get a connection to Bridge: it checks the pin before returning the socket. `check_pin` opens and closes one, for the heartbeat's own check (decision 0021) |
-| `setup_flow.py` | `setup`, `setup --repin`, `check`, and `client-config`, with terminal input and output passed in so tests can drive them |
+| `setup_flow.py` | `setup`, `setup --repin`, `check`, and `client-config`, with terminal input and output passed in so tests can drive them. `save_trusted_pin` is the one place a pin is saved |
+| `app_commands.py` | `app check`, `app certificate`, `app trust`, and `app store-password`: the JSON commands the menu bar app runs (decision 0024) |
 | `imap.py` | The only code that talks IMAP. Has no delete or expunge capability. Hands imapclient a socket from `tls.open_verified`, so LOGIN only ever goes to the pinned Bridge. Opens folders with EXAMINE and fetches with BODY.PEEK |
 | `mime.py` | Header decoding, body extraction, HTML to text |
 | `threads.py` | Thread reconstruction |

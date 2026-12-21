@@ -261,14 +261,24 @@ def _pin(console: Console, account: Account, pin_path: Path) -> bool:
             "To try again: bridge-mail-mcp setup --repin"
         )
         return False
+    save_trusted_pin(pin_path, der)
+    console.say("Certificate trusted and saved.")
+    return True
+
+
+def save_trusted_pin(pin_path: Path, der: bytes) -> None:
+    """Pin a certificate the user has just trusted (hard rule 8).
+
+    The only callers are `_pin`, after the user types yes, and
+    `app_commands.trust`, after the user clicks Trust in the app and Bridge
+    still presents the certificate they were shown.
+    """
     try:
         tls.save_pin(pin_path, der)
     except OSError as exc:
         raise SetupError(
             f"Couldn't save the certificate ({exc.strerror or exc}). File: {pin_path}"
         ) from exc
-    console.say("Certificate trusted and saved.")
-    return True
 
 
 # Commands
@@ -298,83 +308,106 @@ def repin(console: Console, settings_path: Path, pin_path: Path) -> bool:
     return _pin(console, loaded.settings.account, pin_path)
 
 
-Result = tuple[str, bool, str | None]  # what was checked, OK or not, and a note or fix
+@dataclass(frozen=True)
+class CheckResult:
+    """One line of `check`: a fixed key for the app, what was checked, OK or not, a note or fix."""
+
+    key: str
+    name: str
+    ok: bool
+    note: str | None = None
 
 
-def check(console: Console, settings_path: Path, pin_path: Path) -> bool:
-    """Report each part of the setup, one line each: OK, or what to fix. True if all OK."""
+def check_results(settings_path: Path, pin_path: Path) -> list[CheckResult]:
+    """Check each part of the setup. Used by `check` and by `app check`."""
     loaded = load(settings_path)
     account = None if loaded.settings.locked else loaded.settings.account
-    results: list[Result]
     if loaded.missing:
-        results = [("Settings", False, "No settings file yet. Run: bridge-mail-mcp setup")]
-    elif loaded.problem is not None:
-        results = [
-            (
+        return [
+            CheckResult(
+                "settings", "Settings", False, "No settings file yet. Run: bridge-mail-mcp setup"
+            )
+        ]
+    if loaded.problem is not None:
+        return [
+            CheckResult(
+                "settings",
                 "Settings",
                 False,
                 "The settings file is invalid. See why with: bridge-mail-mcp settings show",
             )
         ]
-    elif account is None:
-        results = [("Settings", False, "No account details yet. Run: bridge-mail-mcp setup")]
-    else:
-        paused = "paused, so every tool refuses until: bridge-mail-mcp resume"
-        results = [("Settings", True, paused if loaded.settings.kill_switch else None)]
-        results.extend(_check_account(account, pin_path))
-    for name, ok, note in results:
-        if ok:
-            console.say(f"OK    {name}" + (f" ({note})" if note else ""))
+    if account is None:
+        return [
+            CheckResult(
+                "settings", "Settings", False, "No account details yet. Run: bridge-mail-mcp setup"
+            )
+        ]
+    paused = "paused, so every tool refuses until: bridge-mail-mcp resume"
+    return [
+        CheckResult("settings", "Settings", True, paused if loaded.settings.kill_switch else None),
+        *_check_account(account, pin_path),
+    ]
+
+
+def check(console: Console, settings_path: Path, pin_path: Path) -> bool:
+    """Report each part of the setup, one line each: OK, or what to fix. True if all OK."""
+    results = check_results(settings_path, pin_path)
+    for result in results:
+        if result.ok:
+            console.say(f"OK    {result.name}" + (f" ({result.note})" if result.note else ""))
         else:
-            console.say(f"FIX   {name}: {note}")
-    return all(ok for _, ok, _ in results)
+            console.say(f"FIX   {result.name}: {result.note}")
+    return all(result.ok for result in results)
 
 
-def _check_account(account: Account, pin_path: Path) -> list[Result]:
-    results: list[Result] = []
+def _check_account(account: Account, pin_path: Path) -> list[CheckResult]:
+    results: list[CheckResult] = []
     stored = False
     try:
         stored = keychain.has_password(account.keychain_service, account.bridge_user)
     except keychain.KeychainError as exc:
-        results.append(("Keychain password", False, str(exc)))
+        results.append(CheckResult("password", "Keychain password", False, str(exc)))
     else:
         missing = "The Bridge password isn't in the Keychain. Run: bridge-mail-mcp setup"
-        results.append(("Keychain password", stored, None if stored else missing))
+        results.append(
+            CheckResult("password", "Keychain password", stored, None if stored else missing)
+        )
     pinned: bytes | None = None
     try:
         pinned = tls.load_pin(pin_path)
     except tls.TlsError as exc:
-        results.append(("Pinned certificate", False, str(exc)))
+        results.append(CheckResult("pin", "Pinned certificate", False, str(exc)))
     else:
-        results.append(("Pinned certificate", True, None))
+        results.append(CheckResult("pin", "Pinned certificate", True))
     try:
         der = tls.fetch_certificate(account.imap_host, account.imap_port, account.imap_security)
     except tls.TlsError as exc:
-        results.append(("Bridge reachable", False, str(exc)))
+        results.append(CheckResult("reachable", "Bridge reachable", False, str(exc)))
         return results
-    results.append(("Bridge reachable", True, None))
+    results.append(CheckResult("reachable", "Bridge reachable", True))
     if pinned is None:
         return results
     try:
         tls.verify_pin(der, pinned)
     except tls.PinMismatchError as exc:
-        results.append(("Certificate matches the pin", False, str(exc)))
+        results.append(CheckResult("matches", "Certificate matches the pin", False, str(exc)))
         return results
-    results.append(("Certificate matches the pin", True, None))
+    results.append(CheckResult("matches", "Certificate matches the pin", True))
     if stored:
         results.append(_check_login(account, pinned))
     return results
 
 
-def _check_login(account: Account, pinned: bytes) -> Result:
+def _check_login(account: Account, pinned: bytes) -> CheckResult:
     """Log in and out again. The password goes only to the pinned Bridge."""
     name = "Bridge accepts the login"
     try:
         password = keychain.read_password(account.keychain_service, account.bridge_user)
         imap.Mailbox.connect(account, pinned, password).close()
     except (keychain.KeychainError, tls.TlsError, imap.ImapError) as exc:
-        return (name, False, str(exc))
-    return (name, True, None)
+        return CheckResult("login", name, False, str(exc))
+    return CheckResult("login", name, True)
 
 
 def command_path() -> Path:

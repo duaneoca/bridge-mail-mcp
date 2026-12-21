@@ -142,3 +142,138 @@ def test_security_gets_no_terminal_input_when_reading(
 
 def test_secret_reveals_only_on_request() -> None:
     assert Secret("x").reveal() == "x"
+
+
+# store_password_given, for the menu bar app (decision 0024)
+
+
+def fake_interactive_security(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, interactive: str, find: str = "exit 0"
+) -> tuple[Path, Path]:
+    """A fake security that keeps every call's arguments and what `-i` read on stdin."""
+    calls, stdin = tmp_path / "calls", tmp_path / "stdin"
+    script = tmp_path / "security"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'echo "$*" >> {calls}\n'
+        f'if [ "$1" = "-i" ]; then cat > {stdin}; {interactive}; fi\n'
+        f"{find}\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o700)
+    monkeypatch.setattr(keychain, "SECURITY", str(script))
+    return calls, stdin
+
+
+def test_store_given_writes_hex_to_stdin_and_never_to_arguments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls, stdin = fake_interactive_security(tmp_path, monkeypatch, interactive="exit 0")
+    keychain.store_password_given("bridge_mail_mcp", "user@example.test", Secret(PASSWORD))
+    assert calls.read_text(encoding="utf-8").splitlines() == [
+        "-i",
+        "find-generic-password -s bridge_mail_mcp -a user@example.test",
+    ]
+    hex_password = PASSWORD.encode().hex()
+    assert stdin.read_text(encoding="utf-8") == (
+        f'add-generic-password -U -s "bridge_mail_mcp" -a "user@example.test" -X {hex_password}\n'
+    )
+    assert PASSWORD not in calls.read_text(encoding="utf-8")
+
+
+def test_store_given_quotes_the_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, stdin = fake_interactive_security(tmp_path, monkeypatch, interactive="exit 0")
+    keychain.store_password_given("svc", 'a "b" \\c@example.test', Secret("pw"))
+    assert stdin.read_text(encoding="utf-8").startswith(
+        'add-generic-password -U -s "svc" -a "a \\"b\\" \\\\c@example.test" -X '
+    )
+
+
+def test_store_given_failure_is_plain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_interactive_security(
+        tmp_path, monkeypatch, interactive=f"echo '{PASSWORD}'; echo '{PASSWORD}' >&2; exit 2"
+    )
+    with pytest.raises(KeychainError) as caught:
+        keychain.store_password_given("svc", "user@example.test", Secret(PASSWORD))
+    assert "status 2" in str(caught.value)
+    assert PASSWORD not in str(caught.value)
+    assert PASSWORD.encode().hex() not in str(caught.value)
+
+
+def test_store_given_checks_the_item_was_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`security -i` can exit 0 without storing, so the item is looked up afterwards."""
+    fake_interactive_security(tmp_path, monkeypatch, interactive="exit 0", find="exit 44")
+    with pytest.raises(KeychainError, match="didn't keep the Bridge password"):
+        keychain.store_password_given("svc", "user@example.test", Secret("pw"))
+
+
+@pytest.mark.parametrize(
+    ("account", "password"),
+    [
+        ("user@example.test", ""),
+        ("user@example.test", "x" * (keychain.MAX_PASSWORD_BYTES + 1)),
+        ("user@example.test\nadd-generic-password", "pw"),
+        ("user@example.test\x00", "pw"),
+    ],
+)
+def test_store_given_refuses_before_running_security(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, account: str, password: str
+) -> None:
+    calls, _ = fake_interactive_security(tmp_path, monkeypatch, interactive="exit 0")
+    with pytest.raises(KeychainError):
+        keychain.store_password_given("svc", account, Secret(password))
+    assert not calls.exists()
+
+
+def test_store_given_keeps_the_line_short(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`security -i` runs the rest of a line over about 4096 characters as another command."""
+    _, stdin = fake_interactive_security(tmp_path, monkeypatch, interactive="exit 0")
+    longest_account = "u" * 320
+    keychain.store_password_given(
+        "s" * 64, longest_account, Secret("p" * keychain.MAX_PASSWORD_BYTES)
+    )
+    assert len(stdin.read_bytes()) < 4000  # security reads about 4096 at a time
+
+
+def test_store_given_timeout_keeps_no_password(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_interactive_security(tmp_path, monkeypatch, interactive="sleep 5")
+    monkeypatch.setattr(keychain, "STORE_TIMEOUT", 0.3)
+    with pytest.raises(KeychainError, match="didn't answer in time") as caught:
+        keychain.store_password_given("svc", "user@example.test", Secret(PASSWORD))
+    assert caught.value.__context__ is None
+    assert caught.value.__cause__ is None
+
+
+def test_store_given_gets_only_a_fixed_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "env"
+    fake_interactive_security(tmp_path, monkeypatch, interactive=f"env > {output}")
+    monkeypatch.setenv("BRIDGE_PASSWORD", PASSWORD)
+    keychain.store_password_given("svc", "user@example.test", Secret(PASSWORD))
+    assert PASSWORD not in output.read_text(encoding="utf-8")
+
+
+def test_store_given_refuses_a_line_security_would_split(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls, _ = fake_interactive_security(tmp_path, monkeypatch, interactive="exit 0")
+    wide_account = "\N{GRINNING FACE}" * 320  # 1280 bytes
+    with pytest.raises(KeychainError, match="can't be stored"):
+        keychain.store_password_given(
+            "svc", wide_account, Secret("p" * keychain.MAX_PASSWORD_BYTES)
+        )
+    assert not calls.exists()
+
+
+def test_store_given_without_the_security_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(keychain, "SECURITY", str(tmp_path / "nowhere"))
+    with pytest.raises(KeychainError, match="Couldn't run") as caught:
+        keychain.store_password_given("svc", "user@example.test", Secret(PASSWORD))
+    assert PASSWORD not in str(caught.value)
