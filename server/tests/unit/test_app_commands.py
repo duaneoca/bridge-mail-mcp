@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from bridge_mail_mcp import app_commands, cli, keychain, paths, tls
+from bridge_mail_mcp import app_commands, cli, keychain, paths, setup_flow, tls
 from bridge_mail_mcp.settings import DEFAULT_SETTINGS, Account, save
 from tests.fakebridge import BridgeCertificate, FakeBridge
 
@@ -458,7 +458,7 @@ def test_an_unexpected_os_error_still_answers_in_json(monkeypatch: pytest.Monkey
     def broken(*_args: object) -> object:
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(app_commands.setup_flow, "check_results", broken)
+    monkeypatch.setattr(setup_flow, "check_results", broken)
     status, answer, _ = run(monkeypatch, "check")
     assert status == cli.EXIT_REFUSED
     assert answer == {
