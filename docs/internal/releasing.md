@@ -1,6 +1,6 @@
 # Releasing
 
-Each milestone ends with a release. M1 is `0.1.0`, M2 `0.2.0`, M3 `0.3.0`, M4 `0.4.0`, and M5 `1.0.0`. Patch releases (`0.1.1`) fix bugs between milestones.
+Each milestone ends with a release. M1 is `0.1.0`, M2 `0.2.0`, M3 `0.3.0`, M4 `0.4.0`, and M5 `1.0.0`. Patch releases (`0.1.1`) come between milestones. They fix bugs, and can include small improvements that change no file format and need no new setup, such as clearer wording in the app.
 
 ## Before you start
 
