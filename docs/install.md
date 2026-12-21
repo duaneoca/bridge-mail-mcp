@@ -210,13 +210,28 @@ To build the app from source instead, see the [development guide](internal/devel
 cd ~/bridge-mail-mcp && git pull && cd server && uv sync
 ```
 
-Then restart your AI app. If you installed the menu bar app, quit it and repeat [install the menu bar app](#optional-install-the-menu-bar-app) with the new release.
+Then restart everything that runs bridge-mail-mcp, because a program that is already running keeps using the old version:
+
+1. Restart your AI app.
+2. If you use [remote access](remote.md), restart the remote server. It runs in the background on its own, so restarting your AI app doesn't restart it. Remote access is off between the two commands:
+
+   ```bash
+   cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp remote stop
+   ```
+
+   ```bash
+   cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp remote start
+   ```
+
+   Skip this if you had turned remote access off, because `remote start` turns it on.
+3. If you installed the menu bar app, quit it and repeat [install the menu bar app](#optional-install-the-menu-bar-app) with the new release.
 
 ## Uninstall
 
 1. Remove the `bridge-mail-mcp` entry from your AI app's settings and restart the app.
-2. If you installed the menu bar app, quit it and move `BridgeMailMCP.app` from Applications to the Trash.
-3. Delete the files and the stored password:
+2. If you set up remote access, follow [turn remote access off](remote.md#turn-remote-access-off), including the part about removing it completely. Do this before deleting the files, because it uses them.
+3. If you installed the menu bar app, quit it and move `BridgeMailMCP.app` from Applications to the Trash.
+4. Delete the files and the stored password:
 
    ```bash
    rm -rf ~/bridge-mail-mcp ~/Library/Application\ Support/BridgeMailMCP
@@ -226,4 +241,4 @@ Then restart your AI app. If you installed the menu bar app, quit it and repeat 
    security delete-generic-password -s bridge_mail_mcp
    ```
 
-4. Optional: remove uv by following [uv's uninstall instructions](https://docs.astral.sh/uv/getting-started/installation/#uninstallation).
+5. Optional: remove uv by following [uv's uninstall instructions](https://docs.astral.sh/uv/getting-started/installation/#uninstallation).

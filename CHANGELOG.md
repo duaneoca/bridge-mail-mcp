@@ -4,6 +4,10 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+
+- The [update steps](docs/install.md#update) say to restart the remote server, which otherwise keeps running the old version. The [uninstall steps](docs/install.md#uninstall) say to remove remote access first.
+
 ## [0.3.1] - 2026-12-20
 
 ### Added
