@@ -53,7 +53,9 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.sha }}
         # Runs the app job whenever it can't tell: a manual run, a new branch,
-        # or a git error. The paths are the app, the shared schema and vectors,
+        # or a git error. --no-renames lists both paths of a moved file, and
+        # core.quotePath=false keeps names with accents unquoted, so neither
+        # hides a change under app/. The paths are the app, the shared schema and vectors,
         # this workflow, and the server code and test that read what the app
         # writes.
         run: |
@@ -64,7 +66,7 @@ jobs:
             *) range="" ;;
           esac
           if [ -n "$range" ] && [ "$PUSH_BEFORE" != 0000000000000000000000000000000000000000 ] \
-             && files=$(git diff --name-only "$range"); then
+             && files=$(git -c core.quotePath=false diff --no-renames --name-only "$range"); then
             echo "Changed files:"
             echo "$files"
             if ! echo "$files" | grep -qE \
