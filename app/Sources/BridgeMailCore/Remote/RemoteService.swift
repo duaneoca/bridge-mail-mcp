@@ -207,15 +207,42 @@ public struct RemoteService: Sendable {
     }
 
     /// `launch` for any program, so tests can check the edge cases with one
-    /// that misbehaves. The app itself only ever runs launchctl.
+    /// that misbehaves.
     static func execute(_ program: String, _ arguments: [String], seconds: TimeInterval) throws
         -> Output
     {
+        let captured = try capture(program, arguments, seconds: seconds)
+        // On success the answer is the output, whatever warnings went to errors.
+        let said = String(decoding: captured.errors, as: UTF8.self)
+        let text =
+            captured.status == 0 || said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? String(decoding: captured.output, as: UTF8.self) : said
+        return Output(status: captured.status, text: text)
+    }
+
+    /// What a program wrote, kept apart.
+    struct Captured: Sendable {
+        let status: Int32
+        let output: Data
+        let errors: Data
+    }
+
+    /// Run `program` with `arguments`, with no shell and only `environment`,
+    /// giving up after `seconds`. `input`, if given, is written to its
+    /// standard input, which is then closed, so a program that reads it
+    /// never waits for more; otherwise standard input is empty. Each of its
+    /// outputs is cut off after 64 KB.
+    static func capture(
+        _ program: String, _ arguments: [String], environment: [String: String] = [:],
+        input: Data? = nil, seconds: TimeInterval
+    ) throws -> Captured {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: program)
         process.arguments = arguments
-        process.environment = [:]
-        process.standardInput = FileHandle.nullDevice
+        process.environment = environment
+        process.currentDirectoryURL = URL(fileURLWithPath: "/")
+        let feed = input.map { _ in Pipe() }
+        process.standardInput = feed ?? FileHandle.nullDevice
         let output = Pipe()
         let errors = Pipe()
         process.standardOutput = output
@@ -227,8 +254,20 @@ public struct RemoteService: Sendable {
         } catch {
             throw RemoteServiceError.couldNotRun(String(describing: type(of: error)))
         }
-        // Read while it runs, so a full pipe can't stall it. launchctl's
-        // output is small; anything past 64 KB is dropped.
+        if let feed, let input {
+            // Off this thread, so a program that never reads can't stall the
+            // app; the time limit still applies. A program that exits first
+            // closes the pipe, and the write fails quietly.
+            let writer = feed.fileHandleForWriting
+            // Writing to a program that has exited would raise SIGPIPE,
+            // which ends the whole app; this makes it a failed write instead.
+            _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+            DispatchQueue.global().async {
+                try? writer.write(contentsOf: input)
+                try? writer.close()
+            }
+        }
+        // Read while it runs, so a full pipe can't stall it.
         let reading = DispatchGroup()
         let collected = OutputBox()
         for (pipe, isError) in [(output, false), (errors, true)] {
@@ -254,13 +293,7 @@ public struct RemoteService: Sendable {
                 "it was stopped by signal \(process.terminationStatus)")
         }
         let (out, err) = collected.get()
-        let status = process.terminationStatus
-        // On success the answer is the output, whatever warnings went to errors.
-        let said = String(decoding: err, as: UTF8.self)
-        let text =
-            status == 0 || said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? String(decoding: out, as: UTF8.self) : said
-        return Output(status: status, text: text)
+        return Captured(status: process.terminationStatus, output: out, errors: err)
     }
 }
 

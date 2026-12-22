@@ -907,6 +907,24 @@ To delete an older draft, open Proton Mail, go to **Drafts**, select the draft w
 
 These are the messages the [menu bar app](app.md) shows, from release 0.2.0. When the app shows a message that the server or a command also gives, such as "Can't reach Proton Mail Bridge", the fix is in the section for that message above.
 
+### Setup tab
+
+These are the messages the **Setup** tab can show, other than the ones the [check](#setup-and-connection) and the [Keychain](#the-keychain-couldnt-save-look-up-or-read-the-bridge-password) give.
+
+- **Paste the password from Bridge. It isn't your Proton password.** A new account, or a new username, needs its password. Copy it from the mailbox details in Bridge.
+- **The port must be a number, such as 1143.** Type the port Bridge shows, without spaces.
+- **The account was saved, but the password wasn't stored.** The reason follows it. Fix that, type the password again, and click **Save**.
+- **That doesn't look like a Bridge password** or **That's too long for a Bridge password.** Copy the password from Bridge again. Bridge's passwords are letters, digits, and punctuation.
+- **That file isn't a certificate. Choose the cert.pem file that Bridge exported.** Pick `cert.pem` from the folder you exported to, not `key.pem` or another file.
+- **That file is Bridge's private key, not its certificate.** You picked `key.pem`. Pick `cert.pem` instead, and delete both files when you're done.
+- **That file can't be read.** Export the certificates from Bridge again, to your Downloads folder, and pick `cert.pem` there.
+- **The certificates don't match.** Don't trust it. Another program may be answering on Bridge's port. Quit programs you don't recognize, restart Bridge, export the certificates again, and compare again. If it still doesn't match, check the port in Setup against the one Bridge shows.
+- **Bridge presents a different certificate from the one you trusted.** Bridge may have made a new certificate, for example after a reinstall. Export it from Bridge and compare before you trust it. See [Bridge's certificate changed](#bridges-certificate-changed).
+- **Bridge now presents a different certificate from the one you were shown, so nothing was trusted.** Bridge's answer changed between showing it and trusting it. Compare again, then click **Trust**.
+- **There are no Bridge account details yet. Save them first.** Save the account before you check the certificate.
+- **This copy of the app has no server to run.** The app was built from source. Use a release build, or run setup in Terminal: `cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup`.
+- **The server couldn't be run** or **The server's answer couldn't be read.** The server the app carries may be damaged. Quit the app and open it again, which puts it in place again if needed. If it keeps happening, download the app again.
+
 ### The server couldn't be put in place
 
 The app couldn't copy the server it carries into `~/Library/Application Support/BridgeMailMCP/runtime/`. The line's details say why. Nothing changed: the server already in place, if any, stays in use. Fix what the details name, then quit the app and open it again.

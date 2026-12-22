@@ -6,6 +6,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- The menu bar app's **Setup** tab, which replaces **Account**, sets up bridge-mail-mcp without Terminal. Paste Bridge's username and password and click **Save**; the app creates a read-only settings file if there isn't one, and the server stores the password in the Keychain. Pick the certificate you export from Bridge, and the app says whether it matches before you click **Trust**. Then it checks each part, including one login to Bridge. Settings opens on Setup at launch until there's an account. Builds made from source can only save the account. See [Setup](docs/app.md#setup) and [the Setup tab's messages](docs/troubleshooting.md#setup-tab).
 - `bridge-mail-mcp app` commands for the menu bar app's coming Setup screen. They check the setup, compare Bridge's certificate with the one you export from Bridge, trust it, and store the Bridge password, and answer in JSON. The password goes to the Keychain on standard input, never on a command line. Nothing you use changes yet.
 
 ### Changed
