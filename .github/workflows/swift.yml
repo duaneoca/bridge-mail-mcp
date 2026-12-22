@@ -1,7 +1,11 @@
 name: swift
 
-# Not filtered by path: this job is a required check on main, and a required
-# check that never runs would block PRs that don't touch the app.
+# Not filtered by path: `app` is a required check on main, and a required
+# check that never runs would block PRs that don't touch the app. Instead, the
+# `changes` job looks at the changed files, and `app` skips itself when none of
+# them can affect it. GitHub counts a skipped job as passing. macOS runners
+# with Xcode are slow to get and often fail to start, so this saves a lot of
+# waiting on PRs that only change the server or the docs.
 on:
   pull_request:
   push:
@@ -31,7 +35,62 @@ env:
   STRICT: SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.diff.outputs.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Did anything change that the app job checks?
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        # Skips the app job only when every changed file is on a known list
+        # of files the app job never reads: docs other than the install guide,
+        # the top-level notes, the other workflows, and server files other
+        # than those the settings cross-check imports. Anything else, including
+        # a new top-level folder, a name in another case such as App/, or a
+        # name git had to quote, runs it. So do a manual run, a new branch,
+        # and a git error. --no-renames lists both paths of a moved file.
+        run: |
+          app=true
+          case "$EVENT" in
+            pull_request) range="$PR_BASE...$PR_HEAD" ;;
+            push) range="$PUSH_BEFORE..$PUSH_AFTER" ;;
+            *) range="" ;;
+          esac
+          skippable='^(docs/.*|[A-Z]+\.md|LICENSE|\.gitleaksignore|\.markdownlint-cli2\.jsonc|\.pre-commit-config\.yaml|\.github/(dependabot\.yml|pull_request_template\.md|workflows/(python|docs|codeql|secrets)\.yml)|server/.*)$'
+          needed='^(docs/install\.md|server/(pyproject\.toml|uv\.lock|tests/conftest\.py|tests/unit/conftest\.py|tests/unit/test_swift_written_settings\.py|src/bridge_mail_mcp/(__init__|settings|paths)\.py|src/bridge_mail_mcp/[^/]*\.json))$'
+          if [ -n "$range" ] && [ "$PUSH_BEFORE" != 0000000000000000000000000000000000000000 ] \
+             && files=$(git -c core.quotePath=false diff --no-renames --name-only "$range" --) \
+             && [ -n "$files" ]; then
+            # File names come from the PR. Stop the runner reading any line
+            # of the list as a workflow command, such as ::add-mask::.
+            token=$(openssl rand -hex 16)
+            echo "::stop-commands::$token"
+            echo "Changed files:"
+            printf '%s\n' "$files"
+            echo "::$token::"
+            if ! grep -vE "$skippable" <<<"$files" >/dev/null \
+               && ! grep -E "$needed" <<<"$files" >/dev/null; then
+              app=false
+            fi
+          fi
+          echo "app=$app" | tee -a "$GITHUB_OUTPUT"
+
   app:
+    needs: changes
+    # Skips only on an explicit false from a changes job that succeeded. A
+    # failed changes job or a missing answer runs it, so a broken check never
+    # lets the app job pass by being skipped.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.app != 'false') }}
     # GitHub-hosted macOS image with Xcode 27 (actions/runner-images issue 15397).
     runs-on: xcode-27
     timeout-minutes: 30

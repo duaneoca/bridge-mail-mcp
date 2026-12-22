@@ -47,7 +47,7 @@ Docs are a release requirement with the same weight as tests.
 - Write for a reader who has never seen the project and is not a Python or Swift developer. Every command must be copy-pasteable. Every error a user can hit should appear in troubleshooting with its fix.
 - Style: plain, direct sentences. Sentence-case headings. No em dashes or en dashes in prose. No marketing language.
 - CI checks markdown lint, links and anchors, no em or en dashes, that `CHANGELOG.md` was updated, and (from step 8 of M1) that the tool list in `docs/tools.md` matches what the server actually registers.
-- Required CI checks are never filtered by path, because a required check that doesn't run blocks the PR.
+- Required CI checks are never filtered by path, because a required check that doesn't run blocks the PR. A job may instead skip itself after checking which files changed, because GitHub counts a skipped job as passing. The `swift` workflow does this, so the slow macOS app build runs only when something it checks has changed. Keep macOS CI work to what a change actually needs.
 
 ## Release notes and versions
 
