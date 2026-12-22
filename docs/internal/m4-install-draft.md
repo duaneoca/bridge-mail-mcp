@@ -60,9 +60,9 @@ Setup now checks each part, including one login to Bridge. Every line should be 
 
 The assistant will be able to read all your folders. To keep some private, click **Choose folders** first.
 
-For Claude Desktop, click **Add to Claude Desktop**. Setup asks before it closes and reopens Claude, because Claude reads its list of servers only when it starts. Finish anything Claude is working on first. Setup keeps a backup of Claude's settings and doesn't change your other servers.
+For Claude Desktop, click **Add to Claude Desktop**. Claude Desktop opens and asks whether to install the bridge-mail-mcp extension. Click **Install**. Claude Desktop doesn't need to restart, and your other servers aren't changed.
 
-For any other app, click **Copy settings** and paste them into that app's MCP settings.
+For any other app, click **Copy Settings** and paste them into that app's MCP settings.
 
 ## Step 6: try it
 

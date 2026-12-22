@@ -32,6 +32,7 @@ struct SetupView: View {
             accountSection
             certificateSection
             checkSection
+            clientSection
         }
         .formStyle(.grouped)
         .disabled(setup.running != nil)
@@ -201,6 +202,71 @@ struct SetupView: View {
         } header: {
             Text("Check")
         }
+    }
+}
+
+extension SetupView {
+    // MARK: AI app
+
+    fileprivate var clientSection: some View {
+        Section {
+            Text(
+                "Add bridge-mail-mcp to the AI app you use. It points the app at the server "
+                    + "this app keeps up to date, so you only do this once.")
+            if ClaudeDesktop.location != nil {
+                HStack {
+                    Button("Add to Claude Desktop") {
+                        Task {
+                            if let path = await setup.makeExtension(version: AppVersion.current) {
+                                ClaudeDesktop.open(extensionAt: path)
+                            }
+                        }
+                    }
+                    .disabled(!setup.canRunCommands)
+                    if setup.running == .client { ProgressView().controlSize(.small) }
+                }
+            } else {
+                Text("Claude Desktop isn't installed on this Mac.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            MessageText(message: setup.clientMessage)
+            Text(
+                "For another AI app, copy these settings and paste them where it lists its "
+                    + "MCP servers. They hold no password."
+            )
+            .font(.callout)
+            Button("Copy Settings") {
+                guard let text = setup.clientConfig(version: AppVersion.current)?.settingsText
+                else { return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
+            .disabled(!setup.canRunCommands)
+        } header: {
+            Text("AI app")
+        }
+    }
+}
+
+/// The app's own version, for the extension it makes.
+enum AppVersion {
+    static var current: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
+    }
+}
+
+/// Claude Desktop, found by its identifier. It opens the extension and asks
+/// the user to confirm; the app never edits its config file (decisions/0030).
+enum ClaudeDesktop {
+    @MainActor static var location: URL? {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: ClientConfig.claudeDesktop)
+    }
+
+    @MainActor static func open(extensionAt path: String) {
+        guard let app = location else { return }
+        NSWorkspace.shared.open(
+            [URL(fileURLWithPath: path)], withApplicationAt: app,
+            configuration: NSWorkspace.OpenConfiguration())
     }
 }
 

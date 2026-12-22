@@ -884,6 +884,17 @@ Some macOS versions of Tailscale can't run Funnel, and Tailscale's documentation
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp client-config
 ```
 
+### Add to Claude Desktop didn't add it
+
+- **Nothing opened.** Open Claude Desktop, then click **Add to Claude Desktop** again.
+- **Claude Desktop says extensions aren't allowed**, or doesn't offer to install it. Your organization may have turned extensions off. Click **Copy Settings** in Setup, then in Claude Desktop open **Settings**, then **Developer**, then **Edit Config**, and paste the `bridge-mail-mcp` entry inside `mcpServers`. Keep the other servers there. Quit Claude Desktop and open it again.
+- **The extension couldn't be made.** Use **Copy Settings** as above.
+- **Claude Desktop says the extension is unsigned.** That's expected for now. It holds only the command that starts the server the app installed.
+
+### The assistant sees two copies of each tool
+
+Claude Desktop has bridge-mail-mcp both as an extension and in its config file, from an earlier version. In Claude Desktop, open **Settings**, then **Developer**, then **Edit Config**, and remove the `bridge-mail-mcp` entry inside `mcpServers`, keeping the others. Quit Claude Desktop and open it again.
+
 ### The assistant doesn't see any mail tools
 
 1. Run `check` and fix anything that isn't `OK`.

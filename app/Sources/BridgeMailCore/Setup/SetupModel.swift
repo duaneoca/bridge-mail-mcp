@@ -18,7 +18,7 @@ public final class SetupModel {
 
     /// The steps, for showing which one is running.
     public enum Step: Sendable, Equatable {
-        case account, certificate, check
+        case account, certificate, check, client
     }
 
     /// The Bridge username, as typed.
@@ -62,6 +62,48 @@ public final class SetupModel {
 
     /// Whether this build can run the server's commands.
     public var canRunCommands: Bool { commands?.isAvailable ?? false }
+
+    // MARK: AI app
+
+    /// The message after adding the server to an AI app.
+    public var clientMessage: Message?
+
+    /// What an AI app needs to start the server, or nil when this build
+    /// carries none. The data folder is named only when it isn't the default.
+    public func clientConfig(version: String) -> ClientConfig? {
+        guard let commands, commands.isAvailable else { return nil }
+        let folder = commands.dataFolder
+        return ClientConfig(
+            python: commands.python,
+            dataFolder: folder == SettingsStore.defaultFolder ? nil : folder, version: version)
+    }
+
+    /// Make the Claude Desktop extension, off the main thread. Returns its
+    /// path for the window to open with Claude Desktop, or nil after
+    /// setting a message.
+    public func makeExtension(version: String) async -> String? {
+        guard running == nil else { return nil }
+        clientMessage = nil
+        guard let config = clientConfig(version: version) else {
+            clientMessage = Message(isProblem: true, text: ServerCommandError.notInstalled.message)
+            return nil
+        }
+        running = .client
+        defer { running = nil }
+        let made = await Self.background { Result { try config.makeExtension() } }
+        switch made {
+        case .success(let path):
+            clientMessage = Message(
+                isProblem: false,
+                text: "Claude Desktop asks you to confirm. Click Install there. If Claude "
+                    + "Desktop's config file also lists bridge-mail-mcp from an earlier "
+                    + "version, remove that entry.")
+            return path
+        case .failure:
+            clientMessage = Message(isProblem: true, text: ClientConfigError.couldNotPack.message)
+            return nil
+        }
+    }
 
     /// The saved account, if there is one.
     public var savedAccount: Account? { app.settings.validSettings?.account }
