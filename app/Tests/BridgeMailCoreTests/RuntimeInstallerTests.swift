@@ -423,6 +423,16 @@ struct RuntimeInstallerTests {
         #expect(!registration.service.plistSetsDataFolder)
     }
 
+    @Test func remoteRefreshRunsNothingWithoutACurrentLink() throws {
+        let runtime = try FakeRuntime()
+        _ = try installer(runtime).install()
+        unlink(root + "/current")
+        let registration = try Registration(fake: FakeLaunchctl(loaded: true, running: true))
+        #expect(try installer(runtime).refreshRemote(service: registration.service) == .nothingToDo)
+        #expect(programs.calls.count == 1)
+        #expect(registration.fake.actions.isEmpty)
+    }
+
     @Test func aFailedRegisterKeepsTheMarkerForNextTime() throws {
         let runtime = try FakeRuntime()
         _ = try installer(runtime).install()

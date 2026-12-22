@@ -914,6 +914,7 @@ The app couldn't copy the server it carries into `~/Library/Application Support/
 - **runtime.json can't be used**, or **The copied server didn't match what the app carries**: the app is damaged. Download it again and replace it.
 - **Copying the server out of the app failed**: check that your Mac has at least 200 MB free.
 - **isn't a folder or link this app made**: something else is at that path. Move it to the Desktop, then open the app again.
+- **Another copy of bridge-mail-mcp has been putting the server in place**: quit every copy of the app, including any in another user's login, then open one again.
 - **The copied server didn't start**: download the app again. If it still fails, [open an issue](https://github.com/duaneoca/bridge-mail-mcp/issues) with the details.
 
 ### The remote server still runs the earlier version

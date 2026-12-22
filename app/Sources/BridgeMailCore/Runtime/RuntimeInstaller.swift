@@ -41,6 +41,8 @@ public struct RuntimeInstaller: Sendable {
     /// Written before `current` changes and removed once the remote server
     /// runs from it, so a launch after an interrupted update finishes the job.
     static let markerName = "remote-refresh-pending"
+    /// How long to wait for another copy of the app to finish installing.
+    static let lockSeconds: TimeInterval = 180
 
     /// What `install` did.
     public enum Outcome: Sendable, Equatable {
@@ -146,10 +148,17 @@ public struct RuntimeInstaller: Sendable {
     func takeLock() throws -> Int32 {
         let fd = open(root + "/install.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw RuntimeInstallError.switchFailed(Self.errno()) }
-        guard flock(fd, LOCK_EX) == 0 else {
-            let reason = Self.errno()
-            close(fd)
-            throw RuntimeInstallError.switchFailed(reason)
+        // Another copy's install takes seconds; one that holds the lock past
+        // the limit is stuck, and waiting forever would hide that.
+        var waited: TimeInterval = 0
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            let reason = Darwin.errno
+            guard reason == EWOULDBLOCK || reason == EINTR, waited < Self.lockSeconds else {
+                close(fd)
+                throw RuntimeInstallError.busy
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+            waited += 0.2
         }
         return fd
     }
@@ -168,19 +177,26 @@ public struct RuntimeInstaller: Sendable {
             try Self.check(partial, against: manifest)
             try test(partial, manifest)
             let target = versions + "/" + name
-            // A folder with this name that `current` doesn't use is from a copy
-            // that never finished switching, or was changed: replace it.
+            // A folder with this name is from a copy that never finished
+            // switching, or one that was changed, possibly the one `current`
+            // uses. It is set aside and removed only once the new copy has
+            // its name, and put back if that fails, so `current` never stays
+            // pointing at nothing.
             var info = stat()
+            var aside: String?
             if lstat(target, &info) == 0 {
-                let aside = versions + "/.\(name).old-\(UUID().uuidString)"
-                guard rename(target, aside) == 0 else {
+                let moved = versions + "/.\(name).old-\(UUID().uuidString)"
+                guard rename(target, moved) == 0 else {
                     throw RuntimeInstallError.switchFailed(Self.errno())
                 }
-                try? FileManager.default.removeItem(atPath: aside)
+                aside = moved
             }
             guard rename(partial, target) == 0 else {
-                throw RuntimeInstallError.switchFailed(Self.errno())
+                let reason = Self.errno()
+                if let aside { rename(aside, target) }
+                throw RuntimeInstallError.switchFailed(reason)
             }
+            if let aside { try? FileManager.default.removeItem(atPath: aside) }
         } catch {
             try? FileManager.default.removeItem(atPath: partial)
             throw error
@@ -295,6 +311,8 @@ public struct RuntimeInstaller: Sendable {
         defer { close(lock) }
         // Another copy of the app may have finished the job while this one waited.
         guard remoteRefreshPending else { return .nothingToDo }
+        // Run only what `current` names when it is a link this app made.
+        guard try installedName() != nil else { return .nothingToDo }
         guard service.isRegistered else {
             unlink(marker)
             return .nothingToDo
@@ -525,6 +543,7 @@ public enum RuntimeInstallError: Error, Equatable, Sendable {
     case testFailed(String)
     case switchFailed(String)
     case remoteFailed(String)
+    case busy
 
     /// What to tell the user, after "The server couldn't be put in place".
     public var message: String {
@@ -546,6 +565,10 @@ public enum RuntimeInstallError: Error, Equatable, Sendable {
             return "The copied server didn't start: \(why)."
         case .switchFailed(let why):
             return "Switching to the new server failed (\(why)). Quit and open the app again."
+        case .busy:
+            return "Another copy of bridge-mail-mcp has been putting the server in place for "
+                + "\(Int(RuntimeInstaller.lockSeconds / 60)) minutes. Quit every copy of the "
+                + "app, then open it again."
         case .remoteFailed(let why):
             return "The remote server couldn't be switched to the new version: \(why)"
         }
