@@ -29,6 +29,10 @@
 # fails if any program file is not.
 
 set -euo pipefail
+# The system's tools, not Homebrew's GNU versions, which behave differently.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+# No file in the runtime may be writable by anyone but its owner.
+umask 022
 
 # Pinned. To update uv, change both lines, taking the checksum from GitHub's
 # own record of the release:
@@ -38,11 +42,15 @@ UV_VERSION="0.14.0"
 UV_SHA256="9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1"
 # Pinned. Must satisfy requires-python in server/pyproject.toml.
 PYTHON_VERSION="3.13.11"
+python_minor="${PYTHON_VERSION%.*}"
+# The oldest macOS the app supports. Every program file must run on it.
+MIN_MACOS="15.0"
 
 fail() {
     echo "build-runtime: $*" >&2
     exit 1
 }
+[ "$python_minor" = "3.13" ] || fail "this script expects Python 3.13; update the paths in it for $python_minor."
 
 out=""
 identity=""
@@ -58,7 +66,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ -n "$out" ] || fail "say where to put the runtime with --out DIR."
-[ ! -e "$out" ] || fail "$out already exists. Remove it or choose another folder."
+{ [ ! -e "$out" ] && [ ! -L "$out" ]; } || fail "$out already exists. Remove it or choose another folder."
 if [ -n "$identity" ] && [ -n "$adhoc" ]; then
     fail "use --sign or --adhoc, not both."
 fi
@@ -81,7 +89,7 @@ work="$(cd "$work" && pwd -P)"
 mkdir -p "$work/home" "$work/tmp"
 
 echo "Downloading uv $UV_VERSION"
-curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "$work/uv.tar.gz" \
+curl -q -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "$work/uv.tar.gz" \
     "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-aarch64-apple-darwin.tar.gz"
 echo "$UV_SHA256  $work/uv.tar.gz" | shasum -a 256 -c - >/dev/null || fail "the uv download doesn't match its pinned checksum."
 tar -xzf "$work/uv.tar.gz" -C "$work"
@@ -124,7 +132,8 @@ wheels=("$work"/dist/bridge_mail_mcp-*.whl)
 echo "Installing the server's packages"
 uv pip install --python "$py" --break-system-packages --no-cache --quiet \
     --require-hashes --only-binary :all: --no-deps -r "$work/requirements.txt"
-uv pip install --python "$py" --break-system-packages --no-cache --quiet --no-deps "${wheels[0]}"
+uv pip install --python "$py" --break-system-packages --no-cache --quiet --no-deps --offline "${wheels[0]}"
+uv pip check --python "$py" --quiet || fail "the installed packages' requirements don't match."
 
 echo "Removing what the server doesn't use"
 lib="$runtime/lib/python3.13"
@@ -155,6 +164,10 @@ install_name_tool -id @rpath/libpython3.13.dylib "$runtime/lib/libpython3.13.dyl
 for f in "$lib"/_sysconfigdata_*.py; do
     sed -i '' "s|$installed|/install|g" "$f"
 done
+# Python runs .pth files in site-packages at every start, even with -I, and
+# reads these other files too. None of the packages ships one.
+unexpected="$(find "$runtime" \( -name '*.pth' -o -name 'sitecustomize.py' -o -name 'usercustomize.py' -o -name 'pyvenv.cfg' \))"
+[ -z "$unexpected" ] || { echo "$unexpected" >&2; fail "the files above would run code when Python starts."; }
 # Compiled now, so the server never writes into its own folder. checked-hash
 # compares the source's hash, not its time, so a copy that changes file times
 # still uses them. -s leaves the build folder out of the path each file
@@ -165,22 +178,43 @@ env -i PATH=/usr/bin:/bin "$py" -I -B -m compileall -q -f -j 0 --invalidation-mo
 
 # Nothing may name the build folder. A file that does would leak this Mac's
 # paths into the release or point at a folder that is gone.
-if leaks="$(grep -rlF "$work" "$runtime" 2>/dev/null)"; then
-    echo "$leaks" >&2
-    fail "the files above contain the build folder's path."
-fi
+# A release also checks for the home folder. Not on CI, where the packages'
+# own build records name the runners' home, /Users/runner.
+paths=("$work" "$source_dir")
+[ -z "$identity" ] || paths+=("$HOME")
+for path in "${paths[@]}"; do
+    status=0
+    leaks="$(grep -rlF -- "$path" "$runtime")" || status=$?
+    case "$status" in
+        0) echo "$leaks" >&2; fail "the files above contain $path." ;;
+        1) ;;
+        *) fail "couldn't search the runtime for $path." ;;
+    esac
+done
+chmod -R go-w "$runtime"
+risky="$(find "$runtime" ! -type l \( -perm -020 -o -perm -002 -o -perm -4000 -o -perm -2000 \))"
+[ -z "$risky" ] || { echo "$risky" >&2; fail "the files above are writable by others, or setuid or setgid."; }
+outside="$(find "$runtime" -type l -print0 | xargs -0 -n1 readlink | grep -E '^/|(^|/)\.\.(/|$)' || true)"
+[ -z "$outside" ] || { echo "$outside" >&2; fail "the links above point outside the runtime."; }
 
 echo "Signing"
 machos=()
+find "$runtime" -type f -print0 >"$work/files"
 while IFS= read -r -d '' f; do
-    if file -b "$f" | grep -q '^Mach-O'; then
-        machos+=("$f")
-    fi
-done < <(find "$runtime" -type f -print0)
+    kind="$(file -b "$f")"
+    case "$kind" in
+        Mach-O*) machos+=("$f") ;;
+    esac
+done <"$work/files"
 [ "${#machos[@]}" -gt 0 ] || fail "found no program files to sign."
 for f in "${machos[@]}"; do
     archs="$(lipo -archs "$f")"
     [ "$archs" = "arm64" ] || fail "${f#"$runtime"/} is for \"$archs\", not just arm64."
+    minos="$(vtool -show-build "$f" | awk '$1 == "minos" { print $2; exit }')"
+    [ -n "$minos" ] || fail "couldn't read the oldest macOS ${f#"$runtime"/} runs on."
+    newest="$(printf '%s\n%s\n' "$minos" "$MIN_MACOS" | sort -t. -k1,1n -k2,2n | tail -1)"
+    [ "$newest" = "$MIN_MACOS" ] || [ "$minos" = "$MIN_MACOS" ] \
+        || fail "${f#"$runtime"/} needs macOS $minos, but the app supports macOS $MIN_MACOS."
 done
 sign() {
     local output details
@@ -216,10 +250,7 @@ ditto "$runtime" "$check"
 version="$(cd / && env -i HOME="$work/home" PATH=/usr/bin:/bin "$check/bin/python3" -I -m bridge_mail_mcp --version)" \
     || fail "the server doesn't start from a copy of the runtime."
 version="${version#bridge-mail-mcp }"
-case "$version" in
-    [0-9]*.[0-9]*.[0-9]*) ;;
-    *) fail "the server reported an odd version: $version" ;;
-esac
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "the server reported an odd version: $version"
 (cd / && env -i HOME="$work/home" PATH=/usr/bin:/bin "$check/bin/python3" -I -c \
     'import ssl, sqlite3, cryptography.x509, pydantic_core, rpds, _cffi_backend, bridge_mail_mcp.server') \
     || fail "the copied runtime can't load the server's modules."
@@ -232,6 +263,11 @@ root, version, build, python, uv = sys.argv[1:]
 files = {}
 for folder, dirs, names in os.walk(root):
     dirs.sort()
+    # os.walk lists a link to a folder with the folders and doesn't follow
+    # it, so record it here.
+    for name in [d for d in dirs if os.path.islink(os.path.join(folder, d))]:
+        dirs.remove(name)
+        names.append(name)
     for name in sorted(names):
         path = os.path.join(folder, name)
         rel = os.path.relpath(path, root)

@@ -185,7 +185,7 @@ notarize() {
 }
 
 name="BridgeMailMCP-$version$suffix"
-dmg="$out_dir/$name.dmg"
+dmg="$work/$name.dmg"
 if [ "$no_notarize" = "1" ]; then
     submissions="none (check build, not notarized)"
     echo "release-app: check build: skipping notarization. Gatekeeper will refuse this app on other Macs." >&2
@@ -228,6 +228,8 @@ if [ "$no_notarize" != "1" ]; then
     grep -q "source=Notarized Developer ID" <<<"$assessment" || fail "Gatekeeper doesn't accept the stapled disk image."
 fi
 
+# Only a finished image gets the release name in app/build/release.
+mv "$dmg" "$out_dir/$name.dmg"
 (cd "$out_dir" && shasum -a 256 "$name.dmg" >"$name.dmg.sha256")
 python_version="$(plutil -extract python raw -o - "$app/Contents/Resources/runtime/runtime.json")"
 uv_version="$(plutil -extract uv raw -o - "$app/Contents/Resources/runtime/runtime.json")"

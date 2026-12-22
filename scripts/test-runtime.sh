@@ -16,6 +16,7 @@
 #   - nothing was written into the runtime while it ran
 
 set -euo pipefail
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
 fail() {
     echo "test-runtime: $*" >&2
@@ -54,6 +55,9 @@ with open(os.path.join(root, "runtime.json")) as f:
     expected = json.load(f)["files"]
 found = {}
 for folder, dirs, names in os.walk(root):
+    for name in [d for d in dirs if os.path.islink(os.path.join(folder, d))]:
+        dirs.remove(name)
+        names.append(name)
     for name in names:
         path = os.path.join(folder, name)
         rel = os.path.relpath(path, root)
@@ -74,13 +78,17 @@ EOF
 
 echo "Program files are arm64 and signed"
 count=0
+find "$folder" -type f -print0 >"$work/files"
 while IFS= read -r -d '' f; do
-    if file -b "$f" | grep -q '^Mach-O'; then
-        [ "$(lipo -archs "$f")" = "arm64" ] || fail "${f#"$folder"/} isn't arm64 only."
-        codesign --verify --strict "$f" || fail "${f#"$folder"/} has a signature that doesn't verify."
-        count=$((count + 1))
-    fi
-done < <(find "$folder" -type f -print0)
+    kind="$(file -b "$f")"
+    case "$kind" in
+        Mach-O*)
+            [ "$(lipo -archs "$f")" = "arm64" ] || fail "${f#"$folder"/} isn't arm64 only."
+            codesign --verify --strict "$f" || fail "${f#"$folder"/} has a signature that doesn't verify."
+            count=$((count + 1))
+            ;;
+    esac
+done <"$work/files"
 [ "$count" -gt 0 ] || fail "found no program files."
 
 # Everything below runs the server. Note each file's time first, to check

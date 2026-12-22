@@ -202,11 +202,7 @@ gh release view 2.49.0 -R yonaskolb/XcodeGen --json assets --jq '.assets[] | [.n
 From 0.4.0 the app carries the server: Python, the server's packages, and the server, in one folder the app copies to `~/Library/Application Support/BridgeMailMCP/runtime/versions/<version>-<build>/` (decision 0023). Two scripts build and check it, on a Mac with Apple silicon.
 
 ```bash
-scripts/build-runtime.sh --adhoc --out /tmp/bridge-mail-mcp-runtime
-```
-
-```bash
-scripts/test-runtime.sh /tmp/bridge-mail-mcp-runtime
+out="$(mktemp -d)/runtime" && scripts/build-runtime.sh --adhoc --out "$out" && scripts/test-runtime.sh "$out"
 ```
 
 `build-runtime.sh`:
@@ -217,8 +213,8 @@ scripts/test-runtime.sh /tmp/bridge-mail-mcp-runtime
 - Builds the server from source, with its build backend (`hatchling`, in the `build` group of `uv.lock`) also hash-checked.
 - Leaves out what the server doesn't use, such as pip, Tcl/Tk, headers, and the packages' command scripts.
 - Compiles every Python file, so the server never writes into its own folder.
-- Fails if any file names the build folder or any program file isn't arm64 only.
-- Signs every program file, libraries first, and checks the server starts from a copy.
+- Fails if any file names the build folder, the source checkout, or (for a release) your home folder; if any file is writable by others, setuid, or setgid; if a link points outside the runtime; if a `.pth`, `sitecustomize.py`, or `pyvenv.cfg` file would run code when Python starts; or if any program file isn't arm64 only or needs a macOS newer than 15.
+- Signs every program file, libraries first, and checks each signature. For a release, it checks each one has the team, the hardened runtime, and a timestamp, because the files come from uv already signed ad hoc and a failed signing would leave a signature that still verifies. Then it checks the server starts from a copy.
 - Writes `runtime.json`, with the server's version, the build number from `app/project.yml`, the Python and uv versions, and the SHA-256 of every file.
 
 `--sign` signs with a certificate, the hardened runtime, and a secure timestamp; the release script uses it. `--adhoc` signs without the hardened runtime, because the hardened runtime only loads a library signed by the same team, and an ad-hoc signature has no team: Python wouldn't load its own library.

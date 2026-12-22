@@ -14,6 +14,7 @@ on:
     paths:
       - scripts/build-runtime.sh
       - scripts/test-runtime.sh
+      - scripts/release-app.sh
       - server/pyproject.toml
       - server/uv.lock
       - app/project.yml
@@ -23,6 +24,7 @@ on:
     paths:
       - scripts/build-runtime.sh
       - scripts/test-runtime.sh
+      - scripts/release-app.sh
       - server/pyproject.toml
       - server/uv.lock
       - app/project.yml
