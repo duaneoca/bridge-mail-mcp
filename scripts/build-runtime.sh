@@ -183,12 +183,25 @@ for f in "${machos[@]}"; do
     [ "$archs" = "arm64" ] || fail "${f#"$runtime"/} is for \"$archs\", not just arm64."
 done
 sign() {
+    local output details
+    # The files come from uv already signed ad hoc, so a codesign that fails
+    # would leave a signature that still verifies. Check its exit status, and
+    # for a release, that the new signature has the team, the hardened
+    # runtime, and a timestamp.
     if [ -n "$identity" ]; then
-        codesign --force --options runtime --timestamp --sign "$identity" "$1" 2>&1 | grep -v "replacing existing signature" >&2 || true
+        output="$(codesign --force --options runtime --timestamp --sign "$identity" "$1" 2>&1)" \
+            || { echo "$output" >&2; fail "${1#"$runtime"/} didn't sign."; }
     else
-        codesign --force --sign - "$1" 2>&1 | grep -v "replacing existing signature" >&2 || true
+        output="$(codesign --force --sign - "$1" 2>&1)" \
+            || { echo "$output" >&2; fail "${1#"$runtime"/} didn't sign."; }
     fi
-    codesign --verify --strict "$1" || fail "${1#"$runtime"/} didn't sign."
+    codesign --verify --strict "$1" || fail "${1#"$runtime"/} has a signature that doesn't verify."
+    if [ -n "$identity" ]; then
+        details="$(codesign -dvv "$1" 2>&1)" || fail "codesign couldn't read ${1#"$runtime"/}'s signature."
+        grep -q "^TeamIdentifier=[A-Z0-9]\{10\}$" <<<"$details" || fail "${1#"$runtime"/} isn't signed with a team."
+        grep -q "flags=.*runtime" <<<"$details" || fail "${1#"$runtime"/} doesn't have the hardened runtime."
+        grep -q "^Timestamp=" <<<"$details" || fail "${1#"$runtime"/}'s signature has no secure timestamp."
+    fi
 }
 # Libraries first, the Python program last.
 for f in "${machos[@]}"; do

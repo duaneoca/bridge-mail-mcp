@@ -23,7 +23,7 @@
 #   BRIDGE_MAIL_MCP_TRIAL=1          a trial run from an untagged commit; the output is
 #                                    named -trial so it can't pass for a release
 #   BRIDGE_MAIL_MCP_NO_NOTARIZE=1    a local check build: everything but notarization and
-#                                    stapling. Implies a trial run; the output is named
+#                                    stapling, even on a release tag. The output is named
 #                                    -unnotarized and Gatekeeper refuses it on other Macs
 #
 # Output, in app/build/release/:
@@ -38,7 +38,6 @@ team_id="${BRIDGE_MAIL_MCP_TEAM_ID:-}"
 profile="${BRIDGE_MAIL_MCP_NOTARY_PROFILE:-bridge-mail-mcp-notary}"
 trial="${BRIDGE_MAIL_MCP_TRIAL:-}"
 no_notarize="${BRIDGE_MAIL_MCP_NO_NOTARIZE:-}"
-[ "$no_notarize" != "1" ] || trial=1
 identity="Developer ID Application"
 
 fail() {
@@ -75,14 +74,19 @@ version="$(git -C "$repo_root" show HEAD:app/project.yml | sed -n 's/^ *MARKETIN
 
 # A release zip must come from exactly the tagged source. Several tags can
 # point at one commit, so look for this version's tag among them.
+# A check build is named -unnotarized even on a release tag, so it can never
+# pass for the release.
 suffix=""
-if git -C "$repo_root" tag --points-at HEAD | grep -qx "v$version"; then
+if [ "$no_notarize" = "1" ]; then
+    tag="none (check build)"
+    suffix="-unnotarized"
+    echo "release-app: check build: the output is named $suffix." >&2
+elif git -C "$repo_root" tag --points-at HEAD | grep -qx "v$version"; then
     tag="v$version"
 elif [ "$trial" = "1" ]; then
     tag="none (trial)"
     suffix="-trial"
-    [ "$no_notarize" != "1" ] || suffix="-unnotarized"
-    echo "release-app: trial run: the output is named $suffix." >&2
+    echo "release-app: trial run: HEAD isn't tagged v$version, so the output is named -trial." >&2
 else
     fail "HEAD isn't tagged v$version. Check out the release tag, or set BRIDGE_MAIL_MCP_TRIAL=1 for a trial run."
 fi
@@ -201,13 +205,14 @@ else
 fi
 
 # The disk image: the app and a link to Applications, so the user drags one
-# onto the other. ULMO (LZMA) is less than half the size of the usual UDZO
-# here, and every Mac that runs the app (macOS 15 or later) opens it.
+# onto the other. HFS+ with ULMO (LZMA) compression is about 24 MB here,
+# against about 39 MB with APFS and 54 MB with the usual UDZO. Every Mac that
+# runs the app (macOS 15 or later) opens it.
 staging="$work/dmg"
 mkdir -p "$staging"
 ditto "$app" "$staging/BridgeMailMCP.app"
 ln -s /Applications "$staging/Applications"
-hdiutil create -quiet -volname "bridge-mail-mcp $version" -srcfolder "$staging" -fs APFS -format ULMO -ov "$dmg" \
+hdiutil create -quiet -volname "bridge-mail-mcp $version" -srcfolder "$staging" -fs HFS+ -format ULMO -ov "$dmg" \
     || fail "making the disk image failed."
 codesign --force --timestamp --sign "$signing_hash" "$dmg" || fail "signing the disk image failed."
 codesign --verify --strict "$dmg" || fail "the disk image's signature doesn't verify."
