@@ -201,12 +201,13 @@ else
 fi
 
 # The disk image: the app and a link to Applications, so the user drags one
-# onto the other.
+# onto the other. ULMO (LZMA) is less than half the size of the usual UDZO
+# here, and every Mac that runs the app (macOS 15 or later) opens it.
 staging="$work/dmg"
 mkdir -p "$staging"
 ditto "$app" "$staging/BridgeMailMCP.app"
 ln -s /Applications "$staging/Applications"
-hdiutil create -quiet -volname "bridge-mail-mcp $version" -srcfolder "$staging" -fs APFS -format UDZO -ov "$dmg" \
+hdiutil create -quiet -volname "bridge-mail-mcp $version" -srcfolder "$staging" -fs APFS -format ULMO -ov "$dmg" \
     || fail "making the disk image failed."
 codesign --force --timestamp --sign "$signing_hash" "$dmg" || fail "signing the disk image failed."
 codesign --verify --strict "$dmg" || fail "the disk image's signature doesn't verify."

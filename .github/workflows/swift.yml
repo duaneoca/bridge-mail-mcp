@@ -54,7 +54,8 @@ jobs:
           PUSH_AFTER: ${{ github.sha }}
         # Skips the app job only when every changed file is on a known list
         # of files the app job never reads: docs other than the install guide,
-        # the top-level notes, the other workflows, and server files other
+        # the top-level notes, the other workflows, the release and runtime
+        # scripts, and server files other
         # than those the settings cross-check imports. Anything else, including
         # a new top-level folder, a name in another case such as App/, or a
         # name git had to quote, runs it. So do a manual run, a new branch,
@@ -66,7 +67,7 @@ jobs:
             push) range="$PUSH_BEFORE..$PUSH_AFTER" ;;
             *) range="" ;;
           esac
-          skippable='^(docs/.*|[A-Z]+\.md|LICENSE|\.gitleaksignore|\.markdownlint-cli2\.jsonc|\.pre-commit-config\.yaml|\.github/(dependabot\.yml|pull_request_template\.md|workflows/(python|docs|codeql|secrets)\.yml)|server/.*)$'
+          skippable='^(docs/.*|[A-Z]+\.md|LICENSE|\.gitleaksignore|\.markdownlint-cli2\.jsonc|\.pre-commit-config\.yaml|\.github/(dependabot\.yml|pull_request_template\.md|workflows/(python|docs|codeql|secrets|runtime)\.yml)|scripts/(build-runtime|test-runtime|release-app)\.sh|server/.*)$'
           needed='^(docs/install\.md|server/(pyproject\.toml|uv\.lock|tests/conftest\.py|tests/unit/conftest\.py|tests/unit/test_swift_written_settings\.py|src/bridge_mail_mcp/(__init__|settings|paths)\.py|src/bridge_mail_mcp/[^/]*\.json))$'
           if [ -n "$range" ] && [ "$PUSH_BEFORE" != 0000000000000000000000000000000000000000 ] \
              && files=$(git -c core.quotePath=false diff --no-renames --name-only "$range" --) \

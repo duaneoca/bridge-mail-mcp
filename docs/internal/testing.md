@@ -92,6 +92,10 @@ These protect the hard rules in CLAUDE.md. A failure here blocks a merge with no
 | imap.py calls only an allowlist of client methods, never raw imaplib commands; no other module touches the client; every IMAP connection is one of the two pinned classes (`tests/security/test_imap_read_only.py`) | 1, 8 |
 | The password never appears in the argv of any process the server or CLI starts | 7 |
 
+### Server runtime (from 0.4.0)
+
+The `runtime` workflow builds the runtime the app carries with `scripts/build-runtime.sh --adhoc` and checks it with `scripts/test-runtime.sh`: every file matches `runtime.json`, every program file is arm64 and signed, and, copied under a fresh home behind a `current` link with an empty environment, the server reports its version, answers an MCP handshake, lists its tools, answers an app command in JSON, and changes nothing in its own folder. It runs when something that goes into the runtime changes, and weekly. A release build signs with the owner's certificate and the hardened runtime instead; check it by hand with the same script before a release. Python's `readline` in the runtime uses editline (BSD), not GNU readline.
+
 ### Static checks
 
 - ruff, including the bandit security rules (`S`)

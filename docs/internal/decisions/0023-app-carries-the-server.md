@@ -1,6 +1,6 @@
 # 0023: The app carries the server and installs one shared copy
 
-Status: accepted, 2026-12-21. To be built in M4. Changes the packaging in SPEC section 9 and amends 0019.
+Status: accepted, 2026-12-21. The runtime build was added in M4 step 3; the app's copying follows. Changes the packaging in SPEC section 9 and amends 0019.
 
 ## Decision
 
@@ -27,3 +27,12 @@ Every program that runs the server uses `runtime/current/bin/python3 -I -m bridg
 - The app is a bigger download, and the release script signs every program file in it.
 - A security fix in Python or a package needs a new release of the app.
 - If the signed Python can't run without extra entitlements, this decision is reopened. That is tested first.
+
+## Tested in M4 step 3
+
+- Python 3.13 from uv, with the server's packages and the server, signed file by file with the owner's Developer ID, the hardened runtime, and a timestamp, runs the server from a copied folder with no entitlements. It loads OpenSSL, `cryptography`, `pydantic_core`, and the other compiled packages, answers an MCP handshake, and refuses every tool when there are no settings.
+- The same runtime signed ad hoc with the hardened runtime doesn't start: macOS refuses to load Python's own library, because neither signature has a team. So releases must be signed with a team, and CI signs ad hoc without the hardened runtime.
+- `sys.executable` is the path through `current`, not the `versions` folder it points to, so a remote server registered from it keeps working across updates.
+- The runtime sits in the app at `Contents/Resources/runtime`. It is about 78 MB on disk, and the whole disk image is 22 MB. The compiled Python files are 23 MB of that; they stay, so the server never writes into its own folder.
+- `runtime.json` in the runtime holds the version, the build number, and every file's SHA-256, for the app to name the installed folder and check a copy is complete.
+- Still to check with a notarized trial build: that a runtime copied out of an app that came from a download runs. Files copied from a downloaded app can carry its quarantine flag; if they do, the app removes the flag from the copy it made.
