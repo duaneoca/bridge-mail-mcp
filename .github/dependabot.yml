@@ -1,8 +1,9 @@
 version: 2
 updates:
   # Monthly, in one PR per ecosystem, because every PR waits for macOS
-  # runners that are slow to get. Security updates still come as soon as an
-  # advisory is published, outside this schedule.
+  # runners that are slow to get. A new advisory against a locked Python
+  # package is still seen within a week: python.yml's weekly run audits the
+  # lock file. Fixes for actions come only with these monthly updates.
   - package-ecosystem: uv
     directory: /server
     schedule:
