@@ -1,7 +1,11 @@
 name: python
 
 # Not filtered by path: these jobs are required checks on main, and a
-# required check that never runs would block docs-only PRs.
+# required check that never runs would block docs-only PRs. Instead, the
+# `changes` job looks at the changed files, and `test`, the only job here on
+# macOS, skips itself when none of them can affect it, as swift.yml's `app`
+# does. GitHub counts a skipped job as passing. macOS runners are slow to get
+# and often never start, so every other job runs on Linux.
 on:
   pull_request:
   push:
@@ -23,6 +27,59 @@ defaults:
     working-directory: server
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    outputs:
+      server: ${{ steps.diff.outputs.server }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Did anything change that the test job checks?
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        # Skips the test job only when every changed file is on a known list
+        # of files the server's tests never read: the docs other than
+        # tools.md, the top-level notes, the other workflows, the release and
+        # runtime scripts, and the app other than the two Swift files the
+        # tests compare with the server. Anything else, including server/,
+        # shared/, a new folder, a name in another case, or a name git had to
+        # quote, runs it. So do every push to main (a cancelled run for an
+        # earlier merge must not leave a server change untested), a manual
+        # run, the weekly run, and a git error. --no-renames lists both paths
+        # of a moved file.
+        run: |
+          server=true
+          case "$EVENT" in
+            pull_request) range="$PR_BASE...$PR_HEAD" ;;
+            *) range="" ;;
+          esac
+          skippable='^(docs/.*|[A-Z]+\.md|LICENSE|\.gitleaksignore|\.markdownlint-cli2\.jsonc|\.github/(dependabot\.yml|pull_request_template\.md|workflows/(swift|docs|codeql|secrets|runtime)\.yml)|scripts/(build-runtime|test-runtime|release-app)\.sh|app/.*)$'
+          needed='^(docs/tools\.md|app/Sources/BridgeMailCore/(Settings/PythonUnicode|Activity/RefusalReasons)\.swift)$'
+          if [ -n "$range" ] \
+             && files=$(git -c core.quotePath=false diff --no-renames --name-only "$range" --) \
+             && [ -n "$files" ]; then
+            # File names come from the PR. Stop the runner reading any line
+            # of the list as a workflow command, such as ::add-mask::.
+            token=$(openssl rand -hex 16)
+            echo "::stop-commands::$token"
+            echo "Changed files:"
+            printf '%s\n' "$files"
+            echo "::$token::"
+            if ! grep -vE "$skippable" <<<"$files" >/dev/null \
+               && ! grep -E "$needed" <<<"$files" >/dev/null; then
+              server=false
+            fi
+          fi
+          echo "server=$server" | tee -a "$GITHUB_OUTPUT"
+
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -38,8 +95,14 @@ jobs:
       - run: uv run mypy
 
   test:
+    needs: changes
+    # Skips only on an explicit false from a changes job that succeeded. A
+    # failed changes job or a missing answer runs it, so a broken check never
+    # lets the test job pass by being skipped.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.server != 'false') }}
     # macOS, because the server targets macOS (Keychain, paths).
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,6 +165,7 @@ jobs:
 
   coverage:
     needs: [test, integration]
+    # Runs only when test ran: a skipped test leaves no unit coverage to combine.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -120,8 +184,11 @@ jobs:
           uv run coverage report --fail-under=90
 
   audit:
-    # macOS, so the audit sees the same dependency resolution that ships.
-    runs-on: macos-latest
+    # Linux: `uv export` lists every package for every platform from the lock
+    # file, so the vulnerability audit is the same wherever it runs. The
+    # packages the server installs are the same on Linux and macOS; only
+    # Windows and browser builds add or drop any.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -129,6 +196,14 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+      - name: No package that installs only on macOS
+        # Linux would skip such a package, so its license would go unchecked.
+        # If this fails, move this job back to macOS.
+        run: |
+          if grep -nE "(sys_platform|platform_system) *== *'([Dd]arwin)'" uv.lock; then
+            echo "uv.lock has a package that installs only on macOS. Run the audit on macOS."
+            exit 1
+          fi
       - name: Known vulnerabilities in runtime dependencies
         run: |
           uv export --locked --no-dev --no-emit-project --format requirements-txt > "$RUNNER_TEMP/requirements.txt"

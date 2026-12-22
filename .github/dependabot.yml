@@ -1,19 +1,24 @@
 version: 2
 updates:
+  # Monthly, in one PR per ecosystem, because every PR waits for macOS
+  # runners that are slow to get. A new advisory against a locked Python
+  # package is still seen within a week: python.yml's weekly run audits the
+  # lock file. Fixes for actions come only with these monthly updates.
   - package-ecosystem: uv
     directory: /server
     schedule:
-      interval: weekly
+      interval: monthly
     labels: [dependencies, no-changelog]
     groups:
-      dev-tools:
-        dependency-type: development
+      python:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     labels: [dependencies, no-changelog]
     groups:
-      # CodeQL fails when its init and analyze steps are on different versions.
-      codeql:
-        patterns: ["github/codeql-action/*"]
+      # One group for all of them, which also keeps the CodeQL steps on one
+      # version: CodeQL fails when its init and analyze steps differ.
+      actions:
+        patterns: ["*"]
