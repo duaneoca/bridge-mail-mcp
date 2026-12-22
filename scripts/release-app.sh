@@ -1,5 +1,7 @@
 #!/bin/bash
-# Build, sign, notarize, and zip the menu bar app for a GitHub release.
+# Build, sign, and notarize the menu bar app as a disk image for a GitHub
+# release. The app carries the server runtime (scripts/build-runtime.sh) and
+# runs on Apple silicon only (decisions 0023 and 0028).
 #
 # Run on the owner's Mac with the release tag checked out. It needs:
 #   - A "Developer ID Application" certificate for your team in the login keychain
@@ -20,18 +22,23 @@
 #   BRIDGE_MAIL_MCP_NOTARY_PROFILE   keychain profile name (default: bridge-mail-mcp-notary)
 #   BRIDGE_MAIL_MCP_TRIAL=1          a trial run from an untagged commit; the output is
 #                                    named -trial so it can't pass for a release
+#   BRIDGE_MAIL_MCP_NO_NOTARIZE=1    a local check build: everything but notarization and
+#                                    stapling. Implies a trial run; the output is named
+#                                    -unnotarized and Gatekeeper refuses it on other Macs
 #
 # Output, in app/build/release/:
-#   BridgeMailMCP-<version>.zip                 the stapled app, zipped with ditto
-#   BridgeMailMCP-<version>.zip.sha256          its SHA-256
+#   BridgeMailMCP-<version>.dmg                 the stapled disk image holding the stapled app
+#   BridgeMailMCP-<version>.dmg.sha256          its SHA-256
 #   BridgeMailMCP-<version>.build-info.txt      commit, tools, and signer, for the release notes
-# (with -trial before .zip for a trial run)
+# (with -trial or -unnotarized before .dmg for a trial or check build)
 
 set -euo pipefail
 
 team_id="${BRIDGE_MAIL_MCP_TEAM_ID:-}"
 profile="${BRIDGE_MAIL_MCP_NOTARY_PROFILE:-bridge-mail-mcp-notary}"
 trial="${BRIDGE_MAIL_MCP_TRIAL:-}"
+no_notarize="${BRIDGE_MAIL_MCP_NO_NOTARIZE:-}"
+[ "$no_notarize" != "1" ] || trial=1
 identity="Developer ID Application"
 
 fail() {
@@ -51,12 +58,14 @@ case "$team_id" in
     *) fail "BRIDGE_MAIL_MCP_TEAM_ID should be 10 capital letters and digits." ;;
 esac
 command -v xcodegen >/dev/null || fail "xcodegen isn't installed. Run: brew install xcodegen"
+[ "$(uname -m)" = "arm64" ] || fail "build on a Mac with Apple silicon; the app and its runtime are arm64 only."
 xcrun --find notarytool >/dev/null 2>&1 || fail "notarytool isn't available. Select Xcode with: sudo xcode-select -s /Applications/Xcode.app"
 
 identities="$(security find-identity -v -p codesigning)"
-if ! grep -F "$identity" <<<"$identities" | grep -F "($team_id)" >/dev/null; then
-    fail "no valid \"$identity\" certificate for team $team_id in the keychain. See docs/internal/releasing.md."
-fi
+# The certificate's SHA-1, so codesign uses exactly this one even if the
+# keychain holds several Developer ID certificates.
+signing_hash="$(grep -F "\"$identity: " <<<"$identities" | grep -F "($team_id)\"" | head -1 | awk '{print $2}')"
+[ -n "$signing_hash" ] || fail "no valid \"$identity\" certificate for team $team_id in the keychain. See docs/internal/releasing.md."
 
 commit="$(git -C "$repo_root" rev-parse HEAD)"
 version="$(git -C "$repo_root" show HEAD:app/project.yml | sed -n 's/^ *MARKETING_VERSION: *"\([0-9][0-9.]*\)".*/\1/p')"
@@ -70,7 +79,8 @@ if git -C "$repo_root" tag --points-at HEAD | grep -qx "v$version"; then
 elif [ "$trial" = "1" ]; then
     tag="none (trial)"
     suffix="-trial"
-    echo "release-app: trial run: HEAD isn't tagged v$version, so the output is named -trial." >&2
+    [ "$no_notarize" != "1" ] || suffix="-unnotarized"
+    echo "release-app: trial run: the output is named $suffix." >&2
 else
     fail "HEAD isn't tagged v$version. Check out the release tag, or set BRIDGE_MAIL_MCP_TRIAL=1 for a trial run."
 fi
@@ -110,8 +120,10 @@ if ! xcodebuild \
     -destination 'generic/platform=macOS' \
     -derivedDataPath "$work/derived" \
     CODE_SIGN_STYLE=Manual \
-    CODE_SIGN_IDENTITY="$identity" \
+    CODE_SIGN_IDENTITY="$signing_hash" \
     DEVELOPMENT_TEAM="$team_id" \
+    ARCHS=arm64 \
+    ONLY_ACTIVE_ARCH=NO \
     PROVISIONING_PROFILE_SPECIFIER= \
     CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
     CODE_SIGN_ENTITLEMENTS= \
@@ -123,6 +135,21 @@ fi
 
 app="$work/derived/Build/Products/Release/BridgeMailMCP.app"
 [ -d "$app" ] || fail "the build didn't produce BridgeMailMCP.app."
+app_archs="$(lipo -archs "$app/Contents/MacOS/BridgeMailMCP")"
+[ "$app_archs" = "arm64" ] || fail "the app is built for \"$app_archs\", not just arm64."
+
+# The server runtime goes in the app's resources, signed file by file with the
+# same certificate. The app copies it out to Application Support (decision
+# 0023), so nothing runs from inside the app.
+"$src/scripts/build-runtime.sh" --source "$src" --sign "$signing_hash" --out "$app/Contents/Resources/runtime" \
+    || fail "building the server runtime failed."
+runtime_version="$(plutil -extract version raw -o - "$app/Contents/Resources/runtime/runtime.json")"
+[ "$runtime_version" = "$version" ] \
+    || fail "the server is version $runtime_version but the app is $version. Set both to the same version (docs/internal/releasing.md)."
+# Adding files changes what the app's signature covers, so sign the app again.
+# Not --deep: that would sign the runtime's files again in a different way.
+codesign --force --options runtime --timestamp --sign "$signing_hash" "$app" \
+    || fail "signing the app again after adding the runtime failed."
 
 # Check the signature before sending anything to Apple. Here-strings, not
 # echo | grep -q: under pipefail, grep -q stopping early can fail a match.
@@ -138,37 +165,73 @@ if grep -q "<key>" <<<"$entitlements"; then
 fi
 signer="$(grep -m1 "^Authority=$identity" <<<"$details" | sed 's/^Authority=//')"
 
-submit_zip="$work/notarize-upload.zip"
-ditto -c -k --keepParent "$app" "$submit_zip"
-
-echo "Sending to Apple for notarization (this usually takes a few minutes)"
-# notarytool can exit 0 for a rejected ("Invalid") submission, so read the status.
-result="$(xcrun notarytool submit "$submit_zip" --keychain-profile "$profile" --wait --timeout 30m --output-format json)" \
-    || fail "the notarization upload failed. Check the profile with: xcrun notarytool history --keychain-profile $profile"
-status="$(plutil -extract status raw -o - - <<<"$result" 2>/dev/null || true)"
-submission="$(plutil -extract id raw -o - - <<<"$result" 2>/dev/null || true)"
-if [ "$status" != "Accepted" ]; then
-    fail "Apple didn't accept the app (status: ${status:-unknown}). See why with: xcrun notarytool log ${submission:-<submission id>} --keychain-profile $profile"
-fi
-echo "Notarized (submission $submission)"
-
-xcrun stapler staple "$app"
-xcrun stapler validate "$app"
-assessment="$(spctl --assess --type execute --verbose=2 "$app" 2>&1 || true)"
-echo "$assessment"
-grep -q "source=Notarized Developer ID" <<<"$assessment" || fail "Gatekeeper doesn't accept the stapled app."
+notarize() {
+    # notarytool can exit 0 for a rejected ("Invalid") submission, so read the status.
+    local result status
+    result="$(xcrun notarytool submit "$1" --keychain-profile "$profile" --wait --timeout 30m --output-format json)" \
+        || fail "the notarization upload failed. Check the profile with: xcrun notarytool history --keychain-profile $profile"
+    status="$(plutil -extract status raw -o - - <<<"$result" 2>/dev/null || true)"
+    submission="$(plutil -extract id raw -o - - <<<"$result" 2>/dev/null || true)"
+    if [ "$status" != "Accepted" ]; then
+        fail "Apple didn't accept $2 (status: ${status:-unknown}). See why with: xcrun notarytool log ${submission:-<submission id>} --keychain-profile $profile"
+    fi
+    echo "Notarized $2 (submission $submission)"
+}
 
 name="BridgeMailMCP-$version$suffix"
-ditto -c -k --keepParent "$app" "$out_dir/$name.zip"
-(cd "$out_dir" && shasum -a 256 "$name.zip" >"$name.zip.sha256")
+dmg="$out_dir/$name.dmg"
+if [ "$no_notarize" = "1" ]; then
+    submissions="none (check build, not notarized)"
+    echo "release-app: check build: skipping notarization. Gatekeeper will refuse this app on other Macs." >&2
+else
+    # Twice: the app first, so its ticket is stapled to it and it opens offline
+    # once copied to Applications; then the disk image that holds it.
+    submit_zip="$work/notarize-upload.zip"
+    ditto -c -k --keepParent "$app" "$submit_zip"
+    echo "Sending the app to Apple for notarization (this usually takes a few minutes)"
+    notarize "$submit_zip" "the app"
+    app_submission="$submission"
+    xcrun stapler staple "$app"
+    xcrun stapler validate "$app"
+    assessment="$(spctl --assess --type execute --verbose=2 "$app" 2>&1 || true)"
+    echo "$assessment"
+    grep -q "source=Notarized Developer ID" <<<"$assessment" || fail "Gatekeeper doesn't accept the stapled app."
+fi
+
+# The disk image: the app and a link to Applications, so the user drags one
+# onto the other.
+staging="$work/dmg"
+mkdir -p "$staging"
+ditto "$app" "$staging/BridgeMailMCP.app"
+ln -s /Applications "$staging/Applications"
+hdiutil create -quiet -volname "bridge-mail-mcp $version" -srcfolder "$staging" -fs APFS -format UDZO -ov "$dmg" \
+    || fail "making the disk image failed."
+codesign --force --timestamp --sign "$signing_hash" "$dmg" || fail "signing the disk image failed."
+codesign --verify --strict "$dmg" || fail "the disk image's signature doesn't verify."
+
+if [ "$no_notarize" != "1" ]; then
+    echo "Sending the disk image to Apple for notarization"
+    notarize "$dmg" "the disk image"
+    submissions="app $app_submission, disk image $submission"
+    xcrun stapler staple "$dmg"
+    xcrun stapler validate "$dmg"
+    assessment="$(spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg" 2>&1 || true)"
+    echo "$assessment"
+    grep -q "source=Notarized Developer ID" <<<"$assessment" || fail "Gatekeeper doesn't accept the stapled disk image."
+fi
+
+(cd "$out_dir" && shasum -a 256 "$name.dmg" >"$name.dmg.sha256")
+python_version="$(plutil -extract python raw -o - "$app/Contents/Resources/runtime/runtime.json")"
+uv_version="$(plutil -extract uv raw -o - "$app/Contents/Resources/runtime/runtime.json")"
 cat >"$out_dir/$name.build-info.txt" <<EOF
 BridgeMailMCP $version$suffix
 Commit: $commit
 Tag: $tag
 Signed by: $signer
-Notarization submission: $submission
+Notarization submissions: $submissions
 Built with: $xcode_version, XcodeGen $xcodegen_version
-SHA-256: $(cut -d' ' -f1 "$out_dir/$name.zip.sha256")
+Server runtime: Python $python_version, uv $uv_version, Apple silicon only
+SHA-256: $(cut -d' ' -f1 "$out_dir/$name.dmg.sha256")
 EOF
 
 echo
