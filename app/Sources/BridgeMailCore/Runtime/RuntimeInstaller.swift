@@ -111,6 +111,10 @@ public struct RuntimeInstaller: Sendable {
         try Self.makePrivateFolder((root as NSString).deletingLastPathComponent)
         try Self.makePrivateFolder(root)
         try Self.makePrivateFolder(versions)
+        // Two copies of the app opening at once take turns, so one's
+        // cleanup can't remove the other's copy half way.
+        let lock = try takeLock()
+        defer { close(lock) }
         let name = manifest.folderName
         let installed = try installedName()
         if let installed, installed == name,
@@ -134,6 +138,20 @@ public struct RuntimeInstaller: Sendable {
         }
         removeLeftovers(keep: keep)
         return .installed(name)
+    }
+
+    /// Wait for `runtime/install.lock`, held until the returned descriptor
+    /// is closed. The runtime folder is private, so only this user's
+    /// programs can hold it.
+    func takeLock() throws -> Int32 {
+        let fd = open(root + "/install.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw RuntimeInstallError.switchFailed(Self.errno()) }
+        guard flock(fd, LOCK_EX) == 0 else {
+            let reason = Self.errno()
+            close(fd)
+            throw RuntimeInstallError.switchFailed(reason)
+        }
+        return fd
     }
 
     /// Copy, check, and test the runtime, then give it its folder name.
@@ -272,6 +290,10 @@ public struct RuntimeInstaller: Sendable {
     /// with another (`BRIDGE_MAIL_MCP_HOME`) is left alone, because
     /// registering again from the app would point it at the default.
     public func refreshRemote(service: RemoteService) throws -> RemoteRefresh {
+        guard remoteRefreshPending else { return .nothingToDo }
+        let lock = try takeLock()
+        defer { close(lock) }
+        // Another copy of the app may have finished the job while this one waited.
         guard remoteRefreshPending else { return .nothingToDo }
         guard service.isRegistered else {
             unlink(marker)

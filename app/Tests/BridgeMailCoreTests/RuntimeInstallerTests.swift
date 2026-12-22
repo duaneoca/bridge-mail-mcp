@@ -316,6 +316,19 @@ struct RuntimeInstallerTests {
         }
     }
 
+    @Test func twoAppsOpeningAtOnceTakeTurns() async throws {
+        let runtime = try FakeRuntime()
+        let first = installer(runtime)
+        let second = installer(runtime)
+        async let one = Task.detached { try first.install() }.value
+        async let two = Task.detached { try second.install() }.value
+        let outcomes = [try await one, try await two]
+        #expect(outcomes.contains(.installed("0.4.0-7")))
+        #expect(outcomes.contains(.upToDate("0.4.0-7")))
+        #expect(versions() == ["0.4.0-7"])
+        #expect(link("current") == "versions/0.4.0-7")
+    }
+
     @Test func leftoversFromAStoppedCopyAreRemoved() throws {
         let runtime = try FakeRuntime()
         _ = try installer(runtime).install()
