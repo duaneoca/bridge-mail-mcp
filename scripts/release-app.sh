@@ -64,7 +64,9 @@ xcrun --find notarytool >/dev/null 2>&1 || fail "notarytool isn't available. Sel
 identities="$(security find-identity -v -p codesigning)"
 # The certificate's SHA-1, so codesign uses exactly this one even if the
 # keychain holds several Developer ID certificates.
-signing_hash="$(grep -F "\"$identity: " <<<"$identities" | grep -F "($team_id)\"" | head -1 | awk '{print $2}')"
+# awk reads all its input: head would close the pipe early, and under
+# pipefail that fails the script.
+signing_hash="$(awk -v id="\"$identity: " -v team="($team_id)\"" 'index($0, id) && index($0, team) && !found { print $2; found = 1 }' <<<"$identities")"
 [ -n "$signing_hash" ] || fail "no valid \"$identity\" certificate for team $team_id in the keychain. See docs/internal/releasing.md."
 
 commit="$(git -C "$repo_root" rev-parse HEAD)"
@@ -89,7 +91,7 @@ if [ -n "$(git -C "$repo_root" status --porcelain)" ]; then
 fi
 
 # Toolchain: say which versions built this, and warn when they differ from CI's pins.
-xcode_version="$(xcodebuild -version | head -1)"
+xcode_version="$(xcodebuild -version | sed -n 1p)"
 xcodegen_version="$(xcodegen --version | sed 's/^Version: *//')"
 ci_xcodegen="$(sed -n 's/^ *XCODEGEN_VERSION: *"\(.*\)".*/\1/p' "$repo_root/.github/workflows/swift.yml")"
 ci_xcode="$(sed -n 's|^ *XCODE_APP: */Applications/Xcode_\(.*\)\.app.*|\1|p' "$repo_root/.github/workflows/swift.yml")"
