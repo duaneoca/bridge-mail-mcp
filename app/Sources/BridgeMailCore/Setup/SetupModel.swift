@@ -80,6 +80,7 @@ public final class SetupModel {
         guard running == nil else { return }
         accountMessage = nil
         let saved = savedAccount
+        let creating = app.settings == .missing
         let name = user.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty else {
             accountMessage = Message(isProblem: true, text: "Paste the username from Bridge.")
@@ -125,7 +126,7 @@ public final class SetupModel {
         }
         accountMessage = Message(
             isProblem: false,
-            text: saved == nil
+            text: creating
                 ? "Saved. A new setup starts read-only: the assistant can read and search, "
                     + "but can't write drafts or move anything."
                 : "Saved.")
@@ -142,12 +143,16 @@ public final class SetupModel {
     /// user exported from Bridge. Reads at most a little more than the
     /// server accepts, and never shows the file's contents.
     public func compare(exportedFile url: URL) async {
-        let data: Data
-        do {
-            let handle = try FileHandle(forReadingFrom: url)
-            defer { try? handle.close() }
-            data = try handle.read(upToCount: ServerCommands.maxExportedBytes + 1) ?? Data()
-        } catch {
+        guard running == nil else { return }
+        // Off the main thread: a file that is slow to read can't freeze the window.
+        let read = await Self.background {
+            Result {
+                let handle = try FileHandle(forReadingFrom: url)
+                defer { try? handle.close() }
+                return try handle.read(upToCount: ServerCommands.maxExportedBytes + 1) ?? Data()
+            }
+        }
+        guard case .success(let data) = read else {
             certificate = nil
             certificateMessage = Message(
                 isProblem: true,

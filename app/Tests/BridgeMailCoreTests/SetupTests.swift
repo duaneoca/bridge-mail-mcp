@@ -312,6 +312,16 @@ struct SetupModelTests {
         #expect(app.settings.validSettings?.account?.bridgeUser == "old@example.com")
     }
 
+    @Test func onlyANewFileIsCalledReadOnly() async throws {
+        try folder.write(#"{"schema_version": 1, "kill_switch": false, "profile": "organize"}"#)
+        await app.refresh()
+        setup.user = "user@example.com"
+        setup.password = "bridge-password"
+        await setup.saveAccount()
+        #expect(setup.accountMessage == SetupModel.Message(isProblem: false, text: "Saved."))
+        #expect(app.settings.validSettings?.profile == .organize)
+    }
+
     @Test func aBadPortIsRefusedBeforeSaving() async {
         setup.user = "user@example.com"
         setup.password = "p"
