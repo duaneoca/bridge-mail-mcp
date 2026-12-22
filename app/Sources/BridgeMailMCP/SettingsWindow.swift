@@ -3,25 +3,29 @@ import SwiftUI
 
 /// The tabs of the Settings window. The raw value is kept in the app's preferences.
 enum SettingsTab: String {
-    case permissions, remote, account
+    case setup, permissions, remote
+
+    /// The preferences key that holds the tab.
+    static let key = "settingsTab"
 }
 
 /// Everything the user can change or look up.
 struct SettingsWindow: View {
     let model: AppModel
+    let setup: SetupModel
     /// Reopens on the tab used last.
-    @AppStorage("settingsTab") private var tab = SettingsTab.permissions
+    @AppStorage(SettingsTab.key) private var tab = SettingsTab.setup
 
     var body: some View {
         TabView(selection: $tab) {
+            Tab("Setup", systemImage: "wrench.and.screwdriver", value: .setup) {
+                SetupView(model: model, setup: setup)
+            }
             Tab("Permissions", systemImage: "lock", value: .permissions) {
                 PermissionsView(model: model)
             }
             Tab("Remote", systemImage: "globe", value: .remote) {
                 RemoteView(model: model)
-            }
-            Tab("Account", systemImage: "person", value: .account) {
-                AccountView(model: model)
             }
         }
         // Below the title bar: the automatic style puts the tabs in it, which
@@ -56,42 +60,4 @@ enum Links {
         "cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp settings show"
     static let remoteGuide = URL(
         string: "https://github.com/duaneoca/bridge-mail-mcp/blob/main/docs/remote.md")
-}
-
-// MARK: Account
-
-struct AccountView: View {
-    let model: AppModel
-
-    var body: some View {
-        Form {
-            switch model.settings {
-            case .valid(let settings):
-                if let account = settings.account {
-                    LabeledContent("Bridge username") {
-                        Text(verbatim: DisplayText.clean(account.bridgeUser, limit: 320))
-                            .textSelection(.enabled)
-                    }
-                    LabeledContent("Host") { Text(verbatim: account.imapHost) }
-                    LabeledContent("Port") { Text(verbatim: String(account.imapPort)) }
-                    LabeledContent("Security") {
-                        Text(account.imapSecurity == .starttls ? "STARTTLS" : "SSL")
-                    }
-                } else {
-                    Text("No account is set up.")
-                }
-            case .missing:
-                Text("bridge-mail-mcp isn't set up yet.")
-            case .invalid:
-                Text("The settings file has a problem. See the Permissions tab.")
-            }
-            Section {
-                Text(
-                    "You can't change these here yet. To change them, or to store a new Bridge password, run setup in Terminal:"
-                )
-                CommandText(command: Links.setupCommand)
-            }
-        }
-        .formStyle(.grouped)
-    }
 }

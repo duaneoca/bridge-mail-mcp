@@ -141,21 +141,27 @@ public struct SettingsStore: Sendable {
     /// another writer saved since, such as `bridge-mail-mcp pause`. Don't skip
     /// a save because two `Settings` are `==`: Swift compares text by
     /// canonical equivalence, and the file and the server compare code points.
+    ///
+    /// With `creating`, a missing file (and data folder) is made first, from
+    /// the defaults a new install gets: read-only, as `bridge-mail-mcp setup`
+    /// makes it (hard rule 6). Only the Setup tab's Save does this.
     @discardableResult
     public func update(
-        timeout: Double = 5, _ change: (inout Settings) throws -> Void
+        timeout: Double = 5, creating: Bool = false, _ change: (inout Settings) throws -> Void
     ) throws -> Settings {
-        let folderFD = try openFolder()
+        let folderFD = try openFolder(creating: creating)
         defer { close(folderFD) }
         // Refuse before creating the lock file, so a folder without settings gains nothing.
-        if case .missing = load(in: folderFD) { throw SettingsWriteError.notSetUp }
+        if !creating, case .missing = load(in: folderFD) { throw SettingsWriteError.notSetUp }
         let lock = try openLockFile(in: folderFD)
         defer { close(lock) }  // closing the descriptor releases the lock
         try acquire(lock, timeout: timeout)
 
         let current: Settings
         switch load(in: folderFD) {
-        case .missing: throw SettingsWriteError.notSetUp
+        case .missing:
+            guard creating else { throw SettingsWriteError.notSetUp }
+            current = Settings()
         case .invalid(let problem): throw SettingsWriteError.fileHasProblem(problem)
         case .valid(let settings): current = settings
         }
@@ -183,7 +189,11 @@ public struct SettingsStore: Sendable {
     /// own folder check does, rather than refused: refusing would leave Pause
     /// unusable while the server keeps running. A missing folder means setup
     /// hasn't run.
-    private func openFolder() throws -> Int32 {
+    private func openFolder(creating: Bool = false) throws -> Int32 {
+        // The folders holding it (Application Support) are the system's.
+        if creating, mkdir(folder, 0o700) != 0, errno != EEXIST {
+            throw SettingsWriteError.couldNotSave(Self.reason(errno))
+        }
         let fd = open(folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         if fd < 0 {
             switch errno {

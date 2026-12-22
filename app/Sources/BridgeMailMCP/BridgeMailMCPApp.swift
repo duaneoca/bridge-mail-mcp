@@ -5,10 +5,22 @@ import SwiftUI
 @main
 struct BridgeMailMCPApp: App {
     @State private var model: AppModel
+    @State private var setup: SetupModel
+    /// Whether there is no account yet: then Settings opens on Setup at launch.
+    private let needsSetup: Bool
 
     init() {
         let model = AppModel.standard()
         _model = State(initialValue: model)
+        _setup = State(initialValue: SetupModel(app: model, commands: model.commands))
+        switch SettingsStore.standard().load() {
+        case .valid(let settings): needsSetup = settings.account == nil
+        case .missing: needsSetup = true
+        case .invalid: needsSetup = false  // Permissions explains it; Setup can't fix it yet
+        }
+        if needsSetup {
+            UserDefaults.standard.set(SettingsTab.setup.rawValue, forKey: SettingsTab.key)
+        }
         // Started here, not from a view, so it runs whether or not any view appears.
         model.start()
     }
@@ -31,9 +43,9 @@ struct BridgeMailMCPApp: App {
         .defaultSize(width: 640, height: 620)
 
         Window(WindowTitle.settings, id: AppInfo.settingsWindowID) {
-            SettingsWindow(model: model)
+            SettingsWindow(model: model, setup: setup)
         }
-        .defaultLaunchBehavior(.suppressed)
+        .defaultLaunchBehavior(needsSetup ? .presented : .suppressed)
         .defaultSize(width: 640, height: 620)
     }
 }

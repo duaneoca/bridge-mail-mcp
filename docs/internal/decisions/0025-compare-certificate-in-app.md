@@ -1,6 +1,6 @@
 # 0025: The app compares Bridge's certificate with the exported one
 
-Status: accepted, 2026-12-21. To be built in M4. Extends 0004.
+Status: accepted, 2026-12-21. Built in M4 step 5. Extends 0004.
 
 ## Decision
 

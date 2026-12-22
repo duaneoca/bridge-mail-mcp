@@ -50,6 +50,8 @@ public final class AppModel {
     private let store: SettingsStore
     private let service: RemoteService
     private let installer: RuntimeInstaller?
+    /// The server's commands the Setup tab runs, or nil in tests.
+    public let commands: ServerCommands?
     /// The data folder `remote register` uses when run with no environment.
     private let defaultFolder: String
     private let clock: @Sendable () -> Date
@@ -67,7 +69,7 @@ public final class AppModel {
     public init(
         reader: ActivityReader = .standard(), store: SettingsStore = .standard(),
         service: RemoteService = .standard(), installer: RuntimeInstaller? = nil,
-        defaultFolder: String = SettingsStore.defaultFolder,
+        commands: ServerCommands? = nil, defaultFolder: String = SettingsStore.defaultFolder,
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.defaultFolder = defaultFolder
@@ -75,6 +77,7 @@ public final class AppModel {
         self.store = store
         self.service = service
         self.installer = installer
+        self.commands = commands
         self.clock = clock
     }
 
@@ -82,7 +85,10 @@ public final class AppModel {
     /// the same data folder.
     public static func standard() -> AppModel {
         let store = SettingsStore.standard()
-        return AppModel(store: store, installer: .standard(dataFolder: store.folder))
+        let installer = RuntimeInstaller.standard(dataFolder: store.folder)
+        return AppModel(
+            store: store, installer: installer,
+            commands: ServerCommands(python: installer.python, dataFolder: store.folder))
     }
 
     /// Read both files once and update everything shown.
@@ -213,13 +219,15 @@ public final class AppModel {
     ///
     /// `edit` is applied to the settings as they are on disk at that moment,
     /// under the writers' lock, so it changes only what the user changed.
-    public func change(_ edit: @escaping @Sendable (inout Settings) throws -> Void) async -> String?
-    {
+    /// `creating` makes a missing file first, read-only (see `SettingsStore.update`).
+    public func change(
+        creating: Bool = false, _ edit: @escaping @Sendable (inout Settings) throws -> Void
+    ) async -> String? {
         savesInProgress += 1
         defer { savesInProgress -= 1 }
         let store = store
         let result = await Task.detached {
-            Result { try store.update(edit) }
+            Result { try store.update(creating: creating, edit) }
         }.value
         await refresh()
         switch result {

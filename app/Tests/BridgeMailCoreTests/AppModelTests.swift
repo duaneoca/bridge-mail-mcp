@@ -103,10 +103,3 @@ struct AppModelTests {
         #expect(try folder.names().isEmpty)
     }
 }
-
-extension LoadedSettings {
-    var validSettings: Settings? {
-        if case .valid(let settings) = self { return settings }
-        return nil
-    }
-}

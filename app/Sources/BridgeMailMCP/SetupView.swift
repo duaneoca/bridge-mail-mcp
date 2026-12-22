@@ -1,0 +1,218 @@
+import AppKit
+import BridgeMailCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The Setup tab: connect to Proton Mail Bridge, confirm its certificate,
+/// and check every part. The app saves the account itself; everything that
+/// needs Bridge or the Keychain runs as a server command (decisions/0024).
+struct SetupView: View {
+    let model: AppModel
+    @Bindable var setup: SetupModel
+    @State private var confirmingTrust = false
+
+    var body: some View {
+        Form {
+            if !setup.canRunCommands {
+                Section {
+                    Text(
+                        "This copy of the app has no server to run, so it can save the account "
+                            + "but can't store the password, check the certificate, or test the "
+                            + "connection. Use a release build, or run setup in Terminal:")
+                    CommandText(command: Links.setupCommand)
+                }
+            }
+            if case .invalid = model.settings {
+                Section {
+                    Text(
+                        "The settings file has a problem, so the account can't be saved. "
+                            + "See the Permissions tab.")
+                }
+            }
+            accountSection
+            certificateSection
+            checkSection
+        }
+        .formStyle(.grouped)
+        .disabled(setup.running != nil)
+        .onAppear { setup.fill() }
+        .onChange(of: model.settings) { setup.fill() }
+        .confirmationDialog(
+            "Trust without comparing?", isPresented: $confirmingTrust, titleVisibility: .visible
+        ) {
+            Button("Trust Without Comparing", role: .destructive) {
+                Task { await setup.trust() }
+            }
+        } message: {
+            Text(
+                "Without the file Bridge exports, nothing shows that this certificate is Bridge's. "
+                    + "Any program on your Mac could be answering on Bridge's port. Compare the "
+                    + "exported certificate instead if you can.")
+        }
+    }
+
+    // MARK: Account
+
+    private var accountSection: some View {
+        Section {
+            Text(
+                "Bridge has its own password for mail apps. It isn't your Proton password. "
+                    + "In Bridge, select your account and open its mailbox details, then copy "
+                    + "the IMAP username and password here."
+            )
+            .font(.callout)
+            Button("Open Bridge") { BridgeApp.open() }
+            TextField("Username", text: $setup.user)
+                .textContentType(.username)
+            SecureField(
+                "Password", text: $setup.password,
+                prompt: Text(
+                    setup.savedAccount == nil ? "From Bridge" : "Leave empty to keep the stored one"
+                ))
+            LabeledContent("Host") { Text(verbatim: setup.host) }
+            TextField("Port", text: $setup.port)
+            Picker("Security", selection: $setup.security) {
+                Text("STARTTLS").tag(ImapSecurity.starttls)
+                Text("SSL").tag(ImapSecurity.ssl)
+            }
+            Text(
+                "Compare the port and security with the ones Bridge shows. The password is stored in your Mac's Keychain, never in a file."
+            )
+            .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button("Save") { Task { await setup.saveAccount() } }
+                    .keyboardShortcut(.defaultAction)
+                if setup.running == .account { ProgressView().controlSize(.small) }
+            }
+            MessageText(message: setup.accountMessage)
+        } header: {
+            Text("Proton Mail Bridge")
+        }
+    }
+
+    // MARK: Certificate
+
+    private var certificateSection: some View {
+        Section {
+            Text(
+                "This confirms the program on Bridge's port is Bridge. In Bridge, open Settings, "
+                    + "then Advanced settings, and choose Export TLS certificates. Then choose "
+                    + "the exported cert.pem here."
+            )
+            .font(.callout)
+            HStack {
+                Button("Choose Exported Certificate\u{2026}") { chooseCertificate() }
+                Button("Check Without the File") { Task { await setup.readCertificate() } }
+                if setup.running == .certificate { ProgressView().controlSize(.small) }
+            }
+            .disabled(setup.savedAccount == nil)
+            if let certificate = setup.certificate {
+                LabeledContent("Bridge's certificate") {
+                    Text(verbatim: certificate.fingerprint)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .multilineTextAlignment(.trailing)
+                }
+            }
+            MessageText(message: setup.certificateMessage)
+            if setup.canTrust {
+                Button("Trust") {
+                    if setup.trustSkipsComparison {
+                        confirmingTrust = true
+                    } else {
+                        Task { await setup.trust() }
+                    }
+                }
+            }
+            Text(
+                "Afterwards, delete the exported files. One of them, key.pem, is private to Bridge."
+            )
+            .font(.caption).foregroundStyle(.secondary)
+        } header: {
+            Text("Certificate")
+        }
+    }
+
+    private func chooseCertificate() {
+        let panel = NSOpenPanel()
+        panel.message = "Choose the cert.pem file that Bridge exported."
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL =
+            FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)
+            .first
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await setup.compare(exportedFile: url) }
+    }
+
+    // MARK: Check
+
+    private var checkSection: some View {
+        Section {
+            if let report = setup.report {
+                ForEach(report.items) { item in
+                    HStack(alignment: .firstTextBaseline) {
+                        Image(systemName: item.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                            .foregroundStyle(item.ok ? .green : .red)
+                            .accessibilityLabel(item.ok ? "OK" : "Needs fixing")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: DisplayText.clean(item.name, limit: 100))
+                            if let note = item.note {
+                                Text(verbatim: DisplayText.clean(note, limit: 600))
+                                    .font(.caption).foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text("Checks each part, including one login to Bridge.")
+                    .font(.callout)
+            }
+            MessageText(message: setup.checkMessage)
+            HStack {
+                Button(setup.report == nil ? "Check" : "Check Again") {
+                    Task { await setup.check() }
+                }
+                if setup.running == .check { ProgressView().controlSize(.small) }
+            }
+        } header: {
+            Text("Check")
+        }
+    }
+}
+
+/// A step's message, red for a problem. Server messages are escaped like
+/// any text from outside the app.
+private struct MessageText: View {
+    let message: SetupModel.Message?
+
+    var body: some View {
+        if let message {
+            Label {
+                Text(verbatim: DisplayText.clean(message.text, limit: 1_000))
+                    .textSelection(.enabled)
+            } icon: {
+                Image(
+                    systemName: message.isProblem
+                        ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
+                )
+                .foregroundStyle(message.isProblem ? .red : .green)
+            }
+        }
+    }
+}
+
+/// Proton Mail Bridge, opened by its identifier, or its download page.
+enum BridgeApp {
+    static let identifier = "com.protonmail.bridge"
+    static let downloadPage = URL(string: "https://proton.me/mail/bridge")
+
+    @MainActor static func open() {
+        if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) {
+            NSWorkspace.shared.openApplication(at: app, configuration: .init())
+        } else if let page = downloadPage {
+            NSWorkspace.shared.open(page)
+        }
+    }
+}

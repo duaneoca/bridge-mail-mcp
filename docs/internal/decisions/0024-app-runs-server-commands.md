@@ -1,6 +1,6 @@
 # 0024: The app runs server commands for setup, and passes the password through a pipe
 
-Status: accepted, 2026-12-21. Server commands built in M4 step 2; the app's side follows in later steps. Changes the app rules in 0012, 0014, and 0019.
+Status: accepted, 2026-12-21. Server commands built in M4 step 2; the app's Setup tab runs them from step 5. Changes the app rules in 0012, 0014, and 0019.
 
 ## Decision
 
@@ -21,6 +21,14 @@ The app keeps writing `settings.json` with its own Swift code (0012). It can now
 - The app runs programs other than `launchctl`: the runtime's Python, by its fixed path, without a shell, with fixed arguments and a time limit.
 - The password passes through the memory of the app and the server command, which it didn't before. Both drop it as soon as it is stored.
 - Repairing a damaged settings file runs the existing `pause` command.
+
+## Built in M4 step 5
+
+- `ServerCommands` runs `runtime/current/bin/python3 -I -B -m bridge_mail_mcp app <command>` with no shell, from `/`, with only `HOME`, `PATH=/usr/bin:/bin`, `LANG`, and `BRIDGE_MAIL_MCP_HOME` set to the app's data folder, so the commands use the app's settings. Time limits: 45 seconds for the certificate and trust, 120 for the check, 150 for the password, which can wait for the Keychain to unlock.
+- Standard input carries the password or the exported certificate, and is then closed, so a command never waits for more. Otherwise it is empty. The input pipe doesn't raise SIGPIPE, so a command that exits early can't end the app. The app reads at most 64 KB plus one byte of the chosen file and never shows it.
+- The answer is the first line of output, as one JSON object. A refusal's code and message (capped) are shown after `DisplayText.clean`. A check that finds a problem answers `ok: false` with its results and no `error`, and is shown as results.
+- `SettingsStore.update(creating:)` makes a missing data folder (0700) and settings file, from the defaults a new install gets (read-only), under the same lock and checks as every save. Only Setup's Save uses it.
+- A test that runs the real commands against GreenMail is opt-in (`testing.md`). It stores GreenMail's synthetic password under its own Keychain service name and removes it.
 
 ## Tested on a throwaway keychain
 

@@ -96,13 +96,15 @@ Remote access lets an AI agent in the cloud use your mail tools through a web ad
 - **Requests refused for authentication.** How many requests the running remote server refused because they had no valid token, and the newest one's time. Anyone who knows your public address can send such requests, so they don't change the icon's color. A large or growing number means someone is trying the address; the [threat model](threat-model.md) says what protects you.
 - **Setup.** The public address, issuer, allowed subjects, and port, read only. Change them with the `settings remote` commands in [step 3 of the guide](remote.md#step-3-tell-bridge-mail-mcp-about-it).
 
-### Account
+### Setup
 
-Shows the Bridge username, host, port, and connection security from your settings. You can't change them here yet. To change them, or to store a new Bridge password, run setup in Terminal:
+Connects bridge-mail-mcp to Proton Mail Bridge. When there's no Bridge account in the settings yet, Settings opens on this tab when the app starts. You can come back to it to change the account, store a new password, or trust a new certificate.
 
-```bash
-cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
-```
+- **Proton Mail Bridge.** **Open Bridge** opens it, or Proton's download page if it isn't installed. Paste the IMAP username and password from Bridge's mailbox details. The password is Bridge's own, not your Proton password. Port `1143` and **STARTTLS** are filled in; compare them with what Bridge shows. **Save** writes the account to `settings.json`, creating the file if there isn't one yet. A new file is read-only: the assistant can read and search, but can't write drafts or move anything. The app then hands the password to the server, which stores it in your Mac's Keychain. Leave the password empty to keep the one already stored. A new username needs its password.
+- **Certificate.** In Bridge, open **Settings**, then **Advanced settings**, and choose **Export TLS certificates**. Click **Choose Exported Certificate…** and pick `cert.pem`. The tab shows the fingerprint of the certificate Bridge presents and whether it matches the file. If they match, click **Trust**. **Check Without the File** shows the fingerprint without comparing; trusting it then asks you to confirm, because without the file nothing shows the certificate is Bridge's. Afterwards, delete the exported files: `key.pem` is private to Bridge.
+- **Check.** Checks each part, including one login to Bridge, with a line each. It runs after you save or trust, and again when you click **Check Again**.
+
+The app doesn't connect to Bridge or the Keychain itself. For the password, the certificate, and the check, it runs the server's `bridge-mail-mcp app` commands from the [server the app carries](#the-server-the-app-carries). Builds of the app made from source carry no server, so they can save the account but not the rest; use `bridge-mail-mcp setup` in Terminal for those.
 
 ## The server the app carries
 
@@ -119,11 +121,11 @@ App builds made from source carry no server, so they skip this.
 ## What the app doesn't do
 
 - It doesn't connect to Bridge or read your mail. Only the server does.
-- It doesn't read or store your Bridge password.
+- It doesn't store your Bridge password. It passes what you type in Setup straight to the server on a pipe, never in a file or a command line, and the server stores it in the Keychain.
 - It doesn't change your AI app's settings.
 - It doesn't start or stop the server your AI app uses. Your AI app does that. The Remote access switch starts and stops only the remote server.
 
-Its only changes to anything on your Mac are saving `settings.json` when you change a setting, putting the server it carries in `runtime/` (see above), and asking macOS (`/bin/launchctl`) to start or stop the remote server registered by `bridge-mail-mcp remote register` when you use the Remote access switch. After an update it runs that `remote register` itself, from the new copy.
+Its only changes to anything on your Mac are saving `settings.json` when you change a setting or save the account in Setup, running the server's `app` commands from Setup, putting the server it carries in `runtime/` (see above), and asking macOS (`/bin/launchctl`) to start or stop the remote server registered by `bridge-mail-mcp remote register` when you use the Remote access switch. After an update it runs that `remote register` itself, from the new copy.
 
 ## Quit or remove the app
 

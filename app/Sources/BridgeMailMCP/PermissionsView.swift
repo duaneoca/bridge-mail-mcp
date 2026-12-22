@@ -15,8 +15,9 @@ struct PermissionsView: View {
         case .missing:
             Form {
                 Text("Settings can't be changed here until bridge-mail-mcp is set up.")
-                Text("Run setup in Terminal. It creates a read-only settings file:")
-                CommandText(command: Links.setupCommand)
+                Text(
+                    "Save your Bridge account on the Setup tab. It creates a read-only settings file."
+                )
                 OpenAtLoginSection()
             }
             .formStyle(.grouped)
