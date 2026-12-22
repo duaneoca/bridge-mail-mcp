@@ -88,12 +88,13 @@ public struct ClientConfig: Sendable {
 
         """
 
-    /// Write the extension, `bridge-mail-mcp.mcpb`, into a new private
-    /// folder inside `temporary`, and return its path.
+    /// Write the extension, `bridge-mail-mcp.mcpb`, into a private folder
+    /// inside `temporary` (the user's own temporary folder), replacing the
+    /// one made last time, and return its path.
     public func makeExtension(in temporary: String = NSTemporaryDirectory()) throws -> String {
         let manager = FileManager.default
-        let work = (temporary as NSString).appendingPathComponent(
-            "bridge-mail-mcp-extension-" + UUID().uuidString)
+        let work = (temporary as NSString).appendingPathComponent("bridge-mail-mcp-extension")
+        try? manager.removeItem(atPath: work)
         try manager.createDirectory(
             atPath: work + "/bundle", withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700])

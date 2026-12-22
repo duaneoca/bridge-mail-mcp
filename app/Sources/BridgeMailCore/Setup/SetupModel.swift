@@ -78,6 +78,14 @@ public final class SetupModel {
             dataFolder: folder == SettingsStore.defaultFolder ? nil : folder, version: version)
     }
 
+    /// Say that Claude Desktop didn't open the extension.
+    public func extensionDidNotOpen() {
+        clientMessage = Message(
+            isProblem: true,
+            text: "Claude Desktop didn't open the extension. Open Claude Desktop, then try "
+                + "again, or use Copy Settings.")
+    }
+
     /// Make the Claude Desktop extension, off the main thread. Returns its
     /// path for the window to open with Claude Desktop, or nil after
     /// setting a message.

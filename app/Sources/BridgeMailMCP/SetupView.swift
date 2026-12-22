@@ -217,8 +217,10 @@ extension SetupView {
                 HStack {
                     Button("Add to Claude Desktop") {
                         Task {
-                            if let path = await setup.makeExtension(version: AppVersion.current) {
-                                ClaudeDesktop.open(extensionAt: path)
+                            if let path = await setup.makeExtension(version: AppVersion.current),
+                                !(await ClaudeDesktop.open(extensionAt: path))
+                            {
+                                setup.extensionDidNotOpen()
                             }
                         }
                     }
@@ -262,11 +264,17 @@ enum ClaudeDesktop {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: ClientConfig.claudeDesktop)
     }
 
-    @MainActor static func open(extensionAt path: String) {
-        guard let app = location else { return }
-        NSWorkspace.shared.open(
-            [URL(fileURLWithPath: path)], withApplicationAt: app,
-            configuration: NSWorkspace.OpenConfiguration())
+    /// Open the extension with Claude Desktop; false if it couldn't.
+    @MainActor static func open(extensionAt path: String) async -> Bool {
+        guard let app = location else { return false }
+        do {
+            _ = try await NSWorkspace.shared.open(
+                [URL(fileURLWithPath: path)], withApplicationAt: app,
+                configuration: NSWorkspace.OpenConfiguration())
+            return true
+        } catch {
+            return false
+        }
     }
 }
 

@@ -34,9 +34,12 @@ struct ClientConfigTests {
 
     @Test func theExtensionIsAZipWithTheManifestAtTheTop() throws {
         let folder = try TempFolder()
-        let path = try ClientConfig(python: Self.python, version: "0.4.0").makeExtension(
-            in: folder.path)
+        let config = ClientConfig(python: Self.python, version: "0.4.0")
+        let path = try config.makeExtension(in: folder.path)
         #expect(path.hasSuffix("/bridge-mail-mcp.mcpb"))
+        // Made again, it replaces the last one rather than piling up.
+        #expect(try config.makeExtension(in: folder.path) == path)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 1)
         let work = (path as NSString).deletingLastPathComponent
         var info = stat()
         #expect(stat(work, &info) == 0 && info.st_mode & 0o777 == 0o700)
@@ -59,10 +62,10 @@ struct ClientConfigTests {
         let server = try #require(manifest["server"] as? [String: Any])
         #expect(server["type"] as? String == "binary")
         #expect(server["entry_point"] as? String == "README.txt")
-        let config = try #require(server["mcp_config"] as? [String: Any])
-        #expect(config["command"] as? String == Self.python)
-        #expect(config["args"] as? [String] == ClientConfig.arguments)
-        #expect(config["env"] == nil)
+        let mcp = try #require(server["mcp_config"] as? [String: Any])
+        #expect(mcp["command"] as? String == Self.python)
+        #expect(mcp["args"] as? [String] == ClientConfig.arguments)
+        #expect(mcp["env"] == nil)
     }
 }
 
