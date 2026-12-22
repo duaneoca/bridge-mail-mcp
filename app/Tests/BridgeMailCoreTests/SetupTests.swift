@@ -359,6 +359,33 @@ struct SetupModelTests {
         #expect(!server.actions.contains("trust"))
     }
 
+    @Test func aMismatchIsRememberedWhenReadAgainWithoutTheFile() async throws {
+        let file = folder.path + "/cert.pem"
+        try Data("bad".utf8).write(to: URL(fileURLWithPath: file))
+        await setup.compare(exportedFile: URL(fileURLWithPath: file))
+        await setup.readCertificate()
+        #expect(setup.certificate?.exportedMatches == nil)
+        #expect(!setup.canTrust)
+    }
+
+    @Test func aPrivateKeyIsNeverSent() async throws {
+        let file = folder.path + "/key.pem"
+        try Data("-----BEGIN PRIVATE KEY-----\nAAAA\n".utf8).write(to: URL(fileURLWithPath: file))
+        await setup.compare(exportedFile: URL(fileURLWithPath: file))
+        #expect(server.calls.isEmpty)
+        #expect(setup.certificateMessage?.text.contains("private key") == true)
+    }
+
+    @Test func replacingATrustedCertificateNeedsConfirming() async {
+        server.answers["certificate"] =
+            #"{"ok": true, "fingerprint": "\#(FakeServer.fingerprint)", "trusted": false, "pinned_fingerprint": "\#(FakeServer.other)", "pin_problem": null, "exported": null}"#
+        await setup.readCertificate()
+        #expect(setup.canTrust && setup.trustReplacesPin)
+        setup.password = "typed"
+        setup.forgetPassword()
+        #expect(setup.password.isEmpty)
+    }
+
     @Test func onlyTheStartOfABigFileIsSent() async throws {
         let file = folder.path + "/big.pem"
         try Data(repeating: 0x41, count: 1 << 20).write(to: URL(fileURLWithPath: file))

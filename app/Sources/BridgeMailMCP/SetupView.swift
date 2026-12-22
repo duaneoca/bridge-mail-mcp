@@ -36,19 +36,41 @@ struct SetupView: View {
         .formStyle(.grouped)
         .disabled(setup.running != nil)
         .onAppear { setup.fill() }
+        // The typed password isn't kept around once the window is closed.
+        .onDisappear { setup.forgetPassword() }
         .onChange(of: model.settings) { setup.fill() }
         .confirmationDialog(
-            "Trust without comparing?", isPresented: $confirmingTrust, titleVisibility: .visible
+            trustQuestion, isPresented: $confirmingTrust, titleVisibility: .visible
         ) {
-            Button("Trust Without Comparing", role: .destructive) {
+            Button(
+                setup.trustReplacesPin ? "Replace" : "Trust Without Comparing", role: .destructive
+            ) {
                 Task { await setup.trust() }
             }
         } message: {
-            Text(
-                "Without the file Bridge exports, nothing shows that this certificate is Bridge's. "
-                    + "Any program on your Mac could be answering on Bridge's port. Compare the "
-                    + "exported certificate instead if you can.")
+            Text(trustWarning)
         }
+    }
+
+    private var trustQuestion: String {
+        setup.trustReplacesPin
+            ? "Replace the certificate you trusted before?" : "Trust without comparing?"
+    }
+
+    private var trustWarning: String {
+        var parts: [String] = []
+        if setup.trustReplacesPin {
+            parts.append(
+                "Bridge presents a different certificate from the one you trusted. Bridge "
+                    + "makes a new one only rarely, for example after a reinstall. Another "
+                    + "program answering on Bridge's port would look the same.")
+        }
+        if setup.trustSkipsComparison {
+            parts.append(
+                "Without the file Bridge exports, nothing shows that this certificate is "
+                    + "Bridge's. Compare the exported certificate instead if you can.")
+        }
+        return parts.joined(separator: " ")
     }
 
     // MARK: Account
@@ -117,7 +139,7 @@ struct SetupView: View {
             MessageText(message: setup.certificateMessage)
             if setup.canTrust {
                 Button("Trust") {
-                    if setup.trustSkipsComparison {
+                    if setup.trustSkipsComparison || setup.trustReplacesPin {
                         confirmingTrust = true
                     } else {
                         Task { await setup.trust() }

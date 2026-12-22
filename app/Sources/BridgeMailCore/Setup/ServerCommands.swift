@@ -30,7 +30,10 @@ public struct ServerCommands: Sendable {
     /// the Keychain; checking logs in to Bridge once.
     static let quickSeconds: TimeInterval = 45
     static let checkSeconds: TimeInterval = 120
-    static let passwordSeconds: TimeInterval = 150
+    /// More than the server's own worst case (120 seconds for `security`
+    /// and 30 to read the password back), so the app doesn't report a
+    /// failure for a password that was stored after all.
+    static let passwordSeconds: TimeInterval = 200
     /// The largest exported certificate file sent; the server refuses more.
     public static let maxExportedBytes = 64 * 1024
 
@@ -108,6 +111,8 @@ public struct ServerCommands: Sendable {
     public func storePassword(_ password: String) throws {
         var bytes = Data(password.utf8)
         bytes.append(0x0A)
+        // Best effort only: other copies of the password may stay in memory
+        // until the app reuses it. It never leaves the process except on the pipe.
         defer { bytes.resetBytes(in: 0..<bytes.count) }
         _ = try call(["store-password"], input: bytes, seconds: Self.passwordSeconds)
     }

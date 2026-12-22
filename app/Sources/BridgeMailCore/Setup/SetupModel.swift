@@ -45,6 +45,9 @@ public final class SetupModel {
     /// What the check said, when it couldn't run.
     public private(set) var checkMessage: Message?
 
+    /// Fingerprints found not to match the exported file, so a later read
+    /// without the file can't offer to trust them.
+    private var mismatched: Set<String> = []
     /// Whether the fields were changed since they were filled from the file.
     private var edited = false
     private let app: AppModel
@@ -144,6 +147,7 @@ public final class SetupModel {
     /// server accepts, and never shows the file's contents.
     public func compare(exportedFile url: URL) async {
         guard running == nil else { return }
+        running = .certificate
         // Off the main thread: a file that is slow to read can't freeze the window.
         let read = await Self.background {
             Result {
@@ -152,11 +156,22 @@ public final class SetupModel {
                 return try handle.read(upToCount: ServerCommands.maxExportedBytes + 1) ?? Data()
             }
         }
+        running = nil
         guard case .success(let data) = read else {
             certificate = nil
             certificateMessage = Message(
                 isProblem: true,
                 text: "That file can't be read. Choose the cert.pem Bridge exported.")
+            return
+        }
+        // Bridge exports its private key beside the certificate. It is never
+        // sent anywhere: refused here, before the server sees it.
+        if data.range(of: Data("PRIVATE KEY".utf8)) != nil {
+            certificate = nil
+            certificateMessage = Message(
+                isProblem: true,
+                text: "That file is Bridge's private key, not its certificate. "
+                    + "Choose cert.pem instead.")
             return
         }
         await readCertificate(exported: data)
@@ -179,6 +194,7 @@ public final class SetupModel {
         }
         switch result {
         case .success(let report):
+            if report.exportedMatches == false { mismatched.insert(report.fingerprint) }
             certificate = report
             certificateMessage = Self.describe(report)
         case .failure(let error):
@@ -218,11 +234,18 @@ public final class SetupModel {
     /// trusted, and it wasn't found to differ from the exported one.
     public var canTrust: Bool {
         guard let certificate, !certificate.trusted else { return false }
-        return certificate.exportedMatches != false
+        return certificate.exportedMatches != false && !mismatched.contains(certificate.fingerprint)
     }
 
     /// Whether trusting now skips the comparison, so the user must be warned.
     public var trustSkipsComparison: Bool { certificate?.exportedMatches == nil }
+
+    /// Whether trusting now replaces a certificate trusted earlier, which
+    /// the user must confirm even after a match.
+    public var trustReplacesPin: Bool { certificate?.pinnedFingerprint != nil }
+
+    /// Forget the typed password, as when the Settings window closes.
+    public func forgetPassword() { password = "" }
 
     /// Trust the certificate the user was shown (hard rule 8: only on the
     /// user's click). The server saves it only if Bridge still presents it.
