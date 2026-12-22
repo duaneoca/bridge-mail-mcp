@@ -69,7 +69,12 @@ public struct SettingsStore: Sendable {
                 return SettingsStore(folder: (override as NSString).expandingTildeInPath)
             }
         #endif
-        return SettingsStore(folder: UserHome.path + "/Library/Application Support/BridgeMailMCP")
+        return SettingsStore(folder: defaultFolder)
+    }
+
+    /// The data folder the server uses unless `BRIDGE_MAIL_MCP_HOME` says otherwise.
+    public static var defaultFolder: String {
+        UserHome.path + "/Library/Application Support/BridgeMailMCP"
     }
 
     /// The settings file's path.

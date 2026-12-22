@@ -10,7 +10,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Changed
 
-- Release builds are a disk image for Macs with Apple silicon, instead of a zip, and the app inside carries the server with its own copy of Python. Nothing uses that copy yet; a later step installs it, so you won't need Terminal or uv. Intel Macs aren't supported from 0.4.0.
+- Release builds are a disk image for Macs with Apple silicon, instead of a zip, and the app inside carries the server with its own copy of Python. Intel Macs aren't supported from 0.4.0.
+- When the app opens, it puts the server it carries in place in `~/Library/Application Support/BridgeMailMCP/runtime/`, checking every file first, and keeps the previous version. After an update it registers the remote server again from the new copy and restarts it, so it can't keep running the old version. Your AI app doesn't use this copy yet; a later step adds it, so you won't need Terminal or uv. See [the server the app carries](docs/app.md#the-server-the-app-carries) and the new [Server status line](docs/troubleshooting.md#the-server-couldnt-be-put-in-place).
+- The remote server runs Python with `-B`, so it writes no compiled files next to its code. Run `bridge-mail-mcp remote register` again to pick this up; nothing else changes.
 - The [update steps](docs/install.md#update) say to restart the remote server, which otherwise keeps running the old version. The [uninstall steps](docs/install.md#uninstall) say to remove remote access first.
 
 ## [0.3.1] - 2026-12-20

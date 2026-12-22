@@ -37,8 +37,9 @@ THROTTLE_SECONDS: Final = 30
 STDERR_FILE_NAME: Final = "remote-stderr.log"
 LISTEN_HOST: Final = "127.0.0.1"
 # -I: ignore PYTHON* variables and the user's site folder, and don't put the
-# working folder (`/` under launchd) first on the import path.
-SERVE_ARGUMENTS: Final = ("-I", "-m", "bridge_mail_mcp", "serve", "--http", "--service")
+# working folder (`/` under launchd) first on the import path. -B: write no
+# .pyc files, so the runtime the app installed stays as it was checked.
+SERVE_ARGUMENTS: Final = ("-I", "-B", "-m", "bridge_mail_mcp", "serve", "--http", "--service")
 # The plist is a few hundred bytes; a bigger one isn't ours.
 MAX_PLIST_BYTES: Final = 64 * 1024
 
@@ -197,7 +198,7 @@ def check_program(run: Callable[..., subprocess.CompletedProcess[bytes]] = subpr
     python = program()[0]
     try:
         result = run(
-            [python, "-I", "-c", "import bridge_mail_mcp"],
+            [python, "-I", "-B", "-c", "import bridge_mail_mcp"],
             cwd="/",
             capture_output=True,
             timeout=LAUNCHCTL_SECONDS,

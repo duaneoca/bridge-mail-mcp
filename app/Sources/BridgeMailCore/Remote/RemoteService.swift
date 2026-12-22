@@ -99,6 +99,24 @@ public struct RemoteService: Sendable {
         return info.st_mode & S_IFMT == S_IFREG && info.st_uid == uid
     }
 
+    /// Whether the plist gives the server its own data folder
+    /// (`BRIDGE_MAIL_MCP_HOME`, from `remote register` run with it set).
+    /// Read only to decide to leave such a service alone, never to run
+    /// anything from it: a plist that is too big or unreadable counts as
+    /// not setting one.
+    public var plistSetsDataFolder: Bool {
+        guard isRegistered, let handle = FileHandle(forReadingAtPath: plistPath) else {
+            return false
+        }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 64 * 1024 + 1), data.count <= 64 * 1024,
+            let document = try? PropertyListSerialization.propertyList(from: data, format: nil)
+                as? [String: Any],
+            let environment = document["EnvironmentVariables"] as? [String: Any]
+        else { return false }
+        return environment["BRIDGE_MAIL_MCP_HOME"] != nil
+    }
+
     /// The agent's state, or nil if launchd hasn't loaded it.
     public func loaded() throws -> Loaded? {
         let result = try run(["print", target])

@@ -813,7 +813,7 @@ def test_register_refuses_a_python_that_cant_import_it_in_isolation(home: Path) 
 
     with pytest.raises(service.ServiceError, match="PYTHONPATH"):
         service.register(fails)
-    assert seen == [[sys.executable, "-I", "-c", "import bridge_mail_mcp"]]
+    assert seen == [[sys.executable, "-I", "-B", "-c", "import bridge_mail_mcp"]]
     assert not service.plist_path().exists()
 
 
