@@ -95,10 +95,18 @@ public struct ClientConfig: Sendable {
         let manager = FileManager.default
         let work = (temporary as NSString).appendingPathComponent("bridge-mail-mcp-extension")
         try? manager.removeItem(atPath: work)
+        // Made afresh, never reused: creating fails if anything, even a
+        // link, is still there, so nothing is followed or packed by mistake.
         try manager.createDirectory(
-            atPath: work + "/bundle", withIntermediateDirectories: true,
+            atPath: work, withIntermediateDirectories: false,
             attributes: [.posixPermissions: 0o700])
-        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: work)
+        var info = stat()
+        guard lstat(work, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
+            info.st_uid == geteuid(), info.st_mode & 0o077 == 0
+        else { throw ClientConfigError.couldNotPack }
+        try manager.createDirectory(
+            atPath: work + "/bundle", withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
         try manifest().write(to: URL(fileURLWithPath: work + "/bundle/manifest.json"))
         try Data(Self.readme.utf8).write(
             to: URL(fileURLWithPath: work + "/bundle/" + Self.readmeName))
@@ -119,7 +127,7 @@ public enum ClientConfigError: Error, Equatable {
 
     /// What the Setup tab shows.
     public var message: String {
-        "The extension couldn't be made. Use Copy Settings instead, and paste them into "
-            + "Claude Desktop's config file."
+        "The extension couldn't be made. Use Copy Settings instead, as the troubleshooting "
+            + "guide shows for Claude Desktop."
     }
 }

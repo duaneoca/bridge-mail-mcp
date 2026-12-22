@@ -887,9 +887,14 @@ cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp client-config
 ### Add to Claude Desktop didn't add it
 
 - **Nothing opened.** Open Claude Desktop, then click **Add to Claude Desktop** again.
-- **Claude Desktop says extensions aren't allowed**, or doesn't offer to install it. Your organization may have turned extensions off. Click **Copy Settings** in Setup, then in Claude Desktop open **Settings**, then **Developer**, then **Edit Config**, and paste the `bridge-mail-mcp` entry inside `mcpServers`. Keep the other servers there. Quit Claude Desktop and open it again.
-- **The extension couldn't be made.** Use **Copy Settings** as above.
-- **Claude Desktop says the extension is unsigned.** That's expected for now. It holds only the command that starts the server the app installed.
+- **Claude Desktop says extensions aren't allowed**, or doesn't offer to install it. Your organization may have turned extensions off. Add it to Claude Desktop's config file by hand instead:
+  1. Click **Copy Settings** in Setup.
+  2. In Claude Desktop, open **Settings**, then **Developer**, then **Edit Config**. Finder shows `claude_desktop_config.json`. Make a copy of it first (select it and press Command-D), because it holds your other servers' settings.
+  3. Open the file in TextEdit. If it's empty or contains only `{}`, replace everything with what you copied.
+  4. Otherwise, find `"mcpServers": {`. Paste only the lines of the `"bridge-mail-mcp"` entry from what you copied, from `"bridge-mail-mcp": {` to its closing `}`, just after `"mcpServers": {`, and add a comma after that closing `}`. Don't change anything else.
+  5. Save, quit Claude Desktop, and open it again. If Claude Desktop says the file is invalid, put the copy back and try again.
+- **The extension couldn't be made.** Add it by hand as above.
+- **Claude Desktop says the extension is unsigned.** That's expected, but only in the dialog that opens right after you click **Add to Claude Desktop**. Never install a `bridge-mail-mcp` extension file you got anywhere else: an extension can run any program.
 
 ### The assistant sees two copies of each tool
 
