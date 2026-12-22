@@ -1,0 +1,57 @@
+name: runtime
+
+# Builds the server runtime the app carries and checks it works from a copy
+# (scripts/build-runtime.sh, scripts/test-runtime.sh). Filtered by path,
+# because this is not a required check: it runs only when something that goes
+# into the runtime changes, which keeps macOS runner time down. If it becomes
+# a required check, replace the paths filter with a changes job like the one
+# in swift.yml, because a required check that never runs blocks the PR.
+#
+# It runs on the plain macOS image, not the Xcode one the app job needs, and
+# signs ad hoc. Release signing happens only on the owner's Mac.
+on:
+  pull_request:
+    paths:
+      - scripts/build-runtime.sh
+      - scripts/test-runtime.sh
+      - scripts/release-app.sh
+      - server/pyproject.toml
+      - server/uv.lock
+      - app/project.yml
+      - .github/workflows/runtime.yml
+  push:
+    branches: [main]
+    paths:
+      - scripts/build-runtime.sh
+      - scripts/test-runtime.sh
+      - scripts/release-app.sh
+      - server/pyproject.toml
+      - server/uv.lock
+      - app/project.yml
+      - .github/workflows/runtime.yml
+  # Weekly, so a pinned download that disappears or changes is seen even when
+  # the repo is quiet.
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runtime-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  runtime:
+    # Apple silicon, like the runtime.
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the runtime
+        run: scripts/build-runtime.sh --adhoc --out "$RUNNER_TEMP/runtime"
+      - name: The runtime works from a copy, with nothing else installed
+        run: scripts/test-runtime.sh "$RUNNER_TEMP/runtime"

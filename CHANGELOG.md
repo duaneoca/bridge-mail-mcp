@@ -10,6 +10,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Changed
 
+- Release builds are a disk image for Macs with Apple silicon, instead of a zip, and the app inside carries the server with its own copy of Python. Nothing uses that copy yet; a later step installs it, so you won't need Terminal or uv. Intel Macs aren't supported from 0.4.0.
 - The [update steps](docs/install.md#update) say to restart the remote server, which otherwise keeps running the old version. The [uninstall steps](docs/install.md#uninstall) say to remove remote access first.
 
 ## [0.3.1] - 2026-12-20

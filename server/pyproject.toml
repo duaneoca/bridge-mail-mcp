@@ -81,3 +81,8 @@ dev = [
 licenses = [
     "pip-licenses>=6.0.1",
 ]
+# The build backend, locked here so scripts/build-runtime.sh can check its
+# hashes. Keep it equal to build-system.requires below.
+build = [
+    "hatchling==1.33.0",
+]

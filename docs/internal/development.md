@@ -56,9 +56,10 @@ Every PR and every push to `main` runs these. Where noted, they also run on a sc
 | `docs` | `markdown-lint`, `style`, `links`, `changelog` | Markdown lint; no em or en dashes; local links and anchors (external links weekly); `CHANGELOG.md` updated unless the PR is labeled `no-changelog` |
 | `codeql` | `analyze` | CodeQL security queries for Python and GitHub Actions |
 | `swift` | `app` | On the pinned Xcode with a pinned, checksum-verified XcodeGen: generate the project, `swift-format lint --strict`, run the tests with warnings as errors, build Release with the install guide's command, check that `app/Config/Local.xcconfig` isn't committed, and check the built app has the hardened runtime, no entitlements, and launches and stays running |
+| `runtime` | `runtime` | Builds the server runtime the app carries, signed ad hoc, and checks it with `scripts/test-runtime.sh`. Runs only when something that goes into the runtime changes, and weekly. See [the server runtime](#the-server-runtime) |
 | `secrets` | `gitleaks` | Secret scan of the commits in each PR or push; the full history weekly and on manual runs. Accepted false positives: an inline `gitleaks:allow` comment, or a fingerprint with a reason in `.gitleaksignore` for findings already in history |
 
-These workflows are not filtered by path, because they are required checks on `main` and a required check that doesn't run blocks the PR. The `swift` workflow's `app` job skips itself instead when no changed file can affect it, and GitHub counts a skipped job as passing. Its `changes` job lists the changed files and skips `app` only when every one is on a known list: docs other than `docs/install.md`, the top-level notes, the other workflows, and server files other than those the settings cross-check imports. Anything not on the list runs `app`, including a new folder, a name in another case such as `App/`, and the old path of a moved file. `app` also runs on manual runs and new branches, and when the `changes` job fails or gives no answer. macOS runners with Xcode are slow to get and often fail to start, so this keeps server and docs PRs from waiting on them. When the app job starts to read a file on that list, take it off the list. Actions are pinned by commit SHA; Dependabot proposes updates weekly. The CodeQL steps must all be on one version, so `.github/dependabot.yml` groups their updates into one PR.
+These workflows, except `runtime`, are not filtered by path, because they are required checks on `main` and a required check that doesn't run blocks the PR. The `swift` workflow's `app` job skips itself instead when no changed file can affect it, and GitHub counts a skipped job as passing. Its `changes` job lists the changed files and skips `app` only when every one is on a known list: docs other than `docs/install.md`, the top-level notes, the other workflows, the release and runtime scripts, and server files other than those the settings cross-check imports. Anything not on the list runs `app`, including a new folder, a name in another case such as `App/`, and the old path of a moved file. `app` also runs on manual runs and new branches, and when the `changes` job fails or gives no answer. macOS runners with Xcode are slow to get and often fail to start, so this keeps server and docs PRs from waiting on them. When the app job starts to read a file on that list, take it off the list. The `runtime` workflow is not a required check, so it is filtered by path; if it becomes one, give it a `changes` job like `swift`'s. Actions are pinned by commit SHA; Dependabot proposes updates weekly. The CodeQL steps must all be on one version, so `.github/dependabot.yml` groups their updates into one PR.
 
 The `integration` and `coverage` jobs were added in M1 step 6, and the `swift` workflow's `app` job in M2 step 2. The owner adds them to the required checks on `main`.
 
@@ -195,6 +196,40 @@ The `swift` workflow pins both. To move to a newer Xcode, check that the runner 
 ```bash
 gh release view 2.49.0 -R yonaskolb/XcodeGen --json assets --jq '.assets[] | [.name, .digest] | @tsv'
 ```
+
+## The server runtime
+
+From 0.4.0 the app carries the server: Python, the server's packages, and the server, in one folder the app copies to `~/Library/Application Support/BridgeMailMCP/runtime/versions/<version>-<build>/` (decision 0023). Two scripts build and check it, on a Mac with Apple silicon.
+
+```bash
+out="$(mktemp -d)/runtime" && scripts/build-runtime.sh --adhoc --out "$out" && scripts/test-runtime.sh "$out"
+```
+
+`build-runtime.sh`:
+
+- Downloads uv at the version pinned in the script, checked against its SHA-256, and runs it with an empty environment, so your uv, its settings, and any mirror or index setting can't change what it downloads.
+- Installs the exact Python version pinned in the script; uv checks it against its own checksums.
+- Installs the packages in `server/uv.lock` with their hashes required, as ready-made wheels only.
+- Builds the server from source, with its build backend (`hatchling`, in the `build` group of `uv.lock`) also hash-checked.
+- Leaves out what the server doesn't use, such as pip, Tcl/Tk, headers, and the packages' command scripts.
+- Compiles every Python file, so the server never writes into its own folder.
+- Fails if any file names the build folder, the source checkout, or (for a release) your home folder; if any file is writable by others, setuid, or setgid; if a link points outside the runtime; if a `.pth`, `sitecustomize.py`, or `pyvenv.cfg` file would run code when Python starts; or if any program file isn't arm64 only or needs a macOS newer than 15.
+- Signs every program file, libraries first, and checks each signature. For a release, it checks each one has the team, the hardened runtime, and a timestamp, because the files come from uv already signed ad hoc and a failed signing would leave a signature that still verifies. Then it checks the server starts from a copy.
+- Writes `runtime.json`, with the server's version, the build number from `app/project.yml`, the Python and uv versions, and the SHA-256 of every file.
+
+`--sign` signs with a certificate, the hardened runtime, and a secure timestamp; the release script uses it. `--adhoc` signs without the hardened runtime, because the hardened runtime only loads a library signed by the same team, and an ad-hoc signature has no team: Python wouldn't load its own library.
+
+`test-runtime.sh` copies the runtime into a fresh home's `versions` folder behind a `current` link, the way the app will, and runs it with an empty environment. It checks the files against `runtime.json`, the program files' architecture and signatures, the server's version, an MCP handshake and tool list, an app command's JSON answer, and that running the server changed nothing in the runtime.
+
+### Updating uv or Python in the runtime
+
+Dependabot doesn't update these pins. To move to a newer uv, change `UV_VERSION` and `UV_SHA256` in `scripts/build-runtime.sh`, taking the checksum from GitHub's own record of the release:
+
+```bash
+gh release view 0.14.0 -R astral-sh/uv --json assets --jq '.assets[] | select(.name == "uv-aarch64-apple-darwin.tar.gz") | .digest'
+```
+
+To move to a newer Python 3.13, change `PYTHON_VERSION`; the pinned uv must know that version. Run both scripts afterwards. A security fix in Python or a package reaches users only in a new release of the app.
 
 ## Releasing
 

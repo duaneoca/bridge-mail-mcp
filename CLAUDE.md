@@ -81,6 +81,9 @@ cd server && uv sync && uv run ruff check . && uv run mypy && uv run pytest --co
 docker compose -f server/tests/docker-compose.yml up -d
 (cd server && uv run pytest -m integration)
 
+# Server runtime the app carries, on Apple silicon (from the repo root)
+out="$(mktemp -d)/runtime" && scripts/build-runtime.sh --adhoc --out "$out" && scripts/test-runtime.sh "$out"
+
 # Swift app (from the repo root)
 cd app && xcodegen generate && xcodebuild -scheme BridgeMailMCP -destination 'platform=macOS' test && xcrun swift-format lint --strict --recursive Sources Tests
 ```

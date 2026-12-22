@@ -421,7 +421,7 @@ These describe the app as released. M4 changes four of them. The app also writes
 ## 9. Packaging and distribution
 
 - From M4, the app carries Python, the packages, and the server, all signed, and copies them into `runtime/versions/<version>-<build>/` when it opens. `runtime/current` points at the version in use (`decisions/0023-app-carries-the-server.md`). The user installs nothing else, and putting the server in place needs no internet connection.
-- The release script builds that folder with a pinned `uv`, an exact Python version, and the hashes in `uv.lock`.
+- `scripts/build-runtime.sh` builds that folder with a pinned `uv`, an exact Python version, and the hashes in `uv.lock`, and the release script puts it in the app at `Contents/Resources/runtime`. `scripts/test-runtime.sh` checks it works from a copy.
 - The MCP client entry and the launchd agent both run `runtime/current/bin/python3 -I -m bridge_mail_mcp`.
 - From 0.2.0, the app is attached to each GitHub release as a zip, signed with Developer ID and notarized, built by `scripts/release-app.sh` on the owner's Mac (`decisions/0015-signed-app-from-0-2-0.md`). No signing key or Apple credential is stored in CI.
 - From M4: a signed, notarized disk image instead of the zip, for Apple silicon only, built by the same script (`decisions/0028-disk-image-apple-silicon.md`). From M5, CI builds it too. Homebrew cask after the first stable release.
