@@ -91,6 +91,7 @@ struct StatusView: View {
         case .certificate: return "Certificate"
         case .refusals: return "Activity"
         case .remote: return "Remote"
+        case .server: return "Server"
         }
     }
 }

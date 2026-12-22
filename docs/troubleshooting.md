@@ -907,6 +907,23 @@ To delete an older draft, open Proton Mail, go to **Drafts**, select the draft w
 
 These are the messages the [menu bar app](app.md) shows, from release 0.2.0. When the app shows a message that the server or a command also gives, such as "Can't reach Proton Mail Bridge", the fix is in the section for that message above.
 
+### The server couldn't be put in place
+
+The app couldn't copy the server it carries into `~/Library/Application Support/BridgeMailMCP/runtime/`. The line's details say why. Nothing changed: the server already in place, if any, stays in use. Fix what the details name, then quit the app and open it again.
+
+- **runtime.json can't be used**, or **The copied server didn't match what the app carries**: the app is damaged. Download it again and replace it.
+- **Copying the server out of the app failed**: check that your Mac has at least 200 MB free.
+- **isn't a folder or link this app made**: something else is at that path. Move it to the Desktop, then open the app again.
+- **The copied server didn't start**: download the app again. If it still fails, [open an issue](https://github.com/duaneoca/bridge-mail-mcp/issues) with the details.
+
+### The remote server still runs the earlier version
+
+The app put a new version of the server in place, but couldn't register the [remote server](remote.md) again from it or restart it, so the remote server may still run the earlier version. The line's details say why. Quit the app and open it again to try again; the app keeps trying each time it opens until it works.
+
+### The remote server wasn't switched to the new version
+
+The remote server uses a data folder other than the standard one, set with `BRIDGE_MAIL_MCP_HOME` when it was registered. The app only manages the standard folder, so it left the remote server alone. Register it again from the command line with the same `BRIDGE_MAIL_MCP_HOME`, as in [remote access](remote.md).
+
 ### No AI app is running bridge-mail-mcp
 
 The app found no running server. Your AI app starts bridge-mail-mcp when it opens and stops it when it quits, so this is normal while the AI app is closed.

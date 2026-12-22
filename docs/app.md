@@ -33,6 +33,7 @@ Each line has a colored dot: green when it's fine, yellow for something to know,
 - **Bridge.** Whether Proton Mail Bridge answers on the port in your settings. The server checks this every 10 seconds without logging in.
 - **Certificate.** Whether Bridge's certificate matched the one you trusted during setup, the last time the server connected. The server checks it a few seconds after it starts, and again when Bridge opens, when you resume the server, or after you trust a new certificate with `setup --repin`, without logging in. Until then this says **Not checked yet**: for example while Bridge is closed or the server is paused. The app never connects to Bridge itself. If the trusted certificate is missing or can't be used, it shows the problem straight away, without waiting for a tool. While Bridge can't be reached, an earlier match says **Not checked since Bridge became unreachable**, because it says nothing about whatever answers now.
 - **Remote.** Shown only once you've started setting up [remote access](remote.md). **Off** (grey) while it's switched off. **On, and the remote server is running** (green) while the remote server is running. **The remote server is starting** (yellow) for a few seconds after you switch it on. **Remote access is on, but the remote server isn't running** (red) otherwise; see [troubleshooting](troubleshooting.md#remote-access-is-on-but-the-remote-server-isnt-running). **Remote access is off, but a remote server is still running** (yellow) means remote calls are refused but something is still listening; see [troubleshooting](troubleshooting.md#remote-access-is-off-but-a-remote-server-is-still-running). If the activity log can't be read, the line says the app can't tell whether the remote server is running.
+- **Server.** Shown only while the app is putting the server in place, or if that went wrong. See [the server the app carries](#the-server-the-app-carries).
 - **Activity.** Shown only when there's something to know: a call was refused in the last 5 minutes, or the activity list may be missing the newest calls.
 
 The Bridge and certificate lines show the time the server found that result.
@@ -103,6 +104,18 @@ Shows the Bridge username, host, port, and connection security from your setting
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
 ```
 
+## The server the app carries
+
+Release builds of the app from 0.4.0 carry the server, with its own copy of Python. When the app opens, it copies the server to `~/Library/Application Support/BridgeMailMCP/runtime/` if that copy is missing or older. It checks every copied file against the list of files the app carries and makes sure the server starts before it uses the copy. If anything goes wrong, the copy is removed, the server already in place stays in use, and the Status window shows **The server couldn't be put in place**.
+
+Each version gets its own folder in `runtime/versions/`, and `runtime/current` points at the one in use. The previous version stays, and older ones are removed once no running server uses them. An app older than the server in place leaves it alone.
+
+After an update, if you registered the [remote server](remote.md), the app registers it again from the new copy and restarts it if it was running, so it doesn't keep running the old version. It leaves a remote server that uses another data folder alone.
+
+Until a later version of the app adds the server to your AI app, your AI app keeps running the server you installed with uv.
+
+App builds made from source carry no server, so they skip this.
+
 ## What the app doesn't do
 
 - It doesn't connect to Bridge or read your mail. Only the server does.
@@ -110,7 +123,7 @@ cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
 - It doesn't change your AI app's settings.
 - It doesn't start or stop the server your AI app uses. Your AI app does that. The Remote access switch starts and stops only the remote server.
 
-Its only changes to anything on your Mac are saving `settings.json` when you change a setting, and asking macOS (`/bin/launchctl`) to start or stop the remote server registered by `bridge-mail-mcp remote register` when you use the Remote access switch.
+Its only changes to anything on your Mac are saving `settings.json` when you change a setting, putting the server it carries in `runtime/` (see above), and asking macOS (`/bin/launchctl`) to start or stop the remote server registered by `bridge-mail-mcp remote register` when you use the Remote access switch. After an update it runs that `remote register` itself, from the new copy.
 
 ## Quit or remove the app
 

@@ -7,7 +7,7 @@ struct BridgeMailMCPApp: App {
     @State private var model: AppModel
 
     init() {
-        let model = AppModel()
+        let model = AppModel.standard()
         _model = State(initialValue: model)
         // Started here, not from a view, so it runs whether or not any view appears.
         model.start()

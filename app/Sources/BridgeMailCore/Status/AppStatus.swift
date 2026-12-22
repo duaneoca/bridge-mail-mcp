@@ -20,7 +20,7 @@ public enum StatusLevel: Int, Sendable, Comparable {
 public struct StatusLine: Sendable, Equatable {
     /// Which part of the setup a line is about.
     public enum Kind: Sendable, Equatable {
-        case aiApp, settings, bridge, certificate, refusals, remote
+        case aiApp, settings, bridge, certificate, refusals, remote, server
     }
 
     /// What the line is about.
@@ -92,11 +92,14 @@ public enum StatusModel {
     /// The status for what was read, at `now`. `remoteStartedAt` and
     /// `remoteStoppedAt` are when the app last switched remote access on and off.
     /// `remoteOtherFolder` is whether the remote server reads other settings.
+    /// `runtime` is what putting the server in place left to say, if anything.
     public static func evaluate(
         feed: ActivityFeed, settings: LoadedSettings, now: Date, remoteStartedAt: Date? = nil,
-        remoteStoppedAt: Date? = nil, remoteOtherFolder: Bool = false
+        remoteStoppedAt: Date? = nil, remoteOtherFolder: Bool = false,
+        runtime: RuntimeStatus? = nil
     ) -> AppStatus {
         var lines: [StatusLine] = []
+        if let runtime { lines.append(runtime.line) }
         let fresh = feed.heartbeats.filter { beat in
             guard let seen = beat.lastSeen else { return false }
             // A row from the future by more than a few seconds isn't trusted either.

@@ -49,22 +49,40 @@ public final class AppModel {
     private let reader: ActivityReader
     private let store: SettingsStore
     private let service: RemoteService
+    private let installer: RuntimeInstaller?
+    /// The data folder `remote register` uses when run with no environment.
+    private let defaultFolder: String
     private let clock: @Sendable () -> Date
+    /// What putting the server in place has to say, or nil.
+    public private(set) var runtime: RuntimeStatus?
+    private var installStarted = false
 
     /// The command that pauses bridge-mail-mcp from Terminal, which works even
     /// when the app can't save.
     public static let pauseCommand = "cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp pause"
 
-    /// A model for the given files and remote service. `clock` is replaceable for tests.
+    /// A model for the given files and remote service. `installer` puts the
+    /// server the app carries in place at `start`; nil, as in tests, leaves
+    /// it alone. `defaultFolder` and `clock` are replaceable for tests.
     public init(
         reader: ActivityReader = .standard(), store: SettingsStore = .standard(),
-        service: RemoteService = .standard(),
+        service: RemoteService = .standard(), installer: RuntimeInstaller? = nil,
+        defaultFolder: String = SettingsStore.defaultFolder,
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
+        self.defaultFolder = defaultFolder
         self.reader = reader
         self.store = store
         self.service = service
+        self.installer = installer
         self.clock = clock
+    }
+
+    /// The model the app uses: the standard files, and the installer for
+    /// the same data folder.
+    public static func standard() -> AppModel {
+        let store = SettingsStore.standard()
+        return AppModel(store: store, installer: .standard(dataFolder: store.folder))
     }
 
     /// Read both files once and update everything shown.
@@ -94,7 +112,8 @@ public final class AppModel {
         remoteServerRunning = !justStopped && !RemoteStatus.freshServers(feed, now: now).isEmpty
         status = StatusModel.evaluate(
             feed: feed, settings: loaded, now: clock(), remoteStartedAt: remoteStartedAt,
-            remoteStoppedAt: remoteStoppedAt, remoteOtherFolder: remoteOtherFolder != nil)
+            remoteStoppedAt: remoteStoppedAt, remoteOtherFolder: remoteOtherFolder != nil,
+            runtime: runtime)
         hasRead = true
     }
 
@@ -122,13 +141,66 @@ public final class AppModel {
         remoteOtherFolder = theirs.flatMap { $0 == ours ? nil : $0 }
     }
 
-    /// Start refreshing every second, once. Further calls do nothing.
+    /// Put the server the app carries in place, once, then switch the remote
+    /// server to it if an update is waiting (decisions/0023).
+    ///
+    /// Versions that running servers report are kept, so a running server's
+    /// files stay. Root's files would be root's, so as root nothing happens.
+    public func installRuntime() async {
+        guard let installer, !installStarted, geteuid() != 0 else { return }
+        installStarted = true
+        let now = clock()
+        let keep = Set(
+            feed.heartbeats.filter { beat in
+                beat.lastSeen.map { abs($0.timeIntervalSince(now)) <= StatusModel.freshSeconds }
+                    ?? false
+            }.map(\.version))
+        runtime = .installing
+        let installed = await Self.offPool { Result { try installer.install(keep: keep) } }
+        switch installed {
+        case .failure(let error):
+            runtime = .failed((error as? RuntimeInstallError)?.message ?? "\(error)")
+            await refresh()
+            return
+        case .success:
+            runtime = nil
+        }
+        // `remote register` runs with no environment, so it registers the
+        // default data folder: only the app using that folder may run it.
+        guard store.folder == defaultFolder else {
+            await refresh()
+            return
+        }
+        let service = service
+        let remote = await Self.offPool { Result { try installer.refreshRemote(service: service) } }
+        switch remote {
+        case .failure(let error):
+            runtime = .remoteFailed((error as? RuntimeInstallError)?.message ?? "\(error)")
+        case .success(.otherFolder):
+            runtime = .remoteOtherFolder
+        case .success(.refreshed(restarted: true)):
+            // Like the switch: a few seconds of "starting", not "not running".
+            remoteStartedAt = clock()
+        case .success:
+            break
+        }
+        await refresh()
+    }
+
+    /// Start refreshing every second, once, and put the server in place.
+    /// Further calls do nothing.
     public func start() {
         guard loop == nil else { return }
         loop = Task { [weak self] in
+            var first = true
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.refresh()
+                if first {
+                    first = false
+                    // After the first read, so running servers' versions are known.
+                    Task { [weak self] in await self?.installRuntime() }
+                }
                 // On its own, so a hung launchctl can't hold up the status.
                 Task { [weak self] in await self?.checkRemoteFolder() }
                 try? await Task.sleep(for: .seconds(1))
