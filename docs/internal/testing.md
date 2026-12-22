@@ -108,7 +108,7 @@ The `runtime` workflow builds the runtime the app carries with `scripts/build-ru
 - Weekly scheduled runs of the audit and a full-history secret scan, so new advisories and newer secret rules are caught while the repo is quiet
 - gitleaks secret scan, in CI and as a pre-commit hook
 - CodeQL
-- Dependabot for Python packages and GitHub Actions. Actions are pinned by commit SHA.
+- Dependabot for Python packages and GitHub Actions, monthly, one grouped PR each. Actions are pinned by commit SHA.
 
 ### Docs checks
 
