@@ -402,7 +402,7 @@ def test_save_writes_private_valid_file(tmp_path: Path) -> None:
 def test_save_refuses_invalid_settings_and_leaves_file_alone(tmp_path: Path) -> None:
     path = write_json(tmp_path / "settings.json", full_document())
     before = path.read_bytes()
-    bad = replace(DEFAULT_SETTINGS, account=Account(**dict(ACCOUNT, imap_host="10.0.0.1")))
+    bad = replace(DEFAULT_SETTINGS, account=replace(Account(**ACCOUNT), imap_host="10.0.0.1"))
     with pytest.raises(SettingsError, match="would be invalid"):
         save(path, bad)
     assert path.read_bytes() == before
