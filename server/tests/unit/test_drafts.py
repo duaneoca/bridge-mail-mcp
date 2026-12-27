@@ -1,5 +1,6 @@
 import email
 import email.policy
+from dataclasses import replace
 from datetime import datetime
 from email.message import EmailMessage
 from email.utils import parsedate_to_datetime
@@ -275,7 +276,7 @@ def test_long_message_ids_are_written_as_they_are() -> None:
     """Checked in the raw bytes: a re-parse would hide an encoded word."""
     long_id = "<SN6PR11MB2814E8A9F3B1C9E8F0E3A1B2C3D4E5@SN6PR11MB2814.namprd11.prod.example.test>"
     source = original()
-    headers = Headers(**{**source.headers.__dict__, "message_id": long_id, "references": []})
+    headers = replace(source.headers, message_id=long_id, references=[])
     draft = new_draft(reply=drafts.Original(headers, source.body, has_attachments=False))
     assert f"\r\nIn-Reply-To: {long_id}\r\n".encode() in draft.data
     assert b"=?" not in draft.data.split(b"\r\n\r\n", 1)[0]
@@ -283,10 +284,10 @@ def test_long_message_ids_are_written_as_they_are() -> None:
 
 def test_references_fall_back_to_in_reply_to() -> None:
     source = original()
-    headers = Headers(**{**source.headers.__dict__, "references": []})
+    headers = replace(source.headers, references=[])
     message = parsed(new_draft(reply=drafts.Original(headers, "", has_attachments=False)))
     assert message["References"].split() == ["<earlier@example.test>", "<lunch@example.test>"]
-    headers = Headers(**{**headers.__dict__, "in_reply_to": None})
+    headers = replace(headers, in_reply_to=None)
     message = parsed(new_draft(reply=drafts.Original(headers, "", has_attachments=False)))
     assert message["References"] == "<lunch@example.test>"
 
