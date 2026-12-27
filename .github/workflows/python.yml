@@ -120,7 +120,9 @@ jobs:
           name: coverage-unit
           path: server/.coverage
           include-hidden-files: true
-          retention-days: 3
+          # Long enough for a rerun days later, when a macOS runner was slow to
+          # come: coverage combines this with the other job's file.
+          retention-days: 14
 
   integration:
     # GreenMail runs in a service container, which needs Linux. The IMAP code
@@ -161,7 +163,9 @@ jobs:
           name: coverage-integration
           path: server/.coverage
           include-hidden-files: true
-          retention-days: 3
+          # Long enough for a rerun days later, when a macOS runner was slow to
+          # come: coverage combines this with the other job's file.
+          retention-days: 14
 
   coverage:
     needs: [test, integration]
