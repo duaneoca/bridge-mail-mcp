@@ -343,20 +343,29 @@ async def test_metadata_answers_only_get(live: Running) -> None:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    "authorization",
-    [None, "Bearer", "Basic dXNlcjpwYXNz", "bearer not.a.token", "Bearer x.y.z"],
+    ("authorization", "token_sent"),
+    [
+        (None, False),
+        ("Bearer", False),
+        ("Basic dXNlcjpwYXNz", False),
+        ("bearer not.a.token", True),
+        ("Bearer x.y.z", True),
+    ],
 )
 async def test_requests_without_a_valid_token_get_401(
-    live: Running, authorization: str | None
+    live: Running, authorization: str | None, token_sent: bool
 ) -> None:
     headers = {} if authorization is None else {"Authorization": authorization}
     async with live.client(**headers) as http:
         response = await http.post(live.url, json={"jsonrpc": "2.0", "id": 1, "method": "ping"})
     assert response.status_code == 401
-    assert response.headers["www-authenticate"].startswith('Bearer error="invalid_token"')
+    challenge = response.headers["www-authenticate"]
+    assert challenge.startswith("Bearer ")
+    # RFC 6750 section 3.1: the challenge names an error only when a token was sent.
+    assert ('error="invalid_token"' in challenge) is token_sent
     assert (
         'resource_metadata="https://mail.example.com/.well-known/oauth-protected-resource/mcp"'
-        in response.headers["www-authenticate"]
+        in challenge
     )
     assert live.spy.calls == []
     assert live.rows() == []
