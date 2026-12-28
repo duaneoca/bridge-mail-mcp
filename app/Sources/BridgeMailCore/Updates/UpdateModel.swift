@@ -69,12 +69,14 @@ public final class UpdateModel {
     }
 
     /// Check if the daily check is on and due. A failure changes nothing and
-    /// is tried again at the next wake.
+    /// is tried again an hour later.
     func checkIfDue() async {
         let last = defaults.object(forKey: UpdateSchedule.Key.lastChecked) as? Date
-        guard UpdateSchedule.isDue(enabled: isDailyCheckOn, lastChecked: last, now: clock()) else {
-            return
-        }
+        let attempt = defaults.object(forKey: UpdateSchedule.Key.lastAttempt) as? Date
+        guard
+            UpdateSchedule.isDue(
+                enabled: isDailyCheckOn, lastChecked: last, lastAttempt: attempt, now: clock())
+        else { return }
         _ = await check()
     }
 
@@ -109,6 +111,7 @@ public final class UpdateModel {
         guard !isChecking else { return nil }
         isChecking = true
         defer { isChecking = false }
+        defaults.set(clock(), forKey: UpdateSchedule.Key.lastAttempt)
         let fetch = fetch
         let result = await Task.detached { () -> Result<ReleaseVersion, UpdateCheckError> in
             do {

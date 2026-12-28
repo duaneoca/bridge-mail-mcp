@@ -100,6 +100,21 @@ struct UpdateScheduleTests {
         #expect(UpdateSchedule.isDue(enabled: true, lastChecked: Self.now + 3_600, now: Self.now))
     }
 
+    @Test func aCheckWithNoAnswerIsTriedAgainAnHourLater() {
+        let day = UpdateSchedule.interval
+        let hour = UpdateSchedule.retryInterval
+        let old = Self.now - day * 2
+        #expect(
+            !UpdateSchedule.isDue(
+                enabled: true, lastChecked: old, lastAttempt: Self.now - hour + 60, now: Self.now))
+        #expect(
+            UpdateSchedule.isDue(
+                enabled: true, lastChecked: old, lastAttempt: Self.now - hour, now: Self.now))
+        #expect(
+            UpdateSchedule.isDue(
+                enabled: true, lastChecked: old, lastAttempt: Self.now + hour, now: Self.now))
+    }
+
     @Test func switchedOffItIsNeverDue() {
         #expect(!UpdateSchedule.isDue(enabled: false, lastChecked: nil, now: Self.now))
     }
@@ -206,6 +221,14 @@ struct UpdateModelTests {
         #expect(offCalls.count == 0)
         #expect(off.object(forKey: UpdateSchedule.Key.enabled) as? Bool == false)
         #expect(Self.model(defaults: off).isDailyCheckOn == false)
+    }
+
+    @Test func aFailedDailyCheckWaitsBeforeTryingAgain() async {
+        let calls = Calls()
+        let model = Self.model(answer: .failure(.unreachable), calls: calls)
+        await model.checkIfDue()
+        await model.checkIfDue()
+        #expect(calls.count == 1)
     }
 
     @Test func theDailyCheckIsOnUntilSwitchedOff() {

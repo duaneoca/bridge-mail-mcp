@@ -92,7 +92,8 @@ struct StatusView: View {
             Alerts.confirm(
                 "Restart Claude Desktop?",
                 "Claude Desktop quits and opens again, so it starts the bridge-mail-mcp this Mac has now. "
-                    + "Anything it's in the middle of stops, including conversations and coding sessions.",
+                    + "Anything it's in the middle of stops, including conversations and coding sessions. "
+                    + "If another AI app is the one running the older version, quit and reopen that one instead.",
                 action: "Restart")
         else { return }
         Task { @MainActor in

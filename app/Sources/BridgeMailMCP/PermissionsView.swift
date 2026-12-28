@@ -274,7 +274,7 @@ private struct OpenAtLoginSection: View {
             @Bindable var updates = updates
             Toggle("Check for updates once a day", isOn: $updates.isDailyCheckOn)
             Text(
-                "Asks GitHub for the latest release and shows a newer one in the menu. It sends nothing about you or your mail. You can also choose Check for Updates in the menu at any time."
+                "Asks GitHub for the latest release and shows a newer one in the menu. It sends nothing about you or your mail; GitHub sees your internet address, as for any web page. You can also choose Check for Updates in the menu at any time."
             )
             .font(.caption).foregroundStyle(.secondary)
         }

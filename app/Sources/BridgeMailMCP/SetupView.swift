@@ -275,6 +275,8 @@ enum ClaudeDesktop {
     @MainActor static func restart() async -> String? {
         let running = NSRunningApplication.runningApplications(
             withBundleIdentifier: ClientConfig.claudeDesktop)
+        // Reopen the copy that was running, not whichever one macOS finds.
+        let runningCopy = running.lazy.compactMap(\.bundleURL).first
         for app in running { app.terminate() }
         for _ in 0..<60 where !running.allSatisfy(\.isTerminated) {
             try? await Task.sleep(for: .milliseconds(500))
@@ -283,7 +285,7 @@ enum ClaudeDesktop {
             return "Claude Desktop didn't quit\n"
                 + "It may be asking you something. Answer it or quit Claude Desktop yourself, then open it again."
         }
-        guard let app = location else {
+        guard let app = runningCopy ?? location else {
             return "Claude Desktop quit, but couldn't be opened again\nOpen it from Applications."
         }
         do {

@@ -18,4 +18,5 @@ The app also warns when a running server is older than the installed one, and of
 
 - The app itself makes a network connection off the Mac, which it never did before. It sends no account, address, or identifier. GitHub sees the Mac's internet address, as for any web request.
 - The reply is untrusted. The app reads only the version number, refuses anything that isn't one, limits the size, and builds the download link itself.
-- A failed check changes nothing and doesn't change the icon's color.
+- A failed check changes nothing and doesn't change the icon's color. The daily check tries again an hour later, not sooner.
+- The request refuses redirects and sends a fixed `Accept-Language`, so it reaches only `api.github.com` and carries nothing about the user beyond the internet address.

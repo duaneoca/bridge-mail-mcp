@@ -103,6 +103,7 @@ public enum UpdateCheck {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout
+        configuration.httpAdditionalHeaders = ["Accept-Language": "en"]
         let session = URLSession(configuration: configuration)
         defer { session.finishTasksAndInvalidate() }
 
@@ -111,11 +112,13 @@ public enum UpdateCheck {
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         // GitHub refuses requests without one. It names the program only.
         request.setValue(AppInfo.displayName, forHTTPHeaderField: "User-Agent")
+        // A fixed language, so the request doesn't carry the user's.
+        request.setValue("en", forHTTPHeaderField: "Accept-Language")
 
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
         do {
-            (bytes, response) = try await session.bytes(for: request)
+            (bytes, response) = try await session.bytes(for: request, delegate: NoRedirects())
         } catch {
             throw UpdateCheckError.unreachable
         }
@@ -140,6 +143,17 @@ public enum UpdateCheck {
     }
 }
 
+/// Refuses every redirect, so the request goes nowhere but `latestURL`.
+/// A redirect then ends the check as unreachable.
+final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest
+    ) async -> URLRequest? {
+        nil
+    }
+}
+
 /// When the daily check is due, kept in the app's preferences.
 public struct UpdateSchedule: Sendable {
     /// Preference keys.
@@ -148,6 +162,8 @@ public struct UpdateSchedule: Sendable {
         public static let enabled = "updateCheckEnabled"
         /// When the last check got an answer.
         public static let lastChecked = "updateLastChecked"
+        /// When the last check started, whether or not it got an answer.
+        public static let lastAttempt = "updateLastAttempt"
         /// The latest version GitHub named then.
         public static let latest = "updateLatestVersion"
     }
@@ -155,11 +171,23 @@ public struct UpdateSchedule: Sendable {
     /// How often the check runs.
     public static let interval: TimeInterval = 24 * 60 * 60
 
+    /// How long after a check that got no answer the next one may run.
+    public static let retryInterval: TimeInterval = 60 * 60
+
     /// Whether a daily check should run at `now`, after one at `lastChecked`.
     /// A time in the future, such as after the clock was set back, counts
     /// as due, so it can't stop the checks.
-    public static func isDue(enabled: Bool, lastChecked: Date?, now: Date) -> Bool {
+    /// A check that got no answer, at `lastAttempt`, is tried again only
+    /// after `retryInterval`.
+    public static func isDue(
+        enabled: Bool, lastChecked: Date?, lastAttempt: Date? = nil, now: Date
+    ) -> Bool {
         guard enabled else { return false }
+        if let lastAttempt, lastAttempt <= now,
+            now.timeIntervalSince(lastAttempt) < retryInterval
+        {
+            return false
+        }
         guard let lastChecked, lastChecked <= now else { return true }
         return now.timeIntervalSince(lastChecked) >= interval
     }
