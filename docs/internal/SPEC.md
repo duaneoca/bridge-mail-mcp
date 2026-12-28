@@ -480,6 +480,7 @@ CI cannot run Bridge. The docs state what CI covers and what the manual checklis
 | Updates | A daily check that can be switched off; the user downloads the new app | `decisions/0027-update-checks.md` |
 | Release format from 0.4.0 | Disk image, Apple silicon only | `decisions/0028-disk-image-apple-silicon.md` |
 | Private folders | The user chooses which folders are readable; settings format 3 | `decisions/0029-private-folders.md` |
+| Checks that need a Mac | `scripts/check-mac.sh` on the owner's Mac posts the required `mac (local)` check; GitHub's macOS jobs run only by hand | `decisions/0031-mac-checks-run-locally.md` |
 
 ### Open
 

@@ -48,20 +48,52 @@ BRIDGE_MAIL_MCP_HOME=/tmp/bmm-dev uv run bridge-mail-mcp check
 
 ## Continuous integration
 
-Every PR and every push to `main` runs these. Where noted, they also run on a schedule.
+Every PR and every push to `main` runs the Linux jobs below. The macOS jobs run only when started by hand, because GitHub's macOS runners are often unavailable. Instead, the checks that need a Mac run on the owner's Mac and post the required `mac (local)` check; see [the Mac checks](#the-mac-checks) (decision 0031).
 
 | Workflow | Jobs | What it checks |
 |---|---|---|
-| `python` | `lint`, `test`, `integration`, `coverage`, `audit` | ruff, ruff format, mypy strict; unit tests on macOS with the 100% gate on the permission code; integration tests against GreenMail in a Linux service container; the 90% overall gate on both runs combined; known vulnerabilities and an allowlist of licenses for runtime dependencies (macOS resolution). Also runs weekly |
+| `python` | `lint`, `integration`, `audit` on every PR; `test` and `coverage` by hand | ruff, ruff format, mypy strict; integration tests against GreenMail in a Linux service container; known vulnerabilities and an allowlist of licenses for runtime dependencies. By hand, on macOS: unit tests with the 100% gate on the permission code, and the 90% overall gate on both runs combined. Also runs weekly |
 | `docs` | `markdown-lint`, `style`, `links`, `changelog` | Markdown lint; no em or en dashes; local links and anchors (external links weekly); `CHANGELOG.md` updated unless the PR is labeled `no-changelog` |
 | `codeql` | `analyze` | CodeQL security queries for Python and GitHub Actions |
-| `swift` | `app` | On the pinned Xcode with a pinned, checksum-verified XcodeGen: generate the project, `swift-format lint --strict`, run the tests with warnings as errors, build Release with the install guide's command, check that `app/Config/Local.xcconfig` isn't committed, and check the built app has the hardened runtime, no entitlements, and launches and stays running |
-| `runtime` | `runtime` | Builds the server runtime the app carries, signed ad hoc, and checks it with `scripts/test-runtime.sh`. Runs only when something that goes into the runtime changes, and weekly. See [the server runtime](#the-server-runtime) |
+| `swift` | `app`, by hand | On the pinned Xcode with a pinned, checksum-verified XcodeGen: generate the project, `swift-format lint --strict`, run the tests with warnings as errors, build Release with the install guide's command, check that `app/Config/Local.xcconfig` isn't committed, and check the built app has the hardened runtime, no entitlements, and launches and stays running |
+| `runtime` | `runtime`, by hand | Builds the server runtime the app carries, signed ad hoc, and checks it with `scripts/test-runtime.sh`. See [the server runtime](#the-server-runtime) |
 | `secrets` | `gitleaks` | Secret scan of the commits in each PR or push; the full history weekly and on manual runs. Accepted false positives: an inline `gitleaks:allow` comment, or a fingerprint with a reason in `.gitleaksignore` for findings already in history |
 
-These workflows, except `runtime`, are not filtered by path, because they are required checks on `main` and a required check that doesn't run blocks the PR. The `swift` workflow's `app` job skips itself instead when no changed file can affect it, and GitHub counts a skipped job as passing. Its `changes` job lists the changed files and skips `app` only when every one is on a known list: docs other than `docs/install.md`, the top-level notes, the other workflows, the release and runtime scripts, and server files other than those the settings cross-check imports. Anything not on the list runs `app`, including a new folder, a name in another case such as `App/`, and the old path of a moved file. `app` also runs on manual runs and new branches, and when the `changes` job fails or gives no answer. macOS runners with Xcode are slow to get and often fail to start, so this keeps server and docs PRs from waiting on them. When the app job starts to read a file on that list, take it off the list. The `python` workflow does the same for its `test` job, its only job on macOS: its `changes` job skips `test` only when every changed file is on a list the server's tests never read, which is the docs other than `docs/tools.md`, the top-level notes, the other workflows, the release and runtime scripts, and `app/` other than `PythonUnicode.swift` and `RefusalReasons.swift`, which the tests compare with the server. It never skips on a push to `main`, so a merge whose run was cancelled by the next one can't leave a server change untested. When a server test starts to read a file on that list, take it off the list. Every other Python job, the dependency audit included, runs on Linux. The audit fails if `uv.lock` gains a package that installs only on macOS, because Linux would skip it; then move the audit back to macOS. The `runtime` workflow is not a required check, so it is filtered by path; if it becomes one, give it a `changes` job like `swift`'s. Actions are pinned by commit SHA. Dependabot proposes updates monthly, in one PR for all Python packages and one for all actions, so fewer PRs wait for macOS runners. The weekly `python` run still audits the lock file for new advisories. Grouping all actions also keeps the CodeQL steps on one version, which CodeQL needs.
+To start a manual run, open the workflow under **Actions** and choose **Run workflow**, or:
 
-The `integration` and `coverage` jobs were added in M1 step 6, and the `swift` workflow's `app` job in M2 step 2. The owner adds them to the required checks on `main`.
+```bash
+gh workflow run swift.yml --ref main
+```
+
+The required checks on `main` are never filtered by path, because a required check that doesn't run blocks the PR. The audit runs on Linux and fails if `uv.lock` gains a package that installs only on macOS, because Linux would skip it; then move the audit to the Mac checks. Actions are pinned by commit SHA. Dependabot proposes updates monthly, in one PR for all Python packages and one for all actions. The weekly `python` run still audits the lock file for new advisories. Grouping all actions also keeps the CodeQL steps on one version, which CodeQL needs.
+
+The owner sets the required checks on `main`: `lint`, `audit`, `markdown-lint`, `style`, `links`, `changelog`, `analyze (python)`, `analyze (actions)`, `gitleaks`, and `mac (local)`.
+
+### The Mac checks
+
+`scripts/check-mac.sh` runs everything the macOS jobs run, except launching the app, on one commit, then records the result on GitHub as the `mac (local)` check. Run it on a PR's head before asking for review, and again after every push, because the result belongs to one commit. Also run it on `main` after each merge (`scripts/check-mac.sh origin/main`, after `git fetch`), because two PRs that each passed can still break `main` together.
+
+Run it from an up-to-date checkout of `main`, naming the PR or commit to check, so a PR can't change the script that judges it. When a PR changes the script itself, also run the PR's own version, and review the change like any change to a required check. The script copies the steps of the macOS jobs in `swift.yml` and `python.yml`; when you change one of those jobs, change the script the same way. It takes about 6 minutes.
+
+It needs XcodeGen, uv, Docker running (for GreenMail), and `gh` signed in. Push the commit first.
+
+```bash
+scripts/check-mac.sh
+```
+
+To check a pull request's head without checking it out, give its number:
+
+```bash
+scripts/check-mac.sh --pr 68
+```
+
+To try the checks without posting a result, add `--no-post`. A failure names the step that failed, on GitHub and at the end of the output. The script works in a temporary checkout, so your own checkout, uncommitted changes included, is never touched or checked. If GreenMail is already running on ports 3993 and 8080, as it is after the integration-test setup above, the script uses it and leaves it running. Otherwise it starts its own and removes it at the end.
+
+For a Dependabot pull request, it waits until the Linux `audit` check has passed on that commit, because the run installs and runs the new packages on your Mac. Read the lock file diff before running it. It also warns when the commit doesn't include the latest `main`, and when this copy of the script differs from `main`'s; a passing result then says so on GitHub. The server tests run with `BRIDGE_MAIL_MCP_HOME` set to a temporary folder, so a test that forgets its own folder can't touch your real settings.
+
+It refuses a pull request from a fork, because it would run that code on your Mac. Read the change first. If it is safe, fetch it and push the same commit to a branch here, then run `scripts/check-mac.sh <commit>`. The result lands on the same commit, so the fork's PR shows it.
+
+It never launches the app, because a Release build always uses your real data folder and registers the remote server again when it opens. Before a release, run the `swift`, `python`, and `runtime` workflows by hand on `main`; [releasing.md](releasing.md) lists them.
 
 ## Rules for working on this repo
 

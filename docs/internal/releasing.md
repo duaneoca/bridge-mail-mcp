@@ -5,7 +5,13 @@ Each milestone ends with a release. M1 is `0.1.0`, M2 `0.2.0`, M3 `0.3.0`, M4 `0
 ## Before you start
 
 - Every done criterion for the milestone in `SPEC.md` section 13 is met.
-- CI is green on `main`.
+- CI is green on `main`, and `scripts/check-mac.sh` passes on its head.
+- The macOS workflows pass when run by hand on `main`, on GitHub's clean machines. They don't run on PRs (decision 0031), and only the `swift` workflow launches the app. Start all three, then wait for them; a runner can take a while to come:
+
+  ```bash
+  gh workflow run swift.yml --ref main && gh workflow run python.yml --ref main && gh workflow run runtime.yml --ref main
+  ```
+
 - No open PRs that should be in this release.
 - The Xcode and XcodeGen pins in `.github/workflows/swift.yml` are current. Dependabot doesn't update them; see [development.md](development.md#updating-xcode-or-xcodegen-in-ci).
 - From 0.4.0: the uv and Python pins in `scripts/build-runtime.sh` are current. Dependabot doesn't update them either; see [development.md](development.md#the-server-runtime).

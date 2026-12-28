@@ -8,14 +8,14 @@ This project reads people's email, so tests carry as much weight as features. Th
 
 Settings, profiles, policy, MIME decoding, HTML to text, threading, and draft building.
 
-Coverage gates, enforced in CI (coverage is opt-in locally, so partial runs aren't failed by the gate):
+Coverage gates, enforced by `scripts/check-mac.sh` for every PR and by the manual `python` run on GitHub (coverage is opt-in in a plain `pytest` run, so partial runs aren't failed by the gate):
 
 - 100% branch coverage on `settings.py` and `policy.py` (since step 3), `activity.py` (since step 4), `tls.py`, `keychain.py`, and `setup_flow.py` (since step 5), `app_commands.py` (since M4), and `server.py`, the guard and MCP layer (since step 8). These are measured by the unit tests alone.
-- 90% coverage overall, measured on the unit and integration runs combined (the `coverage` job), because the IMAP code is mostly exercised against GreenMail
+- 90% coverage overall, measured on the unit and integration runs combined (by `scripts/check-mac.sh`, and by the `coverage` job in a manual run), because the IMAP code is mostly exercised against GreenMail
 
 ### Swift tests (`app/Tests/BridgeMailCoreTests/`)
 
-Swift Testing, run by `xcodebuild test` in the `swift` workflow. They test `BridgeMailCore` without starting the app.
+Swift Testing, run by `xcodebuild test` in `scripts/check-mac.sh` and the manual `swift` workflow. They test `BridgeMailCore` without starting the app.
 
 - Settings parser: syntax errors at the line and column Python reports, `NaN` and `Infinity`, integers over 4,300 digits, nesting far past the limit without overflowing the stack, surrogate pairs, and duplicate names compared by code point (`StrictJSONTests.swift`)
 - Settings file and store: missing and unreadable files, never creating a file, leaving an invalid file alone, mode 0600, no temp file left behind, refusing a change that breaks a rule or throws, waiting for and then giving up on another writer's lock, and refusing a linked or shared folder and a linked lock file (`SettingsStoreTests.swift`)
@@ -60,7 +60,7 @@ These protect the hard rules in CLAUDE.md. A failure here blocks a merge with no
 | Property-based (Hypothesis): random bytes, random JSON, plausible but wrong documents, and truncated files make every tool refuse, never enable an unshipped tool, and a valid `kill_switch: true` refuses everything. Valid documents with zero or one mutation are judged by a hand-written validity check (not the code under test): only those it calls valid may allow any tool, and the test asserts both kinds occur (`tests/security/test_settings_fail_closed.py`) | 5 |
 | Hostile nesting inside otherwise valid JSON locks the server, and `pause` and `settings show` still work | 5 |
 | Shared settings vectors: every file in `shared/settings-vectors/` gets the verdict `expected.json` records, with the same kind of problem and the same location (line and column, duplicate lines, or setting paths and rules), and every file has an entry. The Swift app runs the same files, so the two settings readers can't drift apart (`tests/unit/test_settings_vectors.py`, `app/Tests/BridgeMailCoreTests/SettingsVectorTests.swift`, decision 0012) | 5 |
-| The server accepts what the app writes: in the `swift` workflow, the Swift tests save settings with unusual text (accents written two ways, emoji, quotes, tabs, bidi controls), and the server must read each file as valid and as exactly the bytes it would write itself. The app's message for every invalid vector must be the server's, word for word. The step fails if the app wrote nothing (`server/tests/unit/test_swift_written_settings.py`, skipped without `BRIDGE_MAIL_MCP_SWIFT_OUTPUT`) | 4, 5 |
+| The server accepts what the app writes: in `scripts/check-mac.sh` and the manual `swift` workflow, the Swift tests save settings with unusual text (accents written two ways, emoji, quotes, tabs, bidi controls), and the server must read each file as valid and as exactly the bytes it would write itself. The app's message for every invalid vector must be the server's, word for word. The step fails if the app wrote nothing (`server/tests/unit/test_swift_written_settings.py`, skipped without `BRIDGE_MAIL_MCP_SWIFT_OUTPUT`) | 4, 5 |
 | The app and server agree on blocked folders: both check `shared/folder-names.json`, the app's case folding and unassigned-character tables are generated from the server's Python and checked against it, and the app refuses names it can't be sure to compare as the server does, so it never shows a folder as blocked or Trash when the server disagrees (`tests/unit/test_folder_names.py`, `app/Tests/BridgeMailCoreTests/BlockedFoldersTests.swift`) | 3 |
 | The app never creates or changes a missing or invalid settings file, saves only the one setting the user changed onto the file as it is on disk, and a failed Pause gives the Terminal command (`app/Tests/BridgeMailCoreTests/AppModelTests.swift`, `SettingsStoreTests.swift`) | 5, 6 |
 | A missing or invalid settings file makes every tool refuse, and never serves the last good settings. `LoadedSettings` can't be built with a problem and no lock | 5, 6 |
@@ -98,7 +98,7 @@ These protect the hard rules in CLAUDE.md. A failure here blocks a merge with no
 
 ### Server runtime (from 0.4.0)
 
-The `runtime` workflow builds the runtime the app carries with `scripts/build-runtime.sh --adhoc` and checks it with `scripts/test-runtime.sh`: every file matches `runtime.json`, every program file is arm64 and signed, and, copied under a fresh home behind a `current` link with an empty environment, the server reports its version, answers an MCP handshake, lists its tools, answers an app command in JSON, and changes nothing in its own folder. It runs when something that goes into the runtime changes, and weekly. A release build signs with the owner's certificate and the hardened runtime instead; check it by hand with the same script before a release. Python's `readline` in the runtime uses editline (BSD), not GNU readline.
+The `runtime` workflow builds the runtime the app carries with `scripts/build-runtime.sh --adhoc` and checks it with `scripts/test-runtime.sh`: every file matches `runtime.json`, every program file is arm64 and signed, and, copied under a fresh home behind a `current` link with an empty environment, the server reports its version, answers an MCP handshake, lists its tools, answers an app command in JSON, and changes nothing in its own folder. `scripts/check-mac.sh` runs the same build and test on every PR, and the workflow runs by hand on a clean machine before a release. Nothing checks the pinned downloads while the repo is quiet; the next PR or release does. A release build signs with the owner's certificate and the hardened runtime instead; check it by hand with the same script before a release. Python's `readline` in the runtime uses editline (BSD), not GNU readline.
 
 ### Static checks
 
