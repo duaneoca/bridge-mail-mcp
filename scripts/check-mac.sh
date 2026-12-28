@@ -77,11 +77,20 @@ fi
 
 if [ -n "$pr" ]; then
     case "$pr" in *[!0-9]* | "") fail "--pr needs a pull request number." ;; esac
-    info="$(gh pr view "$pr" --json headRefOid,isCrossRepository --jq '[.headRefOid, .isCrossRepository] | @tsv')" ||
+    info="$(gh pr view "$pr" -R "$repo" --json headRefOid,isCrossRepository,author --jq '[.headRefOid, .isCrossRepository, .author.login] | @tsv')" ||
         fail "couldn't read pull request $pr."
-    commit="${info%%$'\t'*}"
-    [ "${info##*$'\t'}" = "false" ] ||
+    IFS=$'\t' read -r commit cross author <<<"$info"
+    [ "$cross" = "false" ] ||
         fail "pull request $pr comes from a fork, and this would run its code on this Mac. See docs/internal/development.md."
+    # A dependency update installs and runs new packages on this Mac. Read its
+    # lock file diff first, and wait for the Linux audit to pass on it.
+    case "$author" in
+        app/dependabot | dependabot*)
+            audit="$(gh api "repos/$repo/commits/$commit/check-runs?check_name=audit" --jq '[.check_runs[] | select(.conclusion == "success")] | length')" || audit=0
+            [ "$audit" -gt 0 ] 2>/dev/null ||
+                fail "pull request $pr is a dependency update, and the audit check hasn't passed on it yet. Wait for it, and read the lock file diff, then try again."
+            ;;
+    esac
     git -C "$repo_root" fetch --quiet origin "refs/pull/$pr/head" || fail "couldn't fetch pull request $pr."
     [ "$(git -C "$repo_root" rev-parse FETCH_HEAD)" = "$commit" ] ||
         fail "pull request $pr changed while it was fetched. Try again."
@@ -96,12 +105,22 @@ fi
 if [ -z "$ref" ] && [ -z "$pr" ] && [ -n "$(git -C "$repo_root" status --porcelain)" ]; then
     echo "check-mac: note: uncommitted changes are not checked; this checks commit $commit only." >&2
 fi
+# This script judges the commit, so it should be main's copy, not the commit's own.
+if ! git -C "$repo_root" diff --quiet origin/main -- scripts/check-mac.sh 2>/dev/null ||
+    ! git -C "$repo_root" diff --quiet -- scripts/check-mac.sh 2>/dev/null; then
+    echo "check-mac: warning: this copy of check-mac.sh differs from origin/main's. Run it from an up-to-date main checkout." >&2
+    script_note=" Script differs from main."
+fi
+if ! git -C "$repo_root" merge-base --is-ancestor origin/main "$commit" 2>/dev/null; then
+    echo "check-mac: warning: $commit doesn't include the latest origin/main (run git fetch first). Merging main in may change the result." >&2
+fi
 
 xcode_version="$(xcodebuild -version | sed -n 1p)"
 xcodegen_version="$(xcodegen --version | sed 's/^Version: *//')"
 ci_xcodegen="$(git -C "$repo_root" show "$commit:.github/workflows/swift.yml" | sed -n 's/^ *XCODEGEN_VERSION: *"\(.*\)".*/\1/p')"
 [ "$xcodegen_version" = "$ci_xcodegen" ] || echo "check-mac: warning: XcodeGen $xcodegen_version here, $ci_xcodegen pinned in swift.yml." >&2
 macos_version="$(sw_vers -productVersion)"
+script_note="${script_note:-}"
 
 # GitHub keeps 140 characters of a status description.
 set_status() {
@@ -169,6 +188,9 @@ TEST_RUNNER_BRIDGE_MAIL_MCP_SWIFT_OUTPUT="$swift_written" \
 
 begin "server: install"
 cd "$src/server"
+# The tests set their own data folder; this keeps any that don't away from the real one.
+export BRIDGE_MAIL_MCP_HOME="$work/home"
+mkdir -m 700 "$BRIDGE_MAIL_MCP_HOME"
 uv sync --locked --quiet
 
 begin "server: reads the settings the app wrote"
@@ -202,7 +224,7 @@ COVERAGE_FILE=.coverage.unit uv run pytest -q --cov=bridge_mail_mcp --cov-branch
 
 begin "server: 100% branch coverage on the permission code"
 uv run coverage report --data-file=.coverage.unit \
-    --include='*/settings.py,*/policy.py,*/activity.py,*/tls.py,*/keychain.py,*/setup_flow.py,*/server.py' --fail-under=100
+    --include='*/settings.py,*/policy.py,*/activity.py,*/tls.py,*/keychain.py,*/setup_flow.py,*/app_commands.py,*/server.py' --fail-under=100
 
 begin "server: GreenMail"
 greenmail_ready() {
@@ -210,8 +232,9 @@ greenmail_ready() {
 }
 # A GreenMail already running, such as one started for development with
 # docker compose, is used as it is and left running.
-if greenmail_ready; then
-    echo "Using the GreenMail already running on ports 3993 and 8080."
+greenmail_running="$(docker ps --filter publish=3993 --format '{{.Image}}')"
+if greenmail_ready && [[ "$greenmail_running" == greenmail/standalone* ]]; then
+    echo "Using the GreenMail already running on ports 3993 and 8080 ($greenmail_running)."
 else
     compose_up=1
     docker compose -p "$compose_project" -f tests/docker-compose.yml up -d --quiet-pull ||
@@ -250,6 +273,6 @@ begin "runtime: works from a copy"
 scripts/test-runtime.sh "$work/runtime"
 
 step="done"
-set_status success "Passed on macOS $macos_version, $xcode_version: app, server, runtime."
+set_status success "Passed on macOS $macos_version, $xcode_version: app, server, runtime.$script_note"
 echo
 echo "check-mac: all checks passed for $commit."

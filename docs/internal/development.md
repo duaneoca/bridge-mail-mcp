@@ -73,7 +73,7 @@ The owner sets the required checks on `main`: `lint`, `audit`, `markdown-lint`, 
 
 `scripts/check-mac.sh` runs everything the macOS jobs run, except launching the app, on one commit, then records the result on GitHub as the `mac (local)` check. Run it on a PR's head before asking for review, and again after every push, because the result belongs to one commit. Also run it on `main` after each merge (`scripts/check-mac.sh origin/main`, after `git fetch`), because two PRs that each passed can still break `main` together.
 
-Run it from an up-to-date checkout of `main`, naming the PR or commit to check, so a PR can't change the script that judges it. When a PR changes the script itself, also run the PR's own version, and review the change like any change to a required check. The script copies the steps of the macOS jobs in `swift.yml` and `python.yml`; when you change one of those jobs, change the script the same way. It takes about 10 minutes.
+Run it from an up-to-date checkout of `main`, naming the PR or commit to check, so a PR can't change the script that judges it. When a PR changes the script itself, also run the PR's own version, and review the change like any change to a required check. The script copies the steps of the macOS jobs in `swift.yml` and `python.yml`; when you change one of those jobs, change the script the same way. It takes about 6 minutes.
 
 It needs XcodeGen, uv, Docker running (for GreenMail), and `gh` signed in. Push the commit first.
 
@@ -88,6 +88,8 @@ scripts/check-mac.sh --pr 68
 ```
 
 To try the checks without posting a result, add `--no-post`. A failure names the step that failed, on GitHub and at the end of the output. The script works in a temporary checkout, so your own checkout, uncommitted changes included, is never touched or checked. If GreenMail is already running on ports 3993 and 8080, as it is after the integration-test setup above, the script uses it and leaves it running. Otherwise it starts its own and removes it at the end.
+
+For a Dependabot pull request, it waits until the Linux `audit` check has passed on that commit, because the run installs and runs the new packages on your Mac. Read the lock file diff before running it. It also warns when the commit doesn't include the latest `main`, and when this copy of the script differs from `main`'s; a passing result then says so on GitHub. The server tests run with `BRIDGE_MAIL_MCP_HOME` set to a temporary folder, so a test that forgets its own folder can't touch your real settings.
 
 It refuses a pull request from a fork, because it would run that code on your Mac. Read the change first. If it is safe, fetch it and push the same commit to a branch here, then run `scripts/check-mac.sh <commit>`. The result lands on the same commit, so the fork's PR shows it.
 
