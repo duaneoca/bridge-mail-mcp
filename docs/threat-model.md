@@ -97,6 +97,7 @@ Any program running as you can read these files.
 
 - Anything the assistant reads is sent to the company that runs your AI app, the same as pasting it into a chat. Choose an AI provider you are comfortable sharing your mail with.
 - bridge-mail-mcp itself makes no network connections other than to Bridge on this Mac, unless you set up remote access. It has no telemetry.
+- From 0.4.0, the menu bar app asks GitHub once a day for the latest release's version, unless you turn that off. The request carries nothing about you or your mail. See [updates](app.md#updates).
 - With remote access, the remote server also fetches your identity provider's public keys over HTTPS, from the issuer address in your settings, to check tokens. That's its only outgoing connection besides Bridge.
 - Bridge talks to Proton's servers, as it always does.
 

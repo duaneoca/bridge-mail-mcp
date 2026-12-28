@@ -1,6 +1,6 @@
 # 0027: The app checks for updates once a day
 
-Status: accepted, 2026-12-21. To be built in M4.
+Status: accepted, 2026-12-21. Built in M4 step 7.
 
 ## Decision
 

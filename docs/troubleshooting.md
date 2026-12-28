@@ -1025,6 +1025,21 @@ Or click **Stop the remote server** on the Remote tab. If the line stays yellow,
 
 The app can't read the activity log, so it can't see the remote server's heartbeat. The AI app line says why the log can't be read; fix that first, such as [the activity log was made by a newer version](#the-activity-log-was-made-by-a-newer-version-of-bridge-mail-mcp). Meanwhile `uv run bridge-mail-mcp remote status` shows whether the server is running.
 
+### An AI app is still running bridge-mail-mcp 0.3.1
+
+The version in the line is the one still running. The app put a newer server in place, but an AI app started the older one before that and keeps it until it quits. Tools still work, under the older version's rules.
+
+- Quit the AI app completely and open it again. The line turns green within a few seconds.
+- For Claude Desktop, click **Restart Claude Desktop…** on the line instead. If the app says **Claude Desktop didn't quit**, Claude Desktop is probably asking you something, such as whether to stop a conversation. Answer it, or quit Claude Desktop yourself, then open it again.
+- If it stays yellow, the AI app may be starting bridge-mail-mcp from an older copy in its own settings. See [the assistant sees two copies of each tool](#the-assistant-sees-two-copies-of-each-tool), and remove the old entry.
+
+### Couldn't check for updates
+
+**Check for Updates** couldn't get an answer from GitHub. Nothing changed.
+
+- **GitHub couldn't be reached**: check your internet connection, and try again later. A firewall or filter may be blocking `api.github.com`.
+- **GitHub's answer didn't name a release version this app understands**: try again later, or look at the [releases page](https://github.com/duaneoca/bridge-mail-mcp/releases) yourself.
+
 ### No AI app on this Mac is running bridge-mail-mcp
 
 Shown in grey while the remote server is running and no AI app on this Mac is. That's normal if you use bridge-mail-mcp only from a remote agent. If you also expect a local AI app to use it, see [no AI app is running bridge-mail-mcp](#no-ai-app-is-running-bridge-mail-mcp).

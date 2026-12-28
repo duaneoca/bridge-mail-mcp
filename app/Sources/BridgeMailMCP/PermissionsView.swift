@@ -254,6 +254,7 @@ private struct AddFolderSheet: View {
 /// too, so it's read again whenever the user comes back to the app.
 private struct OpenAtLoginSection: View {
     @State private var isOn = LoginItem.isEnabled
+    @Environment(UpdateModel.self) private var updates
 
     var body: some View {
         Section("This app") {
@@ -268,6 +269,12 @@ private struct OpenAtLoginSection: View {
                     }))
             Text(
                 "Opens this menu bar app when you log in to your Mac. The assistant's access works the same whether or not this app is open."
+            )
+            .font(.caption).foregroundStyle(.secondary)
+            @Bindable var updates = updates
+            Toggle("Check for updates once a day", isOn: $updates.isDailyCheckOn)
+            Text(
+                "Asks GitHub for the latest release and shows a newer one in the menu. It sends nothing about you or your mail. You can also choose Check for Updates in the menu at any time."
             )
             .font(.caption).foregroundStyle(.secondary)
         }

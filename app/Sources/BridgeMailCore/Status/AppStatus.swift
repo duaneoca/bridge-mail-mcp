@@ -93,10 +93,11 @@ public enum StatusModel {
     /// `remoteStoppedAt` are when the app last switched remote access on and off.
     /// `remoteOtherFolder` is whether the remote server reads other settings.
     /// `runtime` is what putting the server in place left to say, if anything.
+    /// `installed` is the server version the app put in place, if it knows one.
     public static func evaluate(
         feed: ActivityFeed, settings: LoadedSettings, now: Date, remoteStartedAt: Date? = nil,
         remoteStoppedAt: Date? = nil, remoteOtherFolder: Bool = false,
-        runtime: RuntimeStatus? = nil
+        runtime: RuntimeStatus? = nil, installed: ReleaseVersion? = nil
     ) -> AppStatus {
         var lines: [StatusLine] = []
         if let runtime { lines.append(runtime.line) }
@@ -108,8 +109,21 @@ public enum StatusModel {
 
         // AI app: the servers AI apps start. The remote server has its own line.
         let local = fresh.filter { $0.transport == "stdio" }
+        // A version that isn't a plain release, such as a build from source,
+        // is never called older.
+        let oldest = installed.flatMap { installed in
+            local.compactMap { ReleaseVersion($0.version) }.filter { $0 < installed }.min()
+        }
         if let problem = feed.shownProblem {
             lines.append(StatusLine(.aiApp, .problem, problem.message))
+        } else if let oldest, let installed {
+            lines.append(
+                StatusLine(
+                    .aiApp, .notice, "An AI app is still running bridge-mail-mcp \(oldest)",
+                    shortText: "An AI app is running an older version",
+                    detail:
+                        "This Mac has \(installed). Quit the AI app and open it again to use it."
+                ))
         } else if local.isEmpty && fresh.contains(where: { $0.transport == "http" }) {
             // Remote use alone is normal: don't keep the icon red for it,
             // which would hide every other red line.

@@ -13,12 +13,12 @@ In Finder, the app's icon is a plug about to connect to an envelope. The icon in
 | Color | Meaning |
 |---|---|
 | Green | An AI app is running bridge-mail-mcp, Bridge is reachable, and the assistant can use the tools your profile allows |
-| Yellow | Working, with something to know: the profile is read-only, bridge-mail-mcp is paused, a call was refused in the last 5 minutes, or the activity list may be missing the newest calls |
+| Yellow | Working, with something to know: the profile is read-only, bridge-mail-mcp is paused, an AI app is still running an older version, a call was refused in the last 5 minutes, or the activity list may be missing the newest calls |
 | Red | Something needs fixing before the assistant can get mail, or remote access is on but the remote server isn't running. Open **Status and Activity** from the menu to see what and how to fix it |
 
 Red wins over yellow: if anything is red, the icon is red. For a moment after the app opens, before its first check, the envelope is plain. The app checks every second, so the icon catches up within a few seconds of any change. With VoiceOver, the icon reads its meaning in words.
 
-Click the icon for a menu with a one-line status, **Status and Activity**, **Pause** or **Resume**, **Settings…**, and **Quit**. While the menu is open, Command-Comma opens Settings. If the settings file is missing or has a problem, **Pause** says why it can't save and gives the command that pauses from Terminal.
+Click the icon for a menu with a one-line status, **Status and Activity**, **Pause** or **Resume**, **Settings…**, **Check for Updates…**, and **Quit**. When a newer release exists, the menu also has **Download bridge-mail-mcp** with its version; see [updates](#updates). While the menu is open, Command-Comma opens Settings. If the settings file is missing or has a problem, **Pause** says why it can't save and gives the command that pauses from Terminal.
 
 ## Status and Activity
 
@@ -28,7 +28,7 @@ This window shows what's happening: the status lines at the top, and the assista
 
 Each line has a colored dot: green when it's fine, yellow for something to know, red when something needs fixing, and grey when the result isn't known or isn't current, such as before the server's first check.
 
-- **AI app.** Whether an AI app on this Mac is running bridge-mail-mcp right now. While only the remote server runs, this is grey, not red, so using bridge-mail-mcp only remotely doesn't keep the icon red. Your AI app starts the server when it opens and stops it when it quits, so this is red while the AI app is closed. If two AI apps both use bridge-mail-mcp, it says so.
+- **AI app.** Whether an AI app on this Mac is running bridge-mail-mcp right now. While only the remote server runs, this is grey, not red, so using bridge-mail-mcp only remotely doesn't keep the icon red. Your AI app starts the server when it opens and stops it when it quits, so this is red while the AI app is closed. If two AI apps both use bridge-mail-mcp, it says so. After an update, it's yellow while an AI app is still running the older version, and names that version. Quit the AI app and open it again. For Claude Desktop, the line has a **Restart Claude Desktop…** button, which asks first, because restarting stops anything Claude Desktop is in the middle of. If Claude Desktop asks you something before it quits, answer it.
 - **Permissions.** What the assistant can do right now. If you've set up [remote access](remote.md), it shows callers on this Mac and remote callers separately, such as **Local: Organize · Remote: Read only**. Remote callers never get more than local ones, so they show **Read only** whenever the profile is Read only, and **Off** while remote access is off or not completely set up. **Remote: Unknown** means the remote server uses a different data folder, so the app can't see its settings; the Remote tab shows how to fix that. Otherwise the line shows only your profile. If every tool refuses, it says why: not set up, a problem in the settings file, or paused.
 - **Bridge.** Whether Proton Mail Bridge answers on the port in your settings. The server checks this every 10 seconds without logging in.
 - **Certificate.** Whether Bridge's certificate matched the one you trusted during setup, the last time the server connected. The server checks it a few seconds after it starts, and again when Bridge opens, when you resume the server, or after you trust a new certificate with `setup --repin`, without logging in. Until then this says **Not checked yet**: for example while Bridge is closed or the server is paused. The app never connects to Bridge itself. If the trusted certificate is missing or can't be used, it shows the problem straight away, without waiting for a tool. While Bridge can't be reached, an earlier match says **Not checked since Bridge became unreachable**, because it says nothing about whatever answers now.
@@ -68,6 +68,7 @@ Changes save at once and apply to the assistant's next tool call. You don't need
 - **Pause.** Makes every tool refuse, including `get_permissions`, until you resume. The same as `bridge-mail-mcp pause` for a working settings file. If the file has a problem, every tool already refuses, and only the `pause` command can replace the broken file. If Pause fails for any reason, the message gives that command to run in Terminal.
 - **Log subjects.** Adds message subjects to the activity log. Off by default, because any program running as you can read the log.
 - **Open at Login.** Opens the menu bar app when you log in to your Mac. It's off until you turn it on. The assistant's access works the same whether or not the app is open.
+- **Check for updates once a day.** On unless you turn it off. See [updates](#updates).
 
 The app saves your change the same careful way the `settings` commands do: it checks the result first, so it never writes a broken file, and it waits for any other program that is changing the settings at the same moment.
 
@@ -119,6 +120,14 @@ Until a later version of the app adds the server to your AI app, your AI app kee
 
 App builds made from source carry no server, so they skip this.
 
+## Updates
+
+Once a day, while the app is open, it asks GitHub for the latest release of bridge-mail-mcp. If it's newer than the app, the menu shows **Download bridge-mail-mcp** with its version, which opens the release page. **Check for Updates…** in the menu asks at once and says what it found. To turn the daily check off, use **Check for updates once a day** on the Permissions tab.
+
+The request sends nothing about you, your Mac, or your mail; GitHub sees your internet address, as for any web page. The app reads only the version number from the answer and builds the link itself. A failed check changes nothing and doesn't change the icon. The menu keeps showing the last release it found until the next check.
+
+To update, download the disk image from the release page, quit the app, and drag the new one to Applications in place of the old one. Your settings stay as they are. When the new app opens, it puts its server in place and switches the remote server to it. Then restart your AI app, so it uses the new server too.
+
 ## What the app doesn't do
 
 - It doesn't connect to Bridge or read your mail. Only the server does.
@@ -126,7 +135,7 @@ App builds made from source carry no server, so they skip this.
 - It doesn't change your AI app's settings.
 - It doesn't start or stop the server your AI app uses. Your AI app does that. The Remote access switch starts and stops only the remote server.
 
-Its only changes to anything on your Mac are saving `settings.json` when you change a setting or save the account in Setup, running the server's `app` commands from Setup, putting the server it carries in `runtime/` (see above), and asking macOS (`/bin/launchctl`) to start or stop the remote server registered by `bridge-mail-mcp remote register` when you use the Remote access switch. After an update it runs that `remote register` itself, from the new copy.
+Its only connection off your Mac is the [update check](#updates), to GitHub. Its only changes to anything on your Mac are saving `settings.json` when you change a setting or save the account in Setup, running the server's `app` commands from Setup, putting the server it carries in `runtime/` (see above), and asking macOS (`/bin/launchctl`) to start or stop the remote server registered by `bridge-mail-mcp remote register` when you use the Remote access switch. After an update it runs that `remote register` itself, from the new copy.
 
 ## Quit or remove the app
 

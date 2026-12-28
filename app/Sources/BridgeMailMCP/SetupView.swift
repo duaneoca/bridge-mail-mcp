@@ -264,6 +264,37 @@ enum ClaudeDesktop {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: ClientConfig.claudeDesktop)
     }
 
+    /// Whether Claude Desktop is open.
+    @MainActor static var isRunning: Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: ClientConfig.claudeDesktop)
+            .isEmpty
+    }
+
+    /// Quit Claude Desktop the usual way and open it again. Returns what to
+    /// tell the user if it didn't work, or nil. Never forces it to quit.
+    @MainActor static func restart() async -> String? {
+        let running = NSRunningApplication.runningApplications(
+            withBundleIdentifier: ClientConfig.claudeDesktop)
+        for app in running { app.terminate() }
+        for _ in 0..<60 where !running.allSatisfy(\.isTerminated) {
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        guard running.allSatisfy(\.isTerminated) else {
+            return "Claude Desktop didn't quit\n"
+                + "It may be asking you something. Answer it or quit Claude Desktop yourself, then open it again."
+        }
+        guard let app = location else {
+            return "Claude Desktop quit, but couldn't be opened again\nOpen it from Applications."
+        }
+        do {
+            _ = try await NSWorkspace.shared.openApplication(
+                at: app, configuration: NSWorkspace.OpenConfiguration())
+            return nil
+        } catch {
+            return "Claude Desktop quit, but couldn't be opened again\nOpen it from Applications."
+        }
+    }
+
     /// Open the extension with Claude Desktop; false if it couldn't.
     @MainActor static func open(extensionAt path: String) async -> Bool {
         guard let app = location else { return false }
