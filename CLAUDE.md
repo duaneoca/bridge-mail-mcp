@@ -47,7 +47,8 @@ Docs are a release requirement with the same weight as tests.
 - Write for a reader who has never seen the project and is not a Python or Swift developer. Every command must be copy-pasteable. Every error a user can hit should appear in troubleshooting with its fix.
 - Style: plain, direct sentences. Sentence-case headings. No em dashes or en dashes in prose. No marketing language.
 - CI checks markdown lint, links and anchors, no em or en dashes, that `CHANGELOG.md` was updated, and (from step 8 of M1) that the tool list in `docs/tools.md` matches what the server actually registers.
-- Required CI checks are never filtered by path, because a required check that doesn't run blocks the PR. A job may instead skip itself after checking which files changed, because GitHub counts a skipped job as passing. The `swift` workflow does this, so the slow macOS app build runs only when something it checks has changed. Keep macOS CI work to what a change actually needs.
+- Required CI checks are never filtered by path, because a required check that doesn't run blocks the PR. A job may instead skip itself after checking which files changed, because GitHub counts a skipped job as passing.
+- GitHub's macOS runners are often unavailable, so no PR waits on them. The checks that need a Mac run on the owner's Mac through `scripts/check-mac.sh`, which posts the required `mac (local)` check. The macOS workflows run only by hand, before a release. Don't add a macOS job that runs on PRs. See `docs/internal/decisions/0031-mac-checks-run-locally.md`.
 
 ## Release notes and versions
 
@@ -86,6 +87,9 @@ out="$(mktemp -d)/runtime" && scripts/build-runtime.sh --adhoc --out "$out" && s
 
 # Swift app (from the repo root)
 cd app && xcodegen generate && xcodebuild -scheme BridgeMailMCP -destination 'platform=macOS' test && xcrun swift-format lint --strict --recursive Sources Tests
+
+# Every check that needs a Mac, on a pushed commit, posted to GitHub as "mac (local)" (from the repo root)
+scripts/check-mac.sh --pr <number>
 ```
 
 ## How to work in this repo
@@ -95,6 +99,7 @@ cd app && xcodegen generate && xcodebuild -scheme BridgeMailMCP -destination 'pl
 - `main` is protected. Each plan step is its own branch and PR. The owner merges. Never merge a PR yourself.
 - Commit in small, working steps with clear messages: a short imperative subject and a body that says why.
 - Before asking the owner to review a PR, run a fresh `/code-review` on it and fix or answer every finding in the PR.
+- After pushing, run `scripts/check-mac.sh` on the PR's head (in the background; it takes about 10 minutes) so the PR gets its `mac (local)` check. Run it again after every push, because the result belongs to one commit. Do the same for each Dependabot PR before asking the owner to merge it.
 - If a PR touches a sensitive path (listed in `docs/internal/security-review.md`), also run the security review described there: a separate agent on **Fable 5.2** (`claude-fable-5-2`), given only the diff, the hard rules, and the checklist. Post its findings in the PR. The PR description states which hard rules the change could affect and which tests prove they still hold.
 - Runtime dependencies must use permissive licenses (MIT, BSD, Apache, ISC, PSF) or MPL-2.0. No GPL-family licenses; CI enforces this. See `docs/internal/decisions/0007-html-to-text-and-licenses.md`.
 - The repo is public. Test data is synthetic. Never commit a real email address other than the owner's GitHub identity, real mail, or anything from the owner's mailbox.

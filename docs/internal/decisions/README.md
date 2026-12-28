@@ -34,3 +34,4 @@ One short record per product or architecture decision. Each says what was decide
 | [0028](0028-disk-image-apple-silicon.md) | From 0.4.0 the app is a disk image for Apple silicon | Accepted; built in M4 step 3 |
 | [0029](0029-private-folders.md) | The user chooses which folders the assistant can read | Accepted, to be built in M4 |
 | [0030](0030-claude-desktop-extension.md) | The app adds the server to Claude Desktop as an extension | Accepted; built in M4 step 6 |
+| [0031](0031-mac-checks-run-locally.md) | The checks that need a Mac run on the owner's Mac | Accepted |

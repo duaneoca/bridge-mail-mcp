@@ -1,38 +1,15 @@
 name: runtime
 
 # Builds the server runtime the app carries and checks it works from a copy
-# (scripts/build-runtime.sh, scripts/test-runtime.sh). Filtered by path,
-# because this is not a required check: it runs only when something that goes
-# into the runtime changes, which keeps macOS runner time down. If it becomes
-# a required check, replace the paths filter with a changes job like the one
-# in swift.yml, because a required check that never runs blocks the PR.
+# (scripts/build-runtime.sh, scripts/test-runtime.sh). Runs only when started
+# by hand: scripts/check-mac.sh runs the same steps on the owner's Mac for
+# every pull request (decision 0031), because GitHub's macOS runners are often
+# unavailable. This is the check on a clean machine with nothing else
+# installed. Run it before a release.
 #
 # It runs on the plain macOS image, not the Xcode one the app job needs, and
 # signs ad hoc. Release signing happens only on the owner's Mac.
 on:
-  pull_request:
-    paths:
-      - scripts/build-runtime.sh
-      - scripts/test-runtime.sh
-      - scripts/release-app.sh
-      - server/pyproject.toml
-      - server/uv.lock
-      - app/project.yml
-      - .github/workflows/runtime.yml
-  push:
-    branches: [main]
-    paths:
-      - scripts/build-runtime.sh
-      - scripts/test-runtime.sh
-      - scripts/release-app.sh
-      - server/pyproject.toml
-      - server/uv.lock
-      - app/project.yml
-      - .github/workflows/runtime.yml
-  # Weekly, so a pinned download that disappears or changes is seen even when
-  # the repo is quiet.
-  schedule:
-    - cron: "41 6 * * 1"
   workflow_dispatch:
 
 permissions:
