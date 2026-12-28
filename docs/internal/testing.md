@@ -98,7 +98,7 @@ These protect the hard rules in CLAUDE.md. A failure here blocks a merge with no
 
 ### Server runtime (from 0.4.0)
 
-The `runtime` workflow builds the runtime the app carries with `scripts/build-runtime.sh --adhoc` and checks it with `scripts/test-runtime.sh`: every file matches `runtime.json`, every program file is arm64 and signed, and, copied under a fresh home behind a `current` link with an empty environment, the server reports its version, answers an MCP handshake, lists its tools, answers an app command in JSON, and changes nothing in its own folder. It runs when something that goes into the runtime changes, and weekly. A release build signs with the owner's certificate and the hardened runtime instead; check it by hand with the same script before a release. Python's `readline` in the runtime uses editline (BSD), not GNU readline.
+The `runtime` workflow builds the runtime the app carries with `scripts/build-runtime.sh --adhoc` and checks it with `scripts/test-runtime.sh`: every file matches `runtime.json`, every program file is arm64 and signed, and, copied under a fresh home behind a `current` link with an empty environment, the server reports its version, answers an MCP handshake, lists its tools, answers an app command in JSON, and changes nothing in its own folder. `scripts/check-mac.sh` runs the same build and test on every PR, and the workflow runs by hand on a clean machine before a release. Nothing checks the pinned downloads while the repo is quiet; the next PR or release does. A release build signs with the owner's certificate and the hardened runtime instead; check it by hand with the same script before a release. Python's `readline` in the runtime uses editline (BSD), not GNU readline.
 
 ### Static checks
 

@@ -71,7 +71,9 @@ The owner sets the required checks on `main`: `lint`, `audit`, `markdown-lint`, 
 
 ### The Mac checks
 
-`scripts/check-mac.sh` runs everything the macOS jobs run, except launching the app, on one commit, then records the result on GitHub as the `mac (local)` check. Run it on a PR's head before asking for review, and again after every push, because the result belongs to one commit. It takes about 10 minutes.
+`scripts/check-mac.sh` runs everything the macOS jobs run, except launching the app, on one commit, then records the result on GitHub as the `mac (local)` check. Run it on a PR's head before asking for review, and again after every push, because the result belongs to one commit. Also run it on `main` after each merge (`scripts/check-mac.sh origin/main`, after `git fetch`), because two PRs that each passed can still break `main` together.
+
+Run it from an up-to-date checkout of `main`, naming the PR or commit to check, so a PR can't change the script that judges it. When a PR changes the script itself, also run the PR's own version, and review the change like any change to a required check. The script copies the steps of the macOS jobs in `swift.yml` and `python.yml`; when you change one of those jobs, change the script the same way. It takes about 10 minutes.
 
 It needs XcodeGen, uv, Docker running (for GreenMail), and `gh` signed in. Push the commit first.
 
