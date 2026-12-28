@@ -61,6 +61,9 @@ struct StatusView: View {
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.trailing)
                         }
+                        if line.kind == .aiApp, line.level == .notice, ClaudeDesktop.isRunning {
+                            Button("Restart Claude Desktop\u{2026}") { restartClaude() }
+                        }
                         if let checked = line.checkedAt {
                             Text("Checked at \(checked.formatted(date: .omitted, time: .standard))")
                                 .font(.caption)
@@ -81,6 +84,21 @@ struct StatusView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// Asks first, because quitting Claude Desktop stops whatever it's doing.
+    private func restartClaude() {
+        guard
+            Alerts.confirm(
+                "Restart Claude Desktop?",
+                "Claude Desktop quits and opens again, so it starts the bridge-mail-mcp this Mac has now. "
+                    + "Anything it's in the middle of stops, including conversations and coding sessions. "
+                    + "If another AI app is the one running the older version, quit and reopen that one instead.",
+                action: "Restart")
+        else { return }
+        Task { @MainActor in
+            if let message = await ClaudeDesktop.restart() { Alerts.show(message) }
+        }
     }
 
     static func title(_ kind: StatusLine.Kind) -> String {

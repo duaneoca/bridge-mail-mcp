@@ -57,6 +57,9 @@ public final class AppModel {
     private let clock: @Sendable () -> Date
     /// What putting the server in place has to say, or nil.
     public private(set) var runtime: RuntimeStatus?
+    /// The server version in place, once the app has put it there or found
+    /// it already there. Nil for a build that carries none.
+    public private(set) var installedVersion: ReleaseVersion?
     private var installStarted = false
 
     /// The command that pauses bridge-mail-mcp from Terminal, which works even
@@ -119,7 +122,7 @@ public final class AppModel {
         status = StatusModel.evaluate(
             feed: feed, settings: loaded, now: clock(), remoteStartedAt: remoteStartedAt,
             remoteStoppedAt: remoteStoppedAt, remoteOtherFolder: remoteOtherFolder != nil,
-            runtime: runtime)
+            runtime: runtime, installed: installedVersion)
         hasRead = true
     }
 
@@ -168,8 +171,9 @@ public final class AppModel {
             runtime = .failed((error as? RuntimeInstallError)?.message ?? "\(error)")
             await refresh()
             return
-        case .success:
+        case .success(let outcome):
             runtime = nil
+            installedVersion = outcome.version
         }
         // `remote register` runs with no environment, so it registers the
         // default data folder: only the app using that folder may run it.
@@ -354,5 +358,19 @@ public final class AppModel {
         }
         await refresh()
         return problems.isEmpty ? nil : problems.joined(separator: "\n\n")
+    }
+}
+
+extension RuntimeInstaller.Outcome {
+    /// The server version now in place, or nil if the app carries none.
+    var version: ReleaseVersion? {
+        switch self {
+        case .notBundled:
+            return nil
+        case .upToDate(let name), .installed(let name), .keptNewer(let name):
+            return RuntimeManifest.Release(folderName: name).flatMap {
+                ReleaseVersion($0.version)
+            }
+        }
     }
 }
