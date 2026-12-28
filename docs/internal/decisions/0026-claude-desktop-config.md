@@ -1,6 +1,6 @@
 # 0026: How the app adds the server to Claude Desktop
 
-Status: accepted, 2026-12-21. To be built in M4.
+Status: replaced by 0030 on 2026-12-22, before it was built. The extension it said to try first worked.
 
 ## Decision
 

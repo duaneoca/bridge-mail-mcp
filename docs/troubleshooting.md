@@ -884,6 +884,22 @@ Some macOS versions of Tailscale can't run Funnel, and Tailscale's documentation
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp client-config
 ```
 
+### Add to Claude Desktop didn't add it
+
+- **Nothing opened.** Open Claude Desktop, then click **Add to Claude Desktop** again.
+- **Claude Desktop says extensions aren't allowed**, or doesn't offer to install it. Your organization may have turned extensions off. Add it to Claude Desktop's config file by hand instead:
+  1. Click **Copy Settings** in Setup.
+  2. In Claude Desktop, open **Settings**, then **Developer**, then **Edit Config**. Finder shows `claude_desktop_config.json`. Make a copy of it first (select it and press Command-D), because it holds your other servers' settings.
+  3. Open the file in TextEdit. If it's empty or contains only `{}`, replace everything with what you copied.
+  4. Otherwise, find `"mcpServers": {`. Paste only the lines of the `"bridge-mail-mcp"` entry from what you copied, from `"bridge-mail-mcp": {` to its closing `}`, just after `"mcpServers": {`, and add a comma after that closing `}`. Don't change anything else.
+  5. Save, quit Claude Desktop, and open it again. If Claude Desktop says the file is invalid, put the copy back and try again.
+- **The extension couldn't be made.** Add it by hand as above.
+- **Claude Desktop says the extension is unsigned.** That's expected, but only in the dialog that opens right after you click **Add to Claude Desktop**. Never install a `bridge-mail-mcp` extension file you got anywhere else: an extension can run any program.
+
+### The assistant sees two copies of each tool
+
+Claude Desktop has bridge-mail-mcp both as an extension and in its config file, from an earlier version. In Claude Desktop, open **Settings**, then **Developer**, then **Edit Config**, and remove the `bridge-mail-mcp` entry inside `mcpServers`, keeping the others. Quit Claude Desktop and open it again.
+
 ### The assistant doesn't see any mail tools
 
 1. Run `check` and fix anything that isn't `OK`.
