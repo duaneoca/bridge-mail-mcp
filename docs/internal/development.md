@@ -53,7 +53,7 @@ Every PR and every push to `main` runs the Linux jobs below. The macOS jobs run 
 | Workflow | Jobs | What it checks |
 |---|---|---|
 | `python` | `lint`, `integration`, `audit` on every PR; `test` and `coverage` by hand | ruff, ruff format, mypy strict; integration tests against GreenMail in a Linux service container; known vulnerabilities and an allowlist of licenses for runtime dependencies. By hand, on macOS: unit tests with the 100% gate on the permission code, and the 90% overall gate on both runs combined. Also runs weekly |
-| `docs` | `markdown-lint`, `style`, `links`, `changelog` | Markdown lint; no em or en dashes; local links and anchors (external links weekly); `CHANGELOG.md` updated unless the PR is labeled `no-changelog` |
+| `docs` | `markdown-lint`, `style`, `links`, `changelog` | Markdown lint; no em or en dashes; local links and anchors (external links weekly, except Cloudflare's dashboard, which blocks automated visitors); `CHANGELOG.md` updated unless the PR is labeled `no-changelog` |
 | `codeql` | `analyze` | CodeQL security queries for Python and GitHub Actions |
 | `swift` | `app`, by hand | On the pinned Xcode with a pinned, checksum-verified XcodeGen: generate the project, `swift-format lint --strict`, run the tests with warnings as errors, build Release with the install guide's command, check that `app/Config/Local.xcconfig` isn't committed, and check the built app has the hardened runtime, no entitlements, and launches and stays running |
 | `runtime` | `runtime`, by hand | Builds the server runtime the app carries, signed ad hoc, and checks it with `scripts/test-runtime.sh`. See [the server runtime](#the-server-runtime) |
