@@ -54,11 +54,13 @@ jobs:
         with:
           args: --offline --include-fragments --no-progress './**/*.md'
           fail: true
+      # Cloudflare's dashboard answers automated visitors with a 403 challenge,
+      # so a check of that link says nothing about whether it works.
       - name: External links (weekly)
         if: github.event_name == 'schedule'
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
-          args: --no-progress --max-retries 3 './**/*.md'
+          args: --no-progress --max-retries 3 --exclude '^https://dash\.cloudflare\.com/' './**/*.md'
           fail: true
 
   changelog:
