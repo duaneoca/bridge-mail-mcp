@@ -48,6 +48,9 @@ ALWAYS_BLOCKED_NAMES: Final = frozenset(
 )
 
 PAUSED: Final = "bridge-mail-mcp is paused by the user."
+APP_NOT_RUNNING: Final = (
+    "The bridge-mail-mcp app isn't open, so every tool refuses. Ask the user to open it."
+)
 NOT_SET_UP: Final = (
     "bridge-mail-mcp isn't set up yet, so every tool refuses. "
     "The user can run: bridge-mail-mcp setup"
@@ -109,7 +112,7 @@ def not_allowed_remotely_message(ceiling: str) -> str:
 
 
 def _local_tools(settings: Settings) -> frozenset[str]:
-    if settings.locked is not None or settings.kill_switch:
+    if settings.locked is not None or settings.kill_switch or settings.app_closed:
         return frozenset()
     if settings.profile == "organize":
         return SHIPPED_TOOLS
@@ -145,7 +148,8 @@ def _remote_limit(settings: Settings, context: CallContext) -> frozenset[str]:
 
 
 def allowed_tools(settings: Settings, context: CallContext) -> frozenset[str]:
-    """Tools this caller may use now. Empty when locked or paused. Never unshipped tools.
+    """Tools this caller may use now. Empty when locked, paused, or the app is closed.
+    Never unshipped tools.
 
     A remote caller gets what the local settings, `remote.max_profile`, and
     its token's scopes all allow (decision 0018), and nothing when remote
@@ -206,6 +210,8 @@ def _stopped(settings: Settings) -> Refusal | None:
         return Refusal("settings_invalid", SETTINGS_INVALID)
     if settings.kill_switch:
         return Refusal("paused", PAUSED)
+    if settings.app_closed:
+        return Refusal("app_not_running", APP_NOT_RUNNING)
     return None
 
 
@@ -216,7 +222,8 @@ def check_call(  # noqa: PLR0911 - one refusal per reason
     and by tools again just before a change.
 
     Locked settings (missing or bad file) refuse first, then the kill switch,
-    then, for remote calls, remote access being off.
+    then the menu bar app not running, then, for remote calls, remote access
+    being off.
     """
     stopped = _stopped(settings)
     if stopped is not None:

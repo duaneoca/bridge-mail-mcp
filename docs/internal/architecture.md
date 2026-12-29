@@ -22,7 +22,7 @@ Status: milestone 1, 2, and 3 sections are current.
   Proton Mail Bridge  ---->  Proton servers
 ```
 
-The menu bar app is never in the request path. It writes settings, reads the activity log, and checks health. If it is closed or crashes, the server keeps running under the last saved settings.
+The menu bar app is never in the request path. It writes settings, reads the activity log, and checks health. While it runs it holds an exclusive lock on `app.lock` in the data folder. If it is closed or crashes, the lock goes, and every tool refuses until the app opens again (decision 0032). The server process keeps running, so the app shows its status as soon as it opens.
 
 ## Request flow
 

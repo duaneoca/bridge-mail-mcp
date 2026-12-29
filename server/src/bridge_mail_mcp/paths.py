@@ -42,6 +42,42 @@ def bridge_cert_path() -> Path:
     return data_dir() / "bridge-cert.pem"
 
 
+def app_lock_path() -> Path:
+    """The file the menu bar app holds a lock on while it runs (decision 0032)."""
+    return data_dir() / "app.lock"
+
+
+def app_lock_held(path: Path) -> bool:
+    """Whether another process holds an exclusive lock on `path`.
+
+    Fails closed: a missing file, one that isn't a regular file, or any
+    error means no. Never creates the file or waits.
+    """
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return False
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True  # the app holds it
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    except OSError:
+        return False
+    else:
+        return False
+    finally:
+        os.close(fd)
+
+
+def app_is_running() -> bool:
+    """Whether the menu bar app is running, for this data folder."""
+    return app_lock_held(app_lock_path())
+
+
 def log_dir() -> Path:
     return data_dir() / "logs"
 

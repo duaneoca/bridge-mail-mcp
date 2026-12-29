@@ -2,7 +2,7 @@
 
 The bridge-mail-mcp menu bar app shows whether everything is working, lists what the assistant did, and lets you change what it's allowed to do without Terminal. It needs macOS 15 or later.
 
-The app is optional. The server enforces every rule on its own, whether the app is open, closed, or not installed. Quitting the app changes nothing about what the assistant can do.
+From 0.4.0, the app is the switch for the assistant's access. While it's open and the envelope is in the menu bar, the assistant can use the tools your settings allow. While it's closed, every tool refuses, for every AI app on this Mac and for remote callers. The server still enforces every rule itself; the app only has to be open. See [when the app is closed](#when-the-app-is-closed).
 
 The app is a download from release 0.2.0 on, signed and checked by Apple. See [install the menu bar app](install.md#optional-install-the-menu-bar-app).
 
@@ -67,7 +67,7 @@ Changes save at once and apply to the assistant's next tool call. You don't need
 - **Don't move mail into these folders.** The assistant can't move mail into these folders, or into any folder inside them. It can still read the mail in them. Click **+** to add a folder, as Bridge names it (for example `Folders/Receipts`). To remove one, select it and click **-** or press Delete. The app compares names the way the server does, ignoring capitals and a trailing `/`, so it won't add the same folder twice. Trash and Spam are always on the list and can't be removed. Invisible characters in a name, such as the ones some emoji carry, are shown as escapes like `\ufe0f`, so a name that only looks right stands out.
 - **Pause.** Makes every tool refuse, including `get_permissions`, until you resume. The same as `bridge-mail-mcp pause` for a working settings file. If the file has a problem, every tool already refuses, and only the `pause` command can replace the broken file. If Pause fails for any reason, the message gives that command to run in Terminal.
 - **Log subjects.** Adds message subjects to the activity log. Off by default, because any program running as you can read the log.
-- **Open at Login.** Opens the menu bar app when you log in to your Mac. It's off until you turn it on. The assistant's access works the same whether or not the app is open.
+- **Open at Login.** Opens the menu bar app when you log in to your Mac. It's off until you turn it on. Turn it on if you want the assistant, or a remote agent, to have access after your Mac restarts without opening the app yourself.
 - **Check for updates once a day.** On unless you turn it off. See [updates](#updates).
 
 The app saves your change the same careful way the `settings` commands do: it checks the result first, so it never writes a broken file, and it waits for any other program that is changing the settings at the same moment.
@@ -137,8 +137,18 @@ To update, download the disk image from the release page, quit the app, and drag
 
 Its only connection off your Mac is the [update check](#updates), to GitHub. Its only changes to anything on your Mac are saving `settings.json` when you change a setting or save the account in Setup, running the server's `app` commands from Setup, putting the server it carries in `runtime/` (see above), and asking macOS (`/bin/launchctl`) to start or stop the remote server registered by `bridge-mail-mcp remote register` when you use the Remote access switch. After an update it runs that `remote register` itself, from the new copy.
 
+## When the app is closed
+
+Every tool refuses while the app is closed, including `get_permissions`, and the assistant gets the message "The bridge-mail-mcp app isn't open, so every tool refuses. Ask the user to open it." Each refusal is recorded in the activity log, so you see it in the Activity list once you open the app. The tools work again within a moment of opening it; your AI app doesn't need a restart.
+
+Your AI app may still start bridge-mail-mcp while the app is closed. That's how AI apps run their tools. That copy can't do anything until the app opens.
+
+The app shows that it's open by holding a lock on a file, `app.lock`, in the data folder. macOS lets go of it the moment the app quits or crashes, so the tools stop at once. If the app can't hold the file, Status and Activity shows a red **The assistant's tools are off because of app.lock** line; see [troubleshooting](troubleshooting.md#the-assistants-tools-are-off-because-of-applock).
+
+**Pause** stops the tools while the app stays open.
+
 ## Quit or remove the app
 
-Quit from the menu. The server keeps running under your last saved settings while your AI app is open.
+Quit from the menu. Every tool refuses until you open the app again.
 
-To remove the app, quit it and move it from Applications to the Trash. Your settings and activity log stay where they are, and the server keeps working.
+To remove the app, quit it and move it from Applications to the Trash. Your settings and activity log stay where they are.

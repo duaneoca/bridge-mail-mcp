@@ -268,7 +268,7 @@ private struct OpenAtLoginSection: View {
                         if let message { Alerts.show(message) }
                     }))
             Text(
-                "Opens this menu bar app when you log in to your Mac. The assistant's access works the same whether or not this app is open."
+                "Opens this menu bar app when you log in to your Mac. The assistant can use bridge-mail-mcp only while this app is open, so turn this on to keep access after a restart."
             )
             .font(.caption).foregroundStyle(.secondary)
             @Bindable var updates = updates

@@ -144,6 +144,19 @@ def test_pause_and_bad_settings_come_before_remote_off() -> None:
     assert refusal.code == "settings_invalid"
 
 
+def test_a_closed_app_refuses_remote_callers_too() -> None:
+    closed = Settings(profile="organize", remote=READY, app_closed=True)
+    assert policy.allowed_tools(closed, remote(*ALL_SCOPES)) == frozenset()
+    assert policy.check_call(closed, "search", {}, remote(*ALL_SCOPES)) == policy.Refusal(
+        "app_not_running", policy.APP_NOT_RUNNING
+    )
+    # Named before remote access being off, so the user knows to open the app first.
+    off = Settings(profile="organize", app_closed=True)
+    refusal = policy.check_call(off, "search", {}, remote(*ALL_SCOPES))
+    assert refusal is not None
+    assert refusal.code == "app_not_running"
+
+
 def test_refusals_name_the_limit_that_refused() -> None:
     organize = Settings(profile="organize", remote=READY)
     refusal = policy.check_call(organize, "move_message", {}, remote(*ALL_SCOPES))

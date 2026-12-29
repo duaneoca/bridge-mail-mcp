@@ -61,6 +61,11 @@ public final class AppModel {
     /// it already there. Nil for a build that carries none.
     public private(set) var installedVersion: ReleaseVersion?
     private var installStarted = false
+    /// The lock that lets the server's tools work while the app runs, or nil
+    /// in tests (decision 0032).
+    private let presence: AppPresence?
+    /// Why the app couldn't hold that lock, if it couldn't.
+    public private(set) var presenceFailure: AppPresence.Failure?
 
     /// The command that pauses bridge-mail-mcp from Terminal, which works even
     /// when the app can't save.
@@ -68,13 +73,16 @@ public final class AppModel {
 
     /// A model for the given files and remote service. `installer` puts the
     /// server the app carries in place at `start`; nil, as in tests, leaves
+    /// it alone. `presence` is taken at each refresh until held; nil leaves
     /// it alone. `defaultFolder` and `clock` are replaceable for tests.
     public init(
         reader: ActivityReader = .standard(), store: SettingsStore = .standard(),
         service: RemoteService = .standard(), installer: RuntimeInstaller? = nil,
-        commands: ServerCommands? = nil, defaultFolder: String = SettingsStore.defaultFolder,
+        commands: ServerCommands? = nil, presence: AppPresence? = nil,
+        defaultFolder: String = SettingsStore.defaultFolder,
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
+        self.presence = presence
         self.defaultFolder = defaultFolder
         self.reader = reader
         self.store = store
@@ -91,11 +99,13 @@ public final class AppModel {
         let installer = RuntimeInstaller.standard(dataFolder: store.folder)
         return AppModel(
             store: store, installer: installer,
-            commands: ServerCommands(python: installer.python, dataFolder: store.folder))
+            commands: ServerCommands(python: installer.python, dataFolder: store.folder),
+            presence: AppPresence(folder: store.folder))
     }
 
     /// Read both files once and update everything shown.
     public func refresh() async {
+        holdPresence()
         readsStarted += 1
         let number = readsStarted
         let request = feed.request(now: clock())
@@ -122,8 +132,20 @@ public final class AppModel {
         status = StatusModel.evaluate(
             feed: feed, settings: loaded, now: clock(), remoteStartedAt: remoteStartedAt,
             remoteStoppedAt: remoteStoppedAt, remoteOtherFolder: remoteOtherFolder != nil,
-            runtime: runtime, installed: installedVersion)
+            runtime: runtime, installed: installedVersion, presence: presenceFailure)
         hasRead = true
+    }
+
+    /// Take `app.lock` if this app doesn't hold it yet. Another copy holding
+    /// it is fine: the tools work while any copy runs.
+    private func holdPresence() {
+        guard let presence, !presence.isHeld else { return }
+        do {
+            _ = try presence.take()
+            presenceFailure = nil
+        } catch {
+            presenceFailure = error
+        }
     }
 
     /// Ask launchctl which data folder the remote service uses, every

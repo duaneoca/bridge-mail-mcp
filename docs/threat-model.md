@@ -71,7 +71,7 @@ Bridge runs on your Mac and listens only on this computer. bridge-mail-mcp conne
 
 ## The menu bar app
 
-The [menu bar app](app.md) is part of every release from 0.2.0 on. It is optional and isn't part of how the assistant reaches your mail. The server enforces every rule whether or not the app is running.
+The [menu bar app](app.md) is part of every release from 0.2.0 on. It isn't part of how the assistant reaches your mail: the server enforces every rule. From 0.4.0, every tool refuses while the app is closed, so the envelope in the menu bar shows when the assistant has access. The server learns the app is open from a lock the app holds on `app.lock`. Any program running as you could hold that lock, as it could change your settings; the check is there to show you when access is on, not to stop such a program.
 
 - It never connects to Bridge and never reads or stores your Bridge password.
 - Its only changes to your Mac are saving `settings.json` when you change a setting, with the same checks the `settings` commands use, and, from 0.3.0, asking macOS to start or stop the remote server when you use the **Remote access** switch. It won't change a missing or broken settings file.

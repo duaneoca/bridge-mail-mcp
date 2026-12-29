@@ -55,6 +55,7 @@ testpaths = ["tests"]
 addopts = "-ra --strict-markers -m 'not integration'"
 markers = [
   "integration: needs GreenMail running in Docker (docker compose -f server/tests/docker-compose.yml up -d)",
+  "real_app_check: the test asks the real app lock instead of treating the app as open",
 ]
 
 [tool.coverage.run]

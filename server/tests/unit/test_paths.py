@@ -1,3 +1,5 @@
+import errno
+import fcntl
 import os
 import sqlite3
 import subprocess
@@ -7,6 +9,109 @@ from pathlib import Path
 import pytest
 
 from bridge_mail_mcp import paths
+
+
+def test_the_app_lock_is_in_the_data_folder(data_home: Path) -> None:
+    assert paths.app_lock_path() == data_home / "app.lock"
+
+
+def test_no_lock_file_means_no_app(tmp_path: Path) -> None:
+    assert not paths.app_lock_held(tmp_path / "app.lock")
+    assert not (tmp_path / "app.lock").exists()  # never created
+
+
+def test_a_lock_file_nobody_holds_means_no_app(tmp_path: Path) -> None:
+    lock = tmp_path / "app.lock"
+    lock.touch(mode=0o600)
+    assert not paths.app_lock_held(lock)
+
+
+def test_a_held_lock_means_the_app_runs(tmp_path: Path) -> None:
+    lock = tmp_path / "app.lock"
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert paths.app_lock_held(lock)
+        assert paths.app_lock_held(lock)  # asking doesn't take it
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        assert not paths.app_lock_held(lock)
+    finally:
+        os.close(fd)
+
+
+def test_asking_leaves_the_lock_free_for_the_app(tmp_path: Path) -> None:
+    lock = tmp_path / "app.lock"
+    lock.touch(mode=0o600)
+    assert not paths.app_lock_held(lock)
+    fd = os.open(lock, os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises if the probe kept a lock
+    finally:
+        os.close(fd)
+
+
+def test_a_lock_held_by_another_process_means_the_app_runs(tmp_path: Path) -> None:
+    lock = tmp_path / "app.lock"
+    holder = subprocess.Popen(  # noqa: S603 - fixed arguments
+        [
+            sys.executable,
+            "-c",
+            "import fcntl, os, sys; fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600); "
+            "fcntl.flock(fd, fcntl.LOCK_EX); print('held', flush=True); sys.stdin.read()",
+            str(lock),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline() == "held\n"
+        assert paths.app_lock_held(lock)
+    finally:
+        holder.kill()
+        holder.wait()
+    assert not paths.app_lock_held(lock)  # the lock goes with the process
+
+
+@pytest.mark.parametrize("kind", ["symlink", "folder", "fifo"])
+def test_anything_but_a_plain_file_means_no_app(tmp_path: Path, kind: str) -> None:
+    lock = tmp_path / "app.lock"
+    if kind == "symlink":
+        target = tmp_path / "real"
+        fd = os.open(target, os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        lock.symlink_to(target)
+    elif kind == "folder":
+        lock.mkdir()
+    else:
+        os.mkfifo(lock)
+    assert not paths.app_lock_held(lock)
+
+
+@pytest.mark.real_app_check
+def test_app_is_running_asks_the_data_folders_lock(data_home: Path) -> None:
+    data_home.mkdir(mode=0o700)
+    assert not paths.app_is_running()
+    fd = os.open(data_home / "app.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        assert paths.app_is_running()
+    finally:
+        os.close(fd)
+
+
+def test_a_file_that_cant_be_locked_means_no_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = tmp_path / "app.lock"
+    lock.touch(mode=0o600)
+
+    def unsupported(_fd: int, _operation: int) -> None:
+        raise OSError(errno.EOPNOTSUPP, "not supported")
+
+    monkeypatch.setattr(fcntl, "flock", unsupported)
+    assert not paths.app_lock_held(lock)
 
 
 def test_default_data_dir_is_application_support(monkeypatch: pytest.MonkeyPatch) -> None:

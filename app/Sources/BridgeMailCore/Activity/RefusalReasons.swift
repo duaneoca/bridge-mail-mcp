@@ -4,6 +4,7 @@
 /// can write is listed here.
 public enum RefusalReasons {
     static let texts: [String: String] = [
+        "app_not_running": "The bridge-mail-mcp app wasn't open",
         "bad_argument": "The tool was given an argument it can't use",
         "bad_folder": "Folder names can't contain control characters",
         "calls_too_fast": "The remote caller made too many calls in a short time",

@@ -28,7 +28,7 @@ import signal
 import time
 import traceback
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import FrameType
 from typing import Any, Final, Literal
@@ -175,15 +175,33 @@ class Guard:
     handlers: Mapping[str, Handler] = field(default_factory=lambda: dict(tools.TOOLS))
     opener: OpenerFactory = tools.bridge_opener
     monotonic: Callable[[], float] = time.monotonic
+    # Whether the menu bar app runs: every tool refuses while it doesn't
+    # (decision 0032). Looked up at each call, so tests can replace it.
+    app_running: Callable[[], bool] = field(
+        default=lambda: paths.app_is_running()  # noqa: PLW0108 - looked up at each call
+    )
     _logged_problem: str | None = field(default=None, init=False)
+    _logged_app_closed: bool | None = field(default=None, init=False)
 
     def settings(self) -> LoadedSettings:
+        """The settings for a call: the file's, refusing every tool while the app is closed."""
         loaded = self.store.current()
         if loaded.problem is not None and loaded.problem != self._logged_problem:
             # The problem can quote the settings file: server.log only.
             _log.warning("Refusing tool calls because %s", loaded.problem, extra=logs.FILE_ONLY)
         self._logged_problem = loaded.problem
-        return loaded
+        if loaded.settings.locked is not None:
+            return loaded  # already refuses everything
+        closed = not self.app_running()
+        if closed != self._logged_app_closed:
+            if closed:
+                _log.info("The bridge-mail-mcp app isn't open: every tool refuses until it is")
+            elif self._logged_app_closed is not None:
+                _log.info("The bridge-mail-mcp app is open again")
+            self._logged_app_closed = closed
+        if not closed:
+            return loaded
+        return replace(loaded, settings=replace(loaded.settings, app_closed=True))
 
     def run(self, tool: str, args: object, context: CallContext | None = None) -> Outcome:
         """Never raises: anything unexpected becomes a fixed sentence, detail in server.log.

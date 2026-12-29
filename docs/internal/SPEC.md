@@ -79,7 +79,7 @@ Code: `server/src/bridge_mail_mcp/auth/` (`fetch.py`, `keys.py`, `verify.py`). `
 #### Per-call checks
 
 - Every call carries a `CallContext`: its transport, its caller (`local` for stdio, the token's subject for HTTP), and for HTTP the token's scopes. An HTTP context without scopes, or a stdio one with them, can't be built. Tools never branch on the transport; the policy does.
-- `policy.check_call` and `policy.allowed_tools` take the context. For HTTP, the allowed tools are the local ones intersected with the `remote.max_profile` tools and the scope tools. The order of refusals is: missing or invalid settings, kill switch, remote access off or incomplete (`remote_off`), no `mail:read` scope (`no_read_scope`), subject no longer in `remote.allowed_subjects` (`subject_not_allowed`, checked on every call so removing a subject takes effect at once), unknown tool, bad arguments, then the profile (`not_allowed`, `mark_as_read_not_allowed`) or the remote limits (`remote_not_allowed`).
+- `policy.check_call` and `policy.allowed_tools` take the context. For HTTP, the allowed tools are the local ones intersected with the `remote.max_profile` tools and the scope tools. The order of refusals is: missing or invalid settings, kill switch, the menu bar app not running (`app_not_running`), remote access off or incomplete (`remote_off`), no `mail:read` scope (`no_read_scope`), subject no longer in `remote.allowed_subjects` (`subject_not_allowed`, checked on every call so removing a subject takes effect at once), unknown tool, bad arguments, then the profile (`not_allowed`, `mark_as_read_not_allowed`) or the remote limits (`remote_not_allowed`).
 - The check each tool repeats just before STORE, MOVE, or APPEND uses the same context, so a remote caller is refused there too if remote access was switched off mid-call.
 - `tools/list` is filtered per caller by the same function. `get_permissions` adds `remote_limit` for remote callers.
 - The HTTP guard has no default context: a call that reaches it without one is refused with the internal error sentence and recorded in the activity log as caller `unknown`, reason `no_caller`. `CallContext` checks at run time that the transport is `stdio` or `http`, that scopes are a `frozenset` of strings, and that the caller isn't empty; anything other than the local stdio caller counts as remote. `Guard.context` has no default and is never changed per call: the HTTP server passes each request's context to `Guard.run`, and to the tool list, per request. That context is built from the verified token the bearer middleware put on the HTTP request that carried the message (`ctx.request`), never from anything in the MCP message itself; without a verified token with a subject there is no context, and the call is refused as `no_caller`.
@@ -308,9 +308,11 @@ There is no delete tool and no general send tool. These are not disabled; they d
 
 Kill switch on: every tool, including `get_permissions`, returns "bridge-mail-mcp is paused by the user."
 
+Menu bar app not running: every tool, including `get_permissions`, on every transport, returns "The bridge-mail-mcp app isn't open, so every tool refuses. Ask the user to open it." The app holds an exclusive `flock` on `app.lock` in the data folder while it runs; the guard tries a shared lock without waiting before every call and again before any change, and a lock it gets, or a file it can't open, means no app. See `decisions/0032-tools-need-the-app.md`.
+
 Settings missing, unreadable, or invalid: every tool, including `get_permissions`, refuses with the messages in section 3. No profile applies.
 
-`tools/list` shows `get_permissions` and the tools the current settings allow, with a cache lifetime of zero; when locked or paused it shows only `get_permissions`, so the assistant can still learn why everything refuses. The heartbeat loop reads the settings file every 2 seconds. When the set of allowed tools changes, the server sends `notifications/tools/list_changed`: on the handshake protocol (2025-11-25) over the connection, and on 2026-07-28 to clients listening with `subscriptions/listen`. Clients may not refresh mid-session, so call-time checks are the real enforcement.
+`tools/list` shows `get_permissions` and the tools the current settings allow, with a cache lifetime of zero; when locked, paused, or the app isn't running it shows only `get_permissions`, so the assistant can still learn why everything refuses. The heartbeat loop reads the settings file every 2 seconds. When the set of allowed tools changes, the server sends `notifications/tools/list_changed`: on the handshake protocol (2025-11-25) over the connection, and on 2026-07-28 to clients listening with `subscriptions/listen`. Clients may not refresh mid-session, so call-time checks are the real enforcement.
 
 ## 6. Security model
 
@@ -481,6 +483,7 @@ CI cannot run Bridge. The docs state what CI covers and what the manual checklis
 | Release format from 0.4.0 | Disk image, Apple silicon only | `decisions/0028-disk-image-apple-silicon.md` |
 | Private folders | The user chooses which folders are readable; settings format 3 | `decisions/0029-private-folders.md` |
 | Checks that need a Mac | `scripts/check-mac.sh` on the owner's Mac posts the required `mac (local)` check; GitHub's macOS jobs run only by hand | `decisions/0031-mac-checks-run-locally.md` |
+| Tools need the app | Every tool refuses while the menu bar app isn't running; the app holds a lock on `app.lock` that the server checks before each call | `decisions/0032-tools-need-the-app.md` |
 
 ### Open
 
