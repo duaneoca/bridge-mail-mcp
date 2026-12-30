@@ -197,7 +197,15 @@ On a new account during its trial, **Enable RBAC**, **Add Permissions in the Acc
 
 ## Step 3: tell bridge-mail-mcp about it
 
-Run these from the server folder, replacing the example values with yours:
+In the [menu bar app](app.md), choose **Settings…** and open the **Remote** tab. Under **Setup**, fill in:
+
+- **Public address**: the address from step 1, for example `https://mail.yourdomain.com/mcp`.
+- **Issuer**: the issuer from step 2, for example `https://your-name.us.auth0.com/`.
+- **Allowed subjects**: the user ID from step 2, for example `auth0|65f1...`. Click **Add**.
+
+The remote limit starts at **Read only**, so remote agents can only read. To let them draft, move, and flag mail, as long as your local profile allows it too, choose **Same as Permissions tab** under **Remote limit**.
+
+If you installed from source, you can run these from the server folder instead, replacing the example values with yours:
 
 ```bash
 cd ~/bridge-mail-mcp/server
@@ -227,7 +235,7 @@ Changes to subjects, the ceiling, the issuer, and the on or off switch apply to 
 
 ## Step 4: start the remote server
 
-Register it with macOS once. This records where bridge-mail-mcp is installed, so run it again if you move or reinstall bridge-mail-mcp:
+The menu bar app registers the remote server with macOS the first time you switch remote access on. If you installed from source, register it once yourself. This records where bridge-mail-mcp is installed, so run it again if you move or reinstall bridge-mail-mcp:
 
 ```bash
 uv run bridge-mail-mcp remote register

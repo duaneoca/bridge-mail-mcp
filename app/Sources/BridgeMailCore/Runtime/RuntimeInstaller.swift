@@ -326,19 +326,7 @@ public struct RuntimeInstaller: Sendable {
         if let state, state.environmentFound, state.dataFolder != nil { return .otherFolder }
         // A stopped service's folder is only in its plist.
         if service.plistSetsDataFolder { return .otherFolder }
-        let output: RemoteService.Output
-        do {
-            output = try run(
-                python, ["-I", "-B", "-m", "bridge_mail_mcp", "remote", "register"],
-                Self.registerSeconds)
-        } catch let error as RemoteServiceError {
-            throw RuntimeInstallError.remoteFailed(Self.describe(error))
-        }
-        guard output.status == 0 else {
-            let first = output.text.split(whereSeparator: \.isNewline).first
-                .map { String($0.prefix(300)) }
-            throw RuntimeInstallError.remoteFailed(first ?? "exit status \(output.status)")
-        }
+        try runRemote("register")
         var restarted = false
         if state != nil {
             do {
@@ -351,6 +339,41 @@ public struct RuntimeInstaller: Sendable {
         }
         unlink(marker)
         return .refreshed(restarted: restarted)
+    }
+
+    /// Register the remote server with macOS from `current`, with the
+    /// server's own `remote register`, as the Remote tab's switch and its
+    /// Register button do. With `fresh`, `remote unregister` runs first: for
+    /// a remote server registered with another data folder, which it stops.
+    ///
+    /// Like `refreshRemote`, it registers the default data folder, so only
+    /// the app using that folder may call it.
+    public func registerRemote(fresh: Bool) throws {
+        guard FileManager.default.isExecutableFile(atPath: python) else {
+            throw RuntimeInstallError.notInstalled
+        }
+        let lock = try takeLock()
+        defer { close(lock) }
+        guard try installedName() != nil else { throw RuntimeInstallError.notInstalled }
+        if fresh { try runRemote("unregister") }
+        try runRemote("register")
+    }
+
+    /// Run `bridge-mail-mcp remote <action>` from `current`, with no environment.
+    private func runRemote(_ action: String) throws {
+        let output: RemoteService.Output
+        do {
+            output = try run(
+                python, ["-I", "-B", "-m", "bridge_mail_mcp", "remote", action],
+                Self.registerSeconds)
+        } catch let error as RemoteServiceError {
+            throw RuntimeInstallError.remoteFailed(Self.describe(error))
+        }
+        guard output.status == 0 else {
+            let first = output.text.split(whereSeparator: \.isNewline).first
+                .map { String($0.prefix(300)) }
+            throw RuntimeInstallError.remoteFailed(first ?? "exit status \(output.status)")
+        }
     }
 
     // MARK: Checks
@@ -544,6 +567,8 @@ public enum RuntimeInstallError: Error, Equatable, Sendable {
     case switchFailed(String)
     case remoteFailed(String)
     case busy
+    /// The server isn't in place yet, so it can't be run.
+    case notInstalled
 
     /// What to tell the user, after "The server couldn't be put in place".
     public var message: String {
@@ -571,6 +596,8 @@ public enum RuntimeInstallError: Error, Equatable, Sendable {
                 + "app, then open it again."
         case .remoteFailed(let why):
             return "The remote server couldn't be switched to the new version: \(why)"
+        case .notInstalled:
+            return "The server isn't in place yet. Quit the app and open it again."
         }
     }
 }
@@ -606,7 +633,8 @@ public enum RuntimeStatus: Sendable, Equatable {
             return StatusLine(
                 .server, .notice, "The remote server wasn't switched to the new version",
                 detail: "It uses another data folder, which this app doesn't manage. "
-                    + "Register it again from the command line.")
+                    + "To have this app manage it, use Register It with This App\u{2019}s Folder "
+                    + "on the Remote tab.")
         }
     }
 }

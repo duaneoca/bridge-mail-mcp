@@ -530,3 +530,59 @@ struct RuntimeInstallInAppTests {
         #expect(RuntimeStatus.remoteOtherFolder.line.level == .notice)
     }
 }
+
+extension RuntimeInstallerTests {
+    @Test func registeringRunsTheServersOwnRegisterFromCurrent() throws {
+        let runtime = try FakeRuntime()
+        _ = try installer(runtime).install()
+        try installer(runtime).registerRemote(fresh: false)
+        let arguments = programs.calls.filter { $0.0.hasSuffix("/current/bin/python3") }.map(\.1)
+        #expect(arguments == [["-I", "-B", "-m", "bridge_mail_mcp", "remote", "register"]])
+    }
+
+    @Test func registeringFreshUnregistersFirst() throws {
+        let runtime = try FakeRuntime()
+        _ = try installer(runtime).install()
+        try installer(runtime).registerRemote(fresh: true)
+        let actions = programs.calls.filter { $0.0.hasSuffix("/current/bin/python3") }
+            .compactMap(\.1.last)
+        #expect(actions == ["unregister", "register"])
+    }
+
+    @Test func registeringNeedsTheServerInPlace() throws {
+        let runtime = try FakeRuntime()
+        #expect(throws: RuntimeInstallError.notInstalled) {
+            try installer(runtime).registerRemote(fresh: false)
+        }
+        #expect(programs.calls.isEmpty)
+    }
+
+    @Test func aRegisterThatFailsSaysWhy() throws {
+        let runtime = try FakeRuntime()
+        _ = try installer(runtime).install()
+        programs.registerStatus = 1
+        #expect(throws: RuntimeInstallError.remoteFailed("Couldn't register")) {
+            try installer(runtime).registerRemote(fresh: false)
+        }
+    }
+
+    @MainActor
+    @Test func theModelRegistersOnlyForTheDefaultFolder() async throws {
+        let runtime = try FakeRuntime()
+        let installer = installer(runtime)
+        _ = try installer.install()
+        let other = AppModel(
+            reader: ActivityReader(path: data.path + "/activity.db"), store: data.store,
+            installer: installer, defaultFolder: data.path + "/elsewhere")
+        #expect(!other.canRegisterRemote)
+        let model = AppModel(
+            reader: ActivityReader(path: data.path + "/activity.db"), store: data.store,
+            installer: installer, defaultFolder: data.path)
+        #expect(model.canRegisterRemote)
+        #expect(await model.registerRemote(fresh: false) == nil)
+        programs.registerStatus = 1
+        #expect(
+            await model.registerRemote(fresh: false)
+                == "The remote server couldn't be registered with macOS: Couldn't register")
+    }
+}

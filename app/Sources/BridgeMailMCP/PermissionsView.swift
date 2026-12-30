@@ -28,14 +28,43 @@ struct PermissionsView: View {
                     .textSelection(.enabled)
                     .lineLimit(12)
                     .clipped()
-                Text("Every tool refuses until it's fixed. To see the problem, run:")
-                CommandText(command: Links.settingsShowCommand)
-                Text("To make every tool refuse on purpose while you fix it, run:")
-                CommandText(command: AppModel.pauseCommand)
+                if model.canRepair {
+                    Text(
+                        "Every tool refuses until it's fixed. Repair replaces it with a paused file that keeps your Bridge account, after saving a copy. You then set your other choices again."
+                    )
+                    RepairButton(model: model)
+                } else {
+                    Text("Every tool refuses until it's fixed. To see the problem, run:")
+                    CommandText(command: Links.settingsShowCommand)
+                    Text("To make every tool refuse on purpose while you fix it, run:")
+                    CommandText(command: AppModel.pauseCommand)
+                }
                 OpenAtLoginSection()
             }
             .formStyle(.grouped)
         }
+    }
+}
+
+/// Replaces a settings file with a problem with a paused one, after asking.
+struct RepairButton: View {
+    let model: AppModel
+
+    var body: some View {
+        Button("Repair\u{2026}") { Self.repair(model) }
+            .disabled(model.isSaving)
+    }
+
+    /// Ask, then repair and say what happened.
+    @MainActor
+    static func repair(_ model: AppModel) {
+        guard
+            Alerts.confirm(
+                "Repair the settings file?",
+                "A copy of the file is saved in the data folder. Then it\u{2019}s replaced with one that keeps your Bridge account and is paused, so every tool refuses until you turn Pause off. Every other setting goes back to its default, including remote access, which turns off.",
+                action: "Repair")
+        else { return }
+        Task { @MainActor in Alerts.show(await model.repair()) }
     }
 }
 

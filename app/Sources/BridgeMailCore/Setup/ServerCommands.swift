@@ -117,6 +117,17 @@ public struct ServerCommands: Sendable {
         _ = try call(["store-password"], input: bytes, seconds: Self.passwordSeconds)
     }
 
+    /// `app repair`: pause, and replace an invalid settings file with a
+    /// paused one that keeps only its account, after backing it up.
+    public func repair() throws -> RepairReport {
+        let answer = try call(["repair"], seconds: Self.quickSeconds)
+        guard let kept = answer["kept_account"] as? Bool else { throw Self.unreadable }
+        let backup = (answer["backup"] as? String).flatMap { name in
+            RepairReport.isBackupName(name) ? name : nil
+        }
+        return RepairReport(backup: backup, keptAccount: kept)
+    }
+
     // MARK: Running
 
     static let unreadable = ServerCommandError.refused(
@@ -184,6 +195,23 @@ public struct CheckReport: Sendable, Equatable {
 
     /// Whether every part is fine.
     public var allOK: Bool { items.allSatisfy(\.ok) }
+}
+
+/// What `app repair` did.
+public struct RepairReport: Sendable, Equatable {
+    /// The backup's file name in the data folder, if the file was invalid.
+    public let backup: String?
+    /// Whether the account was kept from the invalid file.
+    public let keptAccount: Bool
+
+    /// A backup name as the server makes it: no folder, nothing to escape.
+    static func isBackupName(_ name: String) -> Bool {
+        let prefix = "settings.json.invalid-"
+        return name.hasPrefix(prefix) && name.count <= 80
+            && name.dropFirst(prefix.count).allSatisfy {
+                $0.isASCII && ($0.isNumber || $0.isUppercase || $0 == "-")
+            }
+    }
 }
 
 /// What `app certificate` found.

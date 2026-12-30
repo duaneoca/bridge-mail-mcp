@@ -67,29 +67,32 @@ Changes save at once and apply to the assistant's next tool call. You don't need
 - **Profile.** **Read only** (the default), **Organize** (also drafts, moves, and flags), or **Custom**. It applies to every AI app, on this Mac and remote. The Remote tab can limit remote callers further, but never give them more. See [profiles](configuration.md#profiles).
 - **Tools.** Under Custom, one switch each for `create_draft`, `move_message`, and `set_flags`. The read tools are always on. Switching to Custom turns on whichever of these the settings file already had on, so check the switches after you choose it.
 - **Don't move mail into these folders.** The assistant can't move mail into these folders, or into any folder inside them. It can still read the mail in them. Click **+** to add a folder, as Bridge names it (for example `Folders/Receipts`). To remove one, select it and click **-** or press Delete. The app compares names the way the server does, ignoring capitals and a trailing `/`, so it won't add the same folder twice. Trash and Spam are always on the list and can't be removed. Invisible characters in a name, such as the ones some emoji carry, are shown as escapes like `\ufe0f`, so a name that only looks right stands out.
-- **Pause.** Makes every tool refuse, including `get_permissions`, until you resume. The same as `bridge-mail-mcp pause` for a working settings file. If the file has a problem, every tool already refuses, and only the `pause` command can replace the broken file. If Pause fails for any reason, the message gives that command to run in Terminal.
+- **Pause.** Makes every tool refuse, including `get_permissions`, until you resume. The same as `bridge-mail-mcp pause` for a working settings file. If the file has a problem, every tool already refuses; **Pause** in the menu then offers **Repair** (below) instead.
 - **Log subjects.** Adds message subjects to the activity log. Off by default, because any program running as you can read the log.
 - **Open at Login.** Opens the menu bar app when you log in to your Mac. It's off until you turn it on. Turn it on if you want the assistant, or a remote agent, to have access after your Mac restarts without opening the app yourself.
 - **Check for updates once a day.** On unless you turn it off. See [updates](#updates).
 
 The app saves your change the same careful way the `settings` commands do: it checks the result first, so it never writes a broken file, and it waits for any other program that is changing the settings at the same moment.
 
-If the settings file is missing or has a problem, the app won't change it, so it can't make things worse. The Permissions tab shows the command that fixes it instead. Every call refuses meanwhile, remote ones included, and the Remote tab still offers **Stop the remote server** if it's registered.
+If the settings file is missing, save your account on the [Setup](#setup) tab, which creates it. If it has a problem, the app won't change it, so it can't make things worse. Every call refuses meanwhile, remote ones included, and the Remote tab still offers **Stop the remote server** if it's registered. The Permissions tab shows the problem and a **Repair…** button. After you confirm, Repair:
+
+1. Saves a copy of the file in the data folder, named `settings.json.invalid-` and the time.
+2. Replaces the file with one that keeps your Bridge account and is paused, so every tool still refuses.
+3. Puts every other setting back to its default: the Read only profile, no tool switches, no blocked folders, subjects off, and remote access off.
+
+Set your choices again, then turn **Pause** off. It does the same as `bridge-mail-mcp pause`. Builds made from source can't run Repair, so they show that command instead.
 
 ### Remote
 
-Remote access lets an AI agent in the cloud use your mail tools through a web address. Set it up first with the [remote access guide](remote.md). Until the settings have a `remote` section, this tab only links to the guide.
+Remote access lets an AI agent in the cloud use your mail tools through a web address. Set up the tunnel and identity provider with the [remote access guide](remote.md), then fill in their values under **Setup** at the bottom of this tab.
 
 - **Remote access.** The switch turns the remote server on and off. It does the same as `bridge-mail-mcp remote start` and `remote stop`: switching on saves `remote.enabled` and starts the server, and if the server can't start, the switch goes back to how it was. Switching off saves `remote.enabled` as false first, so remote calls are refused at once and the server stays off at the next login, then stops the server. It tries both even if one fails. While remote access is on, the remote server starts by itself when you log in.
-- The switch can't be turned on until the public address, the issuer, and at least one allowed subject are set, and the remote server is registered with macOS. The tab shows the commands for whatever is missing. Registering is a one-time step in Terminal:
-
-  ```bash
-  cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp remote register
-  ```
+- The switch can't be turned on until the public address, the issuer, and at least one allowed subject are set. The first time you switch it on, the app registers the remote server with macOS, as `bridge-mail-mcp remote register` does. It runs the server the app put in place.
+- **Version.** The version the running remote server reports. After you update the app, it switches the remote server to the new version by itself.
 
 - **Server.** The same as the Remote line in Status and Activity.
 - **Stop the remote server.** Shown when remote access is off but a remote server is still running, for example after a stop that failed. It does the same as switching off.
-- **The remote server uses a different data folder.** Shown at the top of the tab, even before remote access is set up here, when `remote register` was run with `BRIDGE_MAIL_MCP_HOME` set. The server then reads settings the app doesn't change, so the switch can't turn its remote access off. The tab shows the commands that unregister it and register it again with the usual folder.
+- **The remote server uses a different data folder.** Shown at the top of the tab, even before remote access is set up here, when `remote register` was run with `BRIDGE_MAIL_MCP_HOME` set. The server then reads settings the app doesn't change, so the switch can't turn its remote access off. **Register It with This App's Folder…** stops that server and registers it again with the usual folder, after asking. It then follows the settings on this tab.
 - **Remote limit.** What remote callers may use:
   - **Read only** (the default). They can only read, even if the Permissions tab allows more.
   - **Same as Permissions tab.** They get whatever your profile allows, and the text under it says what that is now. If you change the profile, this changes with it.
@@ -97,7 +100,13 @@ Remote access lets an AI agent in the cloud use your mail tools through a web ad
   The line below says what remote callers can do right now. A remote caller's sign-in token can narrow this further, which the app can't see. Pause and the list of folders mail can't be moved into always apply to remote callers too. See [what a remote caller can do](remote.md#what-a-remote-caller-can-do).
 - **Last remote call.** The newest call from a remote agent: the tool, the caller, and the time, however long ago.
 - **Requests refused for authentication.** How many requests the running remote server refused because they had no valid token, and the newest one's time. Anyone who knows your public address can send such requests, so they don't change the icon's color. A large or growing number means someone is trying the address; the [threat model](threat-model.md) says what protects you.
-- **Setup.** The public address, issuer, allowed subjects, and port, read only. Change them with the `settings remote` commands in [step 3 of the guide](remote.md#step-3-tell-bridge-mail-mcp-about-it).
+- **Setup.** The values from [step 3 of the guide](remote.md#step-3-tell-bridge-mail-mcp-about-it). Each is checked the way the server checks it, and saved when you press Return or click **Save**:
+  - **Public address.** The `https://` address your tunnel gives.
+  - **Issuer.** Your identity provider's issuer address, exactly as it gives it.
+  - **Allowed subjects.** Who may use remote access. Paste a subject and click **Add**; click **-** to remove one. The last one can't be removed while remote access is on.
+  - **Port.** Where the remote server listens on `127.0.0.1`, from 1024 to 65535. Point your tunnel at it.
+
+  Changing the address or the port restarts a running remote server, which reads them only when it starts. The other changes apply to the next request.
 
 ### Setup
 
@@ -137,7 +146,7 @@ To update, download the disk image from the release page, quit the app, and drag
 - It doesn't change your AI app's settings.
 - It doesn't start or stop the server your AI app uses. Your AI app does that. The Remote access switch starts and stops only the remote server.
 
-Its only connection off your Mac is the [update check](#updates), to GitHub. Its only changes to anything on your Mac are saving `settings.json` when you change a setting or save the account in Setup, running the server's `app` commands from Setup, putting the server it carries in `runtime/` (see above), and asking macOS (`/bin/launchctl`) to start or stop the remote server registered by `bridge-mail-mcp remote register` when you use the Remote access switch. After an update it runs that `remote register` itself, from the new copy.
+Its only connection off your Mac is the [update check](#updates), to GitHub. Its only changes to anything on your Mac are saving `settings.json` when you change a setting or save the account in Setup, running the server's `app` commands from Setup, putting the server it carries in `runtime/` (see above), and asking macOS (`/bin/launchctl`) to start or stop the remote server when you use the Remote access switch. It runs the server's own `remote register` the first time you switch remote access on, after an update, and from **Register It with This App's Folder…**, and `app repair` from **Repair…**.
 
 ## When the app is closed
 

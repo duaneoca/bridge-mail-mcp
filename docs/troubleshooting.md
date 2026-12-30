@@ -202,7 +202,7 @@ Settings file is invalid, so every tool refuses until it's fixed.
 - If it says `schema_version` should be 2 because the file has a remote section, change `"schema_version": 1` to `"schema_version": 2`. The `settings remote` commands do this for you.
 - If it says the file has a `\u` escape for half of a character pair, search the file for `\ud8`, `\ud9`, `\uda`, `\udb`, `\udc`, `\udd`, `\ude`, and `\udf`. Each one must be part of a pair (such as `\ud83d\udceb`, one emoji). Delete any that stands alone, or type the character itself instead of the escape.
 - The `settings` commands can't repair a broken file. They refuse to change it, so they can't make it worse.
-- To start over from a clean file, run `uv run bridge-mail-mcp pause`. It saves a copy of the broken file and writes a new, paused, read-only file that keeps a correct `account` section. Everything else goes back to the defaults, including blocked folders and remote access (switched off and its settings removed), and `pause` lists what it reset. Copy back what you want from the saved copy or set it again with the `settings` commands, then run `uv run bridge-mail-mcp resume`.
+- To start over from a clean file, click **Repair…** on the menu bar app's Permissions tab, or run `uv run bridge-mail-mcp pause`. Either one saves a copy of the broken file and writes a new, paused, read-only file that keeps a correct `account` section. Everything else goes back to the defaults, including blocked folders and remote access (switched off and its settings removed), and both say what was reset. Copy back what you want from the saved copy or set it again, then turn **Pause** off in the app or run `uv run bridge-mail-mcp resume`.
 
 ### Every tool refuses after setting up remote access
 
@@ -285,11 +285,11 @@ You named a tool that `settings tool` can't switch. The tools you can switch are
 
 ### Remote access wasn't turned on, because remote.public_url, remote.issuer, remote.allowed_subjects isn't set yet
 
-The message lists only what's missing, so you may see one or two of these names. `settings remote on` (and later the app's **Remote access** switch) needs the public address, the issuer, and at least one allowed subject first. Set each one as [remote access step 3](remote.md#step-3-tell-bridge-mail-mcp-about-it) shows, then try again.
+The message lists only what's missing, so you may see one or two of these names. `settings remote on`, and the app's **Remote access** switch, need the public address, the issuer, and at least one allowed subject first. Set each one under **Setup** on the app's Remote tab, or as [remote access step 3](remote.md#step-3-tell-bridge-mail-mcp-about-it) shows, then try again.
 
 ### That isn't a usable address, so nothing was changed
 
-The address given to `settings remote url` or `settings remote issuer` must start with `https://`, use a lower-case host name (not an IP address or `localhost`), and can't contain a user name, `?`, `#`, spaces, letters outside A to Z, `:443`, or `.` and `..` in the path. The full rule is under [`remote`](configuration.md#remote). Copy the address again from your tunnel (for `url`) or your identity provider (for `issuer`), and put it in single quotes if it has unusual characters.
+The public address or issuer, typed on the app's Remote tab or given to `settings remote url` or `settings remote issuer`, must start with `https://`, use a lower-case host name (not an IP address or `localhost`), and can't contain a user name, `?`, `#`, spaces, letters outside A to Z, `:443`, or `.` and `..` in the path. The full rule is under [`remote`](configuration.md#remote). Copy the address again from your tunnel (for `url`) or your identity provider (for `issuer`), and put it in single quotes if it has unusual characters.
 
 ### That subject starts or ends with a space
 
@@ -297,7 +297,7 @@ A subject with a space at either end can never match a token, so it isn't saved.
 
 ### That's the last allowed subject, and remote access is on
 
-Removing it would leave remote access on with nobody allowed in. Run `uv run bridge-mail-mcp settings remote off` first, then remove the subject.
+Removing it would leave remote access on with nobody allowed in. Switch **Remote access** off on the app's Remote tab, or run `uv run bridge-mail-mcp settings remote off`, then remove the subject.
 
 ### The port must be from 1024 to 65535, so nothing was changed
 
@@ -693,7 +693,7 @@ These appear in `logs/server.log` when the remote server can't start, or refuses
 
 ### The remote server isn't registered with macOS yet
 
-`remote start`, and the app's **Remote access** switch, need the service registered first. Run `uv run bridge-mail-mcp remote register` from the server folder, then `remote start` again or switch it on in the app.
+`remote start` needs the service registered first. The menu bar app registers it when you switch **Remote access** on, so switching it on there is the simplest fix. If you installed from source, run `uv run bridge-mail-mcp remote register` from the server folder, then `remote start` again or switch it on in the app.
 
 ### launchctl bootstrap failed (or bootout, print)
 
@@ -974,7 +974,7 @@ The app put a new version of the server in place, but couldn't register the [rem
 
 ### The remote server wasn't switched to the new version
 
-The remote server uses a data folder other than the standard one, set with `BRIDGE_MAIL_MCP_HOME` when it was registered. The app only manages the standard folder, so it left the remote server alone. Register it again from the command line with the same `BRIDGE_MAIL_MCP_HOME`, as in [remote access](remote.md).
+The remote server uses a data folder other than the standard one, set with `BRIDGE_MAIL_MCP_HOME` when it was registered. The app only manages the standard folder, so it left the remote server alone. If you didn't set that folder on purpose, click **Register It with This App's Folder…** on the Remote tab. Otherwise register it again from the command line with the same `BRIDGE_MAIL_MCP_HOME`, as in [remote access](remote.md).
 
 ### No AI app is running bridge-mail-mcp
 
@@ -1004,7 +1004,19 @@ cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
 
 ### The settings file has a problem, so the app won't change it
 
-The settings file has a mistake. The app leaves a broken file alone so it can't make it worse. Every tool refuses until it's fixed. See [the settings file has a problem](#bridge-mail-mcps-settings-file-has-a-problem-so-every-tool-refuses-until-its-fixed) for how to find and fix the mistake.
+The settings file has a mistake. The app leaves a broken file alone so it can't make it worse. Every tool refuses until it's fixed. See [the settings file has a problem](#bridge-mail-mcps-settings-file-has-a-problem-so-every-tool-refuses-until-its-fixed) for how to find and fix the mistake, or click **Repair…** on the Permissions tab to start over from a clean, paused file. See [Permissions](app.md#permissions).
+
+### The settings file wasn't repaired
+
+**Repair…** couldn't replace the file, and changed nothing. The message gives the reason:
+
+- **couldn't be backed up**: the copy of the broken file couldn't be saved, usually because the disk is full. Free some space and try again. While the file is broken, every tool refuses anyway.
+- **another program is changing the settings**: try again in a moment.
+- **This copy of the app has no server to run**: builds made from source can't run Repair. Run `uv run bridge-mail-mcp pause` from the server folder instead.
+
+### The remote server couldn't be registered with macOS
+
+The app tried to register the remote server when you switched **Remote access** on, or from **Register It with This App's Folder…**, and it failed. The message ends with the server's own reason; look it up in [remote access](#remote-access) above. Fix it, then switch **Remote access** on again.
 
 ### Another program is changing the settings. Try again in a moment
 
@@ -1012,7 +1024,7 @@ A `settings` command or another copy of the app was saving the settings at the s
 
 ### Couldn't pause from the app
 
-If **Pause** fails, for example because the settings file has a problem or another program held it too long, the message ends with a command. Run it in Terminal to make every tool refuse at once. It works even when the settings file is broken, because it replaces the file with a clean, paused one:
+If **Pause** fails because another program held the settings too long, try again. If the settings file has a problem, **Pause** offers **Repair…**, which makes every tool refuse at once by replacing the file with a clean, paused one; see [Permissions](app.md#permissions). In a build made from source, the message ends with a command instead. Run it in Terminal. It works even when the settings file is broken:
 
 ```bash
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp pause
