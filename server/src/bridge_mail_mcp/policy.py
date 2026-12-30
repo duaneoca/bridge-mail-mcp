@@ -53,11 +53,11 @@ APP_NOT_RUNNING: Final = (
 )
 NOT_SET_UP: Final = (
     "bridge-mail-mcp isn't set up yet, so every tool refuses. "
-    "The user can run: bridge-mail-mcp setup"
+    "The user can set it up on the Setup tab in the bridge-mail-mcp app."
 )
 SETTINGS_INVALID: Final = (
     "bridge-mail-mcp's settings file has a problem, so every tool refuses until it's fixed. "
-    "The user can see why with: bridge-mail-mcp settings show"
+    "The user can see why on the Permissions tab in the bridge-mail-mcp app."
 )
 MARK_AS_READ_NOT_ALLOWED: Final = (
     "Marking as read isn't allowed by the current profile. Read without mark_as_read to peek."

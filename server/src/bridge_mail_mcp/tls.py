@@ -37,7 +37,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, Literal
 
-from bridge_mail_mcp import paths
+from bridge_mail_mcp import fixes, paths
 
 Security = Literal["starttls", "ssl"]
 
@@ -66,10 +66,7 @@ class PinUnreadableError(TlsError):
     """The pin file exists but can't be used. `why` says what's wrong with it."""
 
     def __init__(self, path: Path, why: str) -> None:
-        super().__init__(
-            f"The pinned certificate at {path} can't be used: {why}. "
-            f"Run: bridge-mail-mcp setup --repin"
-        )
+        super().__init__(f"The pinned certificate at {path} can't be used: {why}. " + fixes.REPIN)
         self.why = why
 
 
@@ -79,8 +76,7 @@ class PinMismatchError(TlsError):
     def __init__(self, expected: str, actual: str) -> None:
         super().__init__(
             "Bridge's certificate changed since you trusted it, so bridge-mail-mcp won't "
-            "connect. If you just updated or reinstalled Bridge, run: "
-            "bridge-mail-mcp setup --repin"
+            "connect. If you just updated or reinstalled Bridge, check the new one. " + fixes.REPIN
         )
         self.expected = expected
         self.actual = actual
@@ -368,9 +364,7 @@ def load_pin(path: Path) -> bytes:
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError as exc:
-        raise NoPinError(
-            "No pinned certificate for Bridge yet. Run: bridge-mail-mcp setup"
-        ) from exc
+        raise NoPinError("No pinned certificate for Bridge yet. " + fixes.SETUP) from exc
     except OSError as exc:
         raise PinUnreadableError(path, exc.strerror or "it can't be opened") from exc
     info = os.fstat(fd)

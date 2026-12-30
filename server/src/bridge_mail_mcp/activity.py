@@ -32,7 +32,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Final, Literal
 
-from bridge_mail_mcp import __version__, logs, paths, policy, tls
+from bridge_mail_mcp import __version__, fixes, logs, paths, policy, tls
 from bridge_mail_mcp.context import LOCAL_STDIO, CallContext, Transport
 from bridge_mail_mcp.settings import LoadedSettings, SettingsStore
 
@@ -903,9 +903,9 @@ class Heartbeat:
             # The MCP client's log gets a fixed line.
             _log.warning("Every tool refuses because %s", problem, extra=logs.FILE_ONLY)
             _log.warning(
-                "Every tool refuses: the settings file is %s. Run: bridge-mail-mcp %s",
+                "Every tool refuses: the settings file is %s. %s",
                 state,
-                "setup" if state == "missing" else "settings show",
+                fixes.SETUP if state == "missing" else fixes.SHOW,
                 extra=logs.STDERR_ONLY,
             )
         elif state == "paused":
@@ -1002,8 +1002,8 @@ class Heartbeat:
         except tls.PinMismatchError as exc:
             self._pin_last_problem = None
             _log.warning(
-                "Bridge's certificate changed since you trusted it. Mail tools refuse until "
-                "you run: bridge-mail-mcp setup --repin"
+                "Bridge's certificate changed since you trusted it, so mail tools refuse. "
+                + fixes.REPIN
             )
             _log.warning(
                 "Trusted certificate %s, Bridge presented %s",

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from bridge_mail_mcp import app_commands, cli, keychain, paths, repair, setup_flow, tls
+from bridge_mail_mcp import app_commands, cli, fixes, keychain, paths, repair, setup_flow, tls
 from bridge_mail_mcp.settings import DEFAULT_SETTINGS, Account, SettingsError, load, save
 from tests.fakebridge import BridgeCertificate, FakeBridge
 
@@ -86,7 +86,7 @@ def test_check_without_settings(monkeypatch: pytest.MonkeyPatch) -> None:
                 "key": "settings",
                 "name": "Settings",
                 "ok": False,
-                "note": "No settings file yet. Run: bridge-mail-mcp setup",
+                "note": "No settings file yet. " + fixes.SETUP,
             }
         ],
     }
