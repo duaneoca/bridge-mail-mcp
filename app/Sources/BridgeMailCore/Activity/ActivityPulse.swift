@@ -1,0 +1,31 @@
+import Foundation
+
+/// Whether the menu bar icon shows its activity dot: for a few seconds after
+/// the app sees a call newer than any it saw before.
+///
+/// Calls already in the log when the app opens don't count, and neither does
+/// a new log file starting its ids again.
+public struct ActivityPulse: Sendable, Equatable {
+    /// How long the dot stays after a new call.
+    public static let seconds: TimeInterval = 3
+
+    private var newest: Int64?
+    private var seenAt: Date?
+
+    /// A pulse that has seen no calls yet.
+    public init() {}
+
+    /// Take in the newest call id after a read.
+    public mutating func update(newestID: Int64?, now: Date) {
+        guard let newestID else { return }
+        if let newest, newestID > newest { seenAt = now }
+        newest = newestID
+    }
+
+    /// Whether the dot shows at `now`. A time before the last new call, such
+    /// as after the clock was set back, doesn't keep it on.
+    public func isOn(at now: Date) -> Bool {
+        guard let seenAt, now >= seenAt else { return false }
+        return now.timeIntervalSince(seenAt) < Self.seconds
+    }
+}
