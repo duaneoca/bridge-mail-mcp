@@ -9,15 +9,22 @@ which backs the invalid file up and then replaces it with a paused one.
 import argparse
 import json
 import os
-import shutil
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from bridge_mail_mcp import __version__, app_commands, keychain, paths, policy, service, setup_flow
+from bridge_mail_mcp import (
+    __version__,
+    app_commands,
+    keychain,
+    paths,
+    policy,
+    repair,
+    service,
+    setup_flow,
+)
 from bridge_mail_mcp.context import LOCAL_STDIO
 from bridge_mail_mcp.settings import (
     LoadedSettings,
@@ -117,6 +124,7 @@ def _add_app_commands(commands: "argparse._SubParsersAction[argparse.ArgumentPar
     )
     trust.add_argument("--fingerprint", required=True)
     actions.add_parser("store-password", help="store the Bridge password read from standard input")
+    actions.add_parser("repair", help="pause, replacing an invalid settings file with a paused one")
 
 
 def _add_remote_settings(actions: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
@@ -377,55 +385,35 @@ def _run_remote_settings(path: Path, args: argparse.Namespace, out: TextIO) -> N
     print(messages[action], file=out)
 
 
-def _back_up(path: Path) -> Path:
-    """Copy the file to a new, never-overwritten, owner-only backup next to it."""
-    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-    for attempt in range(100):
-        suffix = f"-{attempt}" if attempt else ""
-        backup = path.with_name(f"{path.name}.invalid-{stamp}{suffix}")
-        try:
-            fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            continue
-        with os.fdopen(fd, "wb") as target, path.open("rb") as source:
-            shutil.copyfileobj(source, target)
-        return backup
-    raise FileExistsError(f"too many backups named {path.name}.invalid-{stamp}")
-
-
 def _pause(path: Path, out: TextIO) -> None:
-    """Turn the kill switch on. Works even when the settings file is invalid.
-
-    An invalid file is copied to a backup first, then replaced atomically, so
-    there is never a moment with no settings file.
-    """
-    with settings_lock(path):
-        loaded = load(path)
-        if loaded.problem is not None and not loaded.missing:
-            try:
-                backup = _back_up(path)
-            except OSError as exc:
-                raise CommandError(
-                    f"The settings file is invalid and couldn't be backed up "
-                    f"({exc.strerror or exc}), so it wasn't changed. Every tool refuses "
-                    f"while the file is invalid. File: {path}"
-                ) from exc
-            print(f"The settings file was invalid. A copy was saved as {backup}", file=out)
-            account = loaded.settings.account
-            if account is not None:
-                print(
-                    f"Kept the account section from it ({account.bridge_user}, "
-                    f"port {account.imap_port}). Check it's right.",
-                    file=out,
-                )
+    """Turn the kill switch on. Works even when the settings file is invalid."""
+    try:
+        paused = repair.pause(path)
+    except repair.BackupError as exc:
+        raise CommandError(
+            f"The settings file is invalid and couldn't be backed up ({exc.why}), so it "
+            f"wasn't changed. Every tool refuses while the file is invalid. File: {path}"
+        ) from exc
+    except SettingsError as exc:
+        raise CommandError(str(exc)) from exc
+    except OSError as exc:
+        raise _write_problem(path, exc) from exc
+    if paused.backup is not None:
+        print(f"The settings file was invalid. A copy was saved as {paused.backup}", file=out)
+        account = paused.kept_account
+        if account is not None:
             print(
-                "Everything else was reset to the defaults: read-only profile, no tool "
-                "switches, no blocked folders, subjects off, remote access off. To restore "
-                "them, copy them from the saved copy or set them again with "
-                "bridge-mail-mcp settings.",
+                f"Kept the account section from it ({account.bridge_user}, "
+                f"port {account.imap_port}). Check it's right.",
                 file=out,
             )
-        _save(path, replace(loaded.settings, kill_switch=True, locked=None))
+        print(
+            "Everything else was reset to the defaults: read-only profile, no tool "
+            "switches, no blocked folders, subjects off, remote access off. To restore "
+            "them, copy them from the saved copy or set them again with "
+            "bridge-mail-mcp settings.",
+            file=out,
+        )
     print("Paused. Every tool now refuses. To undo: bridge-mail-mcp resume", file=out)
 
 

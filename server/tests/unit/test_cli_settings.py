@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from bridge_mail_mcp import cli, paths
+from bridge_mail_mcp import cli, paths, repair
 from bridge_mail_mcp.cli import EXIT_OK, EXIT_REFUSED, main
 from bridge_mail_mcp.settings import (
     DEFAULT_SETTINGS,
@@ -301,13 +301,13 @@ def test_backup_name_collision_gets_a_suffix(
         def now(_tz: Any) -> Any:
             return datetime(2026, 1, 2, 3, 4, 5, 6, tzinfo=UTC)
 
-    monkeypatch.setattr("bridge_mail_mcp.cli.datetime", FixedClock)
-    first = cli._back_up(path)
-    second = cli._back_up(path)
+    monkeypatch.setattr("bridge_mail_mcp.repair.datetime", FixedClock)
+    first = repair.back_up(path)
+    second = repair.back_up(path)
     for _ in range(98):
-        cli._back_up(path)
+        repair.back_up(path)
     with pytest.raises(FileExistsError):
-        cli._back_up(path)
+        repair.back_up(path)
     assert first.name == "settings.json.invalid-20260102T030405000006Z"
     assert second.name == "settings.json.invalid-20260102T030405000006Z-1"
 
@@ -321,7 +321,7 @@ def test_pause_refuses_when_backup_fails_and_leaves_file(
     def no_space(_path: Path) -> Path:
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(cli, "_back_up", no_space)
+    monkeypatch.setattr(repair, "back_up", no_space)
     code, _ = run("pause")
     assert code == EXIT_REFUSED
     err = capsys.readouterr().err
@@ -341,6 +341,7 @@ def test_write_failure_is_a_plain_message(
         raise OSError(30, "Read-only file system")
 
     monkeypatch.setattr(cli, "save", read_only_disk)
+    monkeypatch.setattr(repair, "save", read_only_disk)
     code, _ = run(*command)
     assert code == EXIT_REFUSED
     err = capsys.readouterr().err
@@ -377,8 +378,9 @@ def test_edits_hold_the_settings_lock(monkeypatch: pytest.MonkeyPatch) -> None:
         held.append(state["inside"])
         save(path, settings)
 
-    monkeypatch.setattr(cli, "settings_lock", tracking_lock)
-    monkeypatch.setattr(cli, "save", checking_save)
+    for module in (cli, repair):
+        monkeypatch.setattr(module, "settings_lock", tracking_lock)
+        monkeypatch.setattr(module, "save", checking_save)
     assert run("settings", "profile", "organize")[0] == EXIT_OK
     assert run("pause")[0] == EXIT_OK
     assert held == [True, True]

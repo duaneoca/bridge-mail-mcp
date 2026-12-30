@@ -10,8 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from bridge_mail_mcp import app_commands, cli, keychain, paths, setup_flow, tls
-from bridge_mail_mcp.settings import DEFAULT_SETTINGS, Account, save
+from bridge_mail_mcp import app_commands, cli, keychain, paths, repair, setup_flow, tls
+from bridge_mail_mcp.settings import DEFAULT_SETTINGS, Account, SettingsError, load, save
 from tests.fakebridge import BridgeCertificate, FakeBridge
 
 USER = "user@example.test"
@@ -491,3 +491,80 @@ def test_any_other_error_answers_without_its_text(monkeypatch: pytest.MonkeyPatc
     assert status == cli.EXIT_REFUSED
     assert answer["error"] == "failed"
     assert PASSWORD not in text
+
+
+# repair
+
+
+def test_repair_replaces_an_invalid_file_and_keeps_the_account(
+    monkeypatch: pytest.MonkeyPatch, home: Path
+) -> None:
+    write_account(1143)
+    path = paths.settings_path()
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["profile"] = "everything"
+    broken = json.dumps(document)
+    path.write_text(broken, encoding="utf-8")
+    status, answer, _ = run(monkeypatch, "repair")
+    assert status == cli.EXIT_OK
+    assert answer["ok"] is True
+    assert answer["kept_account"] is True
+    backup = answer["backup"]
+    assert isinstance(backup, str)
+    assert backup.startswith("settings.json.invalid-")
+    assert "/" not in backup
+    assert (home / backup).read_text(encoding="utf-8") == broken
+    loaded = load(path)
+    assert loaded.valid
+    assert loaded.settings.kill_switch is True
+    assert loaded.settings.profile == "read_only"
+    assert loaded.settings.account is not None
+    assert loaded.settings.account.bridge_user == USER
+
+
+def test_repair_of_a_valid_file_only_pauses(monkeypatch: pytest.MonkeyPatch) -> None:
+    write_account(1143)
+    save(paths.settings_path(), replace(load(paths.settings_path()).settings, profile="organize"))
+    status, answer, _ = run(monkeypatch, "repair")
+    assert status == cli.EXIT_OK
+    assert answer == {"ok": True, "backup": None, "kept_account": False}
+    loaded = load(paths.settings_path())
+    assert loaded.settings.kill_switch is True
+    assert loaded.settings.profile == "organize"
+
+
+def test_repair_without_a_file_makes_a_paused_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    status, answer, _ = run(monkeypatch, "repair")
+    assert status == cli.EXIT_OK
+    assert answer["backup"] is None
+    assert load(paths.settings_path()).settings.kill_switch is True
+
+
+def test_repair_that_cant_back_up_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch, home: Path
+) -> None:
+    home.mkdir(parents=True, exist_ok=True)
+    paths.settings_path().write_text("{broken", encoding="utf-8")
+
+    def no_space(_path: Path) -> Path:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(repair, "back_up", no_space)
+    status, answer, _ = run(monkeypatch, "repair")
+    assert status == cli.EXIT_REFUSED
+    assert answer["error"] == "backup_failed"
+    assert "No space left on device" in str(answer["message"])
+    assert paths.settings_path().read_text(encoding="utf-8") == "{broken"
+
+
+def test_repair_that_cant_save_says_so(monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
+    home.mkdir(parents=True, exist_ok=True)
+
+    def refuse(_path: Path, _settings: object) -> None:
+        raise SettingsError("Not saved, because the result would be invalid: test")
+
+    monkeypatch.setattr(repair, "save", refuse)
+    status, answer, _ = run(monkeypatch, "repair")
+    assert status == cli.EXIT_REFUSED
+    assert answer["error"] == "not_saved"
+    assert "Not saved" in str(answer["message"])
