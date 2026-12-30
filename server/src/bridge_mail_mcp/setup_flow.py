@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 
-from bridge_mail_mcp import imap, keychain, paths, tls
+from bridge_mail_mcp import fixes, imap, keychain, paths, tls
 from bridge_mail_mcp.settings import (
     DEFAULT_KEYCHAIN_SERVICE,
     DEFAULT_SETTINGS,
@@ -323,27 +323,21 @@ def check_results(settings_path: Path, pin_path: Path) -> list[CheckResult]:
     loaded = load(settings_path)
     account = None if loaded.settings.locked else loaded.settings.account
     if loaded.missing:
-        return [
-            CheckResult(
-                "settings", "Settings", False, "No settings file yet. Run: bridge-mail-mcp setup"
-            )
-        ]
+        return [CheckResult("settings", "Settings", False, "No settings file yet. " + fixes.SETUP)]
     if loaded.problem is not None:
         return [
             CheckResult(
                 "settings",
                 "Settings",
                 False,
-                "The settings file is invalid. See why with: bridge-mail-mcp settings show",
+                "The settings file is invalid. " + fixes.SHOW,
             )
         ]
     if account is None:
         return [
-            CheckResult(
-                "settings", "Settings", False, "No account details yet. Run: bridge-mail-mcp setup"
-            )
+            CheckResult("settings", "Settings", False, "No account details yet. " + fixes.SETUP)
         ]
-    paused = "paused, so every tool refuses until: bridge-mail-mcp resume"
+    paused = "paused, so every tool refuses until you " + fixes.RESUME
     return [
         CheckResult("settings", "Settings", True, paused if loaded.settings.kill_switch else None),
         *_check_account(account, pin_path),
@@ -369,7 +363,7 @@ def _check_account(account: Account, pin_path: Path) -> list[CheckResult]:
     except keychain.KeychainError as exc:
         results.append(CheckResult("password", "Keychain password", False, str(exc)))
     else:
-        missing = "The Bridge password isn't in the Keychain. Run: bridge-mail-mcp setup"
+        missing = "The Bridge password isn't in the Keychain. " + fixes.SETUP
         results.append(
             CheckResult("password", "Keychain password", stored, None if stored else missing)
         )

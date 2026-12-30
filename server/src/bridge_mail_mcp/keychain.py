@@ -25,6 +25,8 @@ import re
 import subprocess
 from typing import Final
 
+from bridge_mail_mcp import fixes
+
 SECURITY: Final = "/usr/bin/security"
 TIMEOUT: Final = 30.0
 STORE_TIMEOUT: Final = 120.0  # macOS may ask the user to unlock the Keychain
@@ -68,8 +70,7 @@ class Secret:
 
 def _missing(service: str, account: str) -> PasswordMissingError:
     return PasswordMissingError(
-        f"The Bridge password for {account} isn't in the Keychain (item {service}). "
-        f"Run: bridge-mail-mcp setup"
+        f"The Bridge password for {account} isn't in the Keychain (item {service}). " + fixes.SETUP
     )
 
 
@@ -201,7 +202,7 @@ def read_password(service: str, account: str) -> Secret:
     del value  # keep the plaintext out of any traceback's local variables
     if secret is None:
         raise KeychainError(
-            "The Bridge password in the Keychain isn't readable text. Run: bridge-mail-mcp setup"
+            "The Bridge password in the Keychain isn't readable text. " + fixes.SETUP
         )
     if not secret.reveal():
         raise _missing(service, account)

@@ -37,7 +37,7 @@ from imapclient import exceptions as imap_errors
 from imapclient.imapclient import literal as bytes_literal
 from imapclient.util import to_unicode
 
-from bridge_mail_mcp import policy, tls
+from bridge_mail_mcp import fixes, policy, tls
 from bridge_mail_mcp.keychain import Secret
 from bridge_mail_mcp.settings import Account
 
@@ -101,8 +101,8 @@ class MessageNotFoundError(ImapError):
 
 
 LOGIN_REJECTED: Final = (
-    "Bridge rejected the username or password. Copy both from Bridge's mailbox details "
-    "and run: bridge-mail-mcp setup"
+    "Bridge rejected the username or password. Copy both again from Bridge's mailbox "
+    "details. " + fixes.SETUP
 )
 LOST_CONNECTION: Final = "Lost the connection to Bridge. Make sure Bridge is open, then try again"
 CALL_TOO_LONG: Final = (
@@ -118,7 +118,7 @@ UNREADABLE_REPLY: Final = (
 )
 UNUSABLE_LOGIN_TEXT: Final = (
     "The stored password has characters Bridge passwords never contain. Copy it again "
-    "from Bridge's mailbox details and run: bridge-mail-mcp setup"
+    "from Bridge's mailbox details. " + fixes.SETUP
 )
 FOLDER_NOT_FOUND: Final = "Folder not found. Use list_folders to see the folder names"
 _DRAFT_FLAGS: Final = (b"\\Draft", b"\\Seen")

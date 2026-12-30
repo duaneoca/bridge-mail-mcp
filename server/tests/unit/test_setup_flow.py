@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from bridge_mail_mcp import cli, keychain, setup_flow, tls
+from bridge_mail_mcp import cli, fixes, keychain, setup_flow, tls
 from bridge_mail_mcp.settings import DEFAULT_SETTINGS, Account, SettingsError, load, save
 from bridge_mail_mcp.setup_flow import Console, SetupError
 from tests.fakebridge import BridgeCertificate, FakeBridge
@@ -361,7 +361,7 @@ def test_unreadable_pin_is_replaced_after_yes(
         script = Script("yes")
         assert setup_flow.repin(script.console, settings_file, pin) is True
     assert "a certificate was trusted before, but its file can't be used" in script.text
-    assert "Run: bridge-mail-mcp setup --repin" not in script.text
+    assert fixes.REPIN not in script.text
     assert tls.load_pin(pin) == bridge_cert.der
 
 
@@ -396,7 +396,7 @@ def lines(script: Script) -> list[str]:
 def test_check_without_settings(files: tuple[Path, Path]) -> None:
     script = Script()
     assert setup_flow.check(script.console, *files) is False
-    assert script.said == ["FIX   Settings: No settings file yet. Run: bridge-mail-mcp setup"]
+    assert script.said == ["FIX   Settings: No settings file yet. " + fixes.SETUP]
 
 
 def test_check_with_invalid_settings(files: tuple[Path, Path]) -> None:
@@ -489,8 +489,7 @@ def test_check_reports_each_problem(
         script = Script()
         assert setup_flow.check(script.console, settings_file, pin) is False
     assert script.said[1] == (
-        "FIX   Keychain password: The Bridge password isn't in the Keychain. "
-        "Run: bridge-mail-mcp setup"
+        "FIX   Keychain password: The Bridge password isn't in the Keychain. " + fixes.SETUP
     )
     assert script.said[-1].startswith(
         "FIX   Certificate matches the pin: Bridge's certificate changed"
@@ -514,8 +513,7 @@ def test_check_without_pin_or_bridge(
     assert script.said == [
         "OK    Settings",
         "FIX   Keychain password: The Keychain didn't answer in time",
-        "FIX   Pinned certificate: No pinned certificate for Bridge yet. "
-        "Run: bridge-mail-mcp setup",
+        "FIX   Pinned certificate: No pinned certificate for Bridge yet. " + fixes.SETUP,
         "FIX   Bridge reachable: Can't reach Proton Mail Bridge",
     ]
 

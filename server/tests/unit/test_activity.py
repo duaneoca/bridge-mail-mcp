@@ -14,7 +14,7 @@ from typing import Any, cast
 
 import pytest
 
-from bridge_mail_mcp import __version__, activity, paths, policy, tls
+from bridge_mail_mcp import __version__, activity, fixes, paths, policy, tls
 from bridge_mail_mcp.activity import (
     ActivityError,
     ActivityLog,
@@ -1052,12 +1052,11 @@ def test_settings_problems_are_logged_once_per_change(
         heartbeat.tick()
     messages = [record.getMessage() for record in caplog.records]
     assert messages == [
-        "Every tool refuses because the settings file doesn't exist yet. "
-        "Run: bridge-mail-mcp setup",
-        "Every tool refuses: the settings file is missing. Run: bridge-mail-mcp setup",
+        "Every tool refuses because the settings file doesn't exist yet. " + fixes.SETUP,
+        "Every tool refuses: the settings file is missing. " + fixes.SETUP,
         "Every tool refuses because the settings file isn't valid JSON: "
         "line 1, column 2: Expecting property name enclosed in double quotes",
-        "Every tool refuses: the settings file is invalid. Run: bridge-mail-mcp settings show",
+        "Every tool refuses: the settings file is invalid. " + fixes.SHOW,
         "Paused by the user: every tool refuses",
         "Settings are valid",
     ]

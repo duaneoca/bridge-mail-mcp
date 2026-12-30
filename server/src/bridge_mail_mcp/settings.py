@@ -24,7 +24,7 @@ from typing import Any, Final, Literal, cast
 
 from jsonschema import Draft202012Validator, validators
 
-from bridge_mail_mcp import paths
+from bridge_mail_mcp import fixes, paths
 
 Profile = Literal["read_only", "organize", "custom"]
 RemoteProfile = Literal["read_only", "organize"]
@@ -615,7 +615,7 @@ def _read(path: Path) -> bytes | LoadedSettings:
     except FileNotFoundError:
         return LoadedSettings(
             settings=replace(DEFAULT_SETTINGS, locked="missing"),
-            problem="the settings file doesn't exist yet. Run: bridge-mail-mcp setup",
+            problem="the settings file doesn't exist yet. " + fixes.SETUP,
             missing=True,
         )
     except OSError as exc:

@@ -104,7 +104,7 @@ The secure connection started, but no certificate came back. Quit and reopen Bri
 
 ### The Bridge password isn't in the Keychain
 
-The Keychain entry is missing, perhaps after the password was removed or the Mac was restored. Run setup again and paste the password from Bridge's mailbox details.
+The Keychain entry is missing, perhaps after the password was removed or the Mac was restored. Paste the password from Bridge's mailbox details on the menu bar app's [Setup](app.md#setup) tab and click **Save**, or run setup again.
 
 ### The Keychain couldn't save, look up, or read the Bridge password
 
@@ -116,7 +116,7 @@ macOS may be showing a dialog asking whether to allow access to the Keychain. An
 
 ### The Bridge password in the Keychain isn't readable text
 
-The stored item isn't a password bridge-mail-mcp can use. Run setup again and replace the password when asked.
+The stored item isn't a password bridge-mail-mcp can use. Paste the password again on the app's [Setup](app.md#setup) tab, or run setup again and replace the password when asked.
 
 ### Couldn't run /usr/bin/security
 
@@ -126,13 +126,13 @@ macOS's Keychain tool is missing or can't be run, which is very unusual. Restart
 
 `check` shows this as `FIX   Bridge accepts the login`. Tools show it too.
 
-Bridge's mail password is different from your Proton account password. Copy both the username and the password from Bridge's mailbox details, then run setup again.
+Bridge's mail password is different from your Proton account password. Copy both the username and the password from Bridge's mailbox details, then paste them on the app's [Setup](app.md#setup) tab, or run setup again.
 
 Bridge changes this password if you remove and re-add your account in Bridge.
 
 ### No pinned certificate for Bridge
 
-Setup hasn't saved Bridge's certificate yet, or the file was removed. Run setup again and type `yes` at the certificate step.
+Setup hasn't saved Bridge's certificate yet, or the file was removed. Trust it on the app's [Setup](app.md#setup) tab, or run setup again and type `yes` at the certificate step.
 
 ### The certificate wasn't trusted
 
@@ -160,7 +160,7 @@ Setup couldn't write `bridge-cert.pem`, usually because the disk is full. Free s
 
 bridge-mail-mcp saw a different certificate than the one you trusted during setup, so it refused to connect. This usually happens after Bridge updates itself.
 
-If you just updated, reinstalled, or reset Bridge, trust the new certificate. Setup shows a warning with the old and new fingerprints; check the new one against Bridge's own copy as [install step 4](install.md#check-the-certificate-fingerprint) shows, and type `yes` only if they match:
+If you just updated, reinstalled, or reset Bridge, trust the new certificate on the app's [Setup](app.md#setup) tab, which compares it with the file you export from Bridge. From Terminal, setup shows a warning with the old and new fingerprints; check the new one against Bridge's own copy as [install step 4](install.md#check-the-certificate-fingerprint) shows, and type `yes` only if they match:
 
 ```bash
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup --repin
@@ -176,7 +176,7 @@ The `account.imap_host` setting points somewhere other than this Mac. bridge-mai
 
 ### bridge-mail-mcp's settings file has a problem, so every tool refuses until it's fixed
 
-The settings file has a mistake, so the server refuses every tool and the assistant gets no mail until it's fixed. Run this to see exactly what's wrong:
+The settings file has a mistake, so the server refuses every tool and the assistant gets no mail until it's fixed. The menu bar app's Permissions tab shows what's wrong and offers **Repair…** (see [Permissions](app.md#permissions)). From Terminal, run this to see exactly what's wrong:
 
 ```bash
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp settings show
@@ -233,7 +233,7 @@ If the menu bar app shows a problem at the same time, it's older than 0.3.0 too:
 
 ### bridge-mail-mcp isn't set up yet
 
-There's no settings file, so every tool refuses. Run setup, which creates a read-only settings file:
+There's no settings file, so every tool refuses. Save your Bridge account on the menu bar app's [Setup](app.md#setup) tab, which creates a read-only settings file. From Terminal, run setup, which does the same:
 
 ```bash
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
@@ -547,7 +547,7 @@ A `search` text input had a line break or other invisible character, was over 50
 
 ### bridge-mail-mcp doesn't have a Bridge account yet
 
-The settings file has no account details, so the tools can't reach Bridge. Run setup:
+The settings file has no account details, so the tools can't reach Bridge. Save them on the menu bar app's [Setup](app.md#setup) tab, or run setup:
 
 ```bash
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup
@@ -571,7 +571,7 @@ Bridge's reply was too long or too complicated to read, for example the list of 
 
 ### The stored password has characters Bridge passwords never contain
 
-The password in the Keychain has characters such as accented letters or emoji, which a Bridge password never has. It was probably pasted wrong. Copy the password again from Bridge's mailbox details and run setup:
+The password in the Keychain has characters such as accented letters or emoji, which a Bridge password never has. It was probably pasted wrong. Copy the password again from Bridge's mailbox details and paste it on the app's [Setup](app.md#setup) tab, or run setup:
 
 ```bash
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup

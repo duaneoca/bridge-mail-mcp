@@ -47,6 +47,7 @@ Every registered tool is wrapped by the guard. A test enforces this.
 | `tls.py` | Reading Bridge's certificate (STARTTLS or SSL, no login), fingerprints, the pin file, and `open_verified`, the only way to get a connection to Bridge: it checks the pin before returning the socket. `check_pin` opens and closes one, for the heartbeat's own check (decision 0021) |
 | `setup_flow.py` | `setup`, `setup --repin`, `check`, and `client-config`, with terminal input and output passed in so tests can drive them. `save_trusted_pin` is the one place a pin is saved |
 | `app_commands.py` | `app check`, `app certificate`, `app trust`, `app store-password`, and `app repair`: the JSON commands the menu bar app runs (decision 0024) |
+| `fixes.py` | Where the user fixes a problem: the app's tab first, then the command. Shared by every message that ends with what to do |
 | `repair.py` | `pause`, shared by `bridge-mail-mcp pause` and `app repair`: backs up an invalid settings file and replaces it with a paused one |
 | `imap.py` | The only code that talks IMAP. Has no delete or expunge capability. Hands imapclient a socket from `tls.open_verified`, so LOGIN only ever goes to the pinned Bridge. Opens folders with EXAMINE and fetches with BODY.PEEK |
 | `mime.py` | Header decoding, body extraction, HTML to text |

@@ -51,7 +51,8 @@ public enum LoadedSettings: Equatable, Sendable {
 
     /// The text the server gives for a missing file.
     public static let missingMessage =
-        "the settings file doesn't exist yet. Run: bridge-mail-mcp setup"
+        "the settings file doesn't exist yet. "
+        + "Use the Setup tab in the bridge-mail-mcp app, or run: bridge-mail-mcp setup"
 }
 
 enum SettingsFile {

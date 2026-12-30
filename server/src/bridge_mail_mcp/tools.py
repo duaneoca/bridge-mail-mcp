@@ -40,7 +40,8 @@ MAX_FOLDER_NAME: Final = 1000
 _DATE: Final = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 NOT_CONNECTED: Final = (
-    "bridge-mail-mcp doesn't have a Bridge account yet. The user can run: bridge-mail-mcp setup"
+    "bridge-mail-mcp doesn't have a Bridge account yet. "
+    "The user can add it on the Setup tab in the bridge-mail-mcp app."
 )
 THREAD_TOO_LARGE: Final = (
     "Not read: the conversation is larger than one read_thread call can hold. "
