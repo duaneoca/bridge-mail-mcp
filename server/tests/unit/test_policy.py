@@ -44,6 +44,19 @@ def test_paused_allows_nothing() -> None:
     assert allowed_tools(PAUSED, LOCAL_STDIO) == frozenset()
 
 
+def test_a_closed_app_allows_nothing() -> None:
+    closed = replace(ORGANIZE, app_closed=True)
+    assert allowed_tools(closed, LOCAL_STDIO) == frozenset()
+    assert check_call(closed, "get_permissions", {}, LOCAL_STDIO) == Refusal(
+        "app_not_running", policy.APP_NOT_RUNNING
+    )
+
+
+def test_the_pause_is_named_before_the_closed_app() -> None:
+    both = replace(PAUSED, app_closed=True)
+    assert check_call(both, "search", {}, LOCAL_STDIO) == Refusal("paused", policy.PAUSED)
+
+
 def test_custom_adds_only_enabled_write_tools() -> None:
     assert allowed_tools(custom("create_draft"), LOCAL_STDIO) == READ_ONLY_TOOLS | {"create_draft"}
 

@@ -25,7 +25,7 @@ from hypothesis import strategies as st
 from mcp import Client
 from mcp.shared.memory import create_client_server_memory_streams
 
-from bridge_mail_mcp import logs, policy, server, tools
+from bridge_mail_mcp import logs, paths, policy, server, tools
 from bridge_mail_mcp.activity import ActivityError, ActivityLog, Heartbeat
 from bridge_mail_mcp.context import LOCAL_STDIO, CallContext
 from bridge_mail_mcp.settings import (
@@ -149,6 +149,76 @@ def test_paused_refuses_every_tool(world: World) -> None:
     for name in tools.TOOLS:
         assert world.guard.run(name, {}).error == policy.PAUSED
     assert world.spy.calls == []
+
+
+def test_a_closed_app_refuses_every_tool(world: World, caplog: pytest.LogCaptureFixture) -> None:
+    world.write(replace(DEFAULT_SETTINGS, account=ACCOUNT, profile="organize"))
+    world.guard.app_running = lambda: False
+    with caplog.at_level(logging.INFO, logger="bridge_mail_mcp"):
+        for name in tools.TOOLS:
+            assert world.guard.run(name, {}).error == policy.APP_NOT_RUNNING
+    assert world.spy.calls == []
+    assert {row["reason"] for row in world.rows()} == {"app_not_running"}
+    about = [r for r in caplog.records if "app isn't open" in r.getMessage()]
+    assert len(about) == 1  # once while it stays closed, not once per call
+
+
+def test_tools_work_again_when_the_app_opens(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.write(replace(DEFAULT_SETTINGS, account=ACCOUNT, profile="organize"))
+    world.guard.app_running = lambda: False
+    assert world.guard.run("create_draft", {}).error == policy.APP_NOT_RUNNING
+    world.guard.app_running = lambda: True
+    with caplog.at_level(logging.INFO, logger="bridge_mail_mcp"):
+        assert world.guard.run("create_draft", {}).result == {"ok": True}
+    assert "app is open again" in caplog.text
+
+
+def test_settings_problems_are_named_before_the_closed_app(world: World) -> None:
+    world.guard.app_running = lambda: False
+    (world.home / "settings.json").unlink()
+    assert world.guard.run("search", {}).error == policy.NOT_SET_UP
+    world.write(replace(DEFAULT_SETTINGS, account=ACCOUNT, kill_switch=True))
+    assert world.guard.run("search", {}).error == policy.PAUSED
+
+
+def test_the_app_closing_during_a_call_stops_its_change(world: World) -> None:
+    world.write(replace(DEFAULT_SETTINGS, account=ACCOUNT, profile="organize"))
+    open_now = [True]
+    world.guard.app_running = lambda: open_now[0]
+    seen: list[Settings] = []
+
+    def work(call: Call) -> None:
+        open_now[0] = False
+        seen.append(call.current_settings())
+
+    world.spy.during = work
+    world.guard.run("set_flags", {})
+    assert seen[0].app_closed
+    assert policy.check_call(seen[0], "set_flags", {}, LOCAL_STDIO) == policy.Refusal(
+        "app_not_running", policy.APP_NOT_RUNNING
+    )
+
+
+def test_the_guard_asks_the_real_lock_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    guard = server.Guard(
+        SettingsStore(tmp_path / "s.json"),
+        ActivityLog(tmp_path / "a.db"),
+        tmp_path,
+        context=LOCAL_STDIO,
+    )
+    asked: list[bool] = []
+
+    def closed() -> bool:
+        asked.append(True)
+        return False
+
+    monkeypatch.setattr(paths, "app_is_running", closed)
+    assert guard.app_running() is False
+    assert asked == [True]
 
 
 @pytest.mark.parametrize("name", sorted(policy.WRITE_TOOLS))

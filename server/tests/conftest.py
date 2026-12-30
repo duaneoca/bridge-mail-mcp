@@ -36,6 +36,18 @@ def no_real_pin_check(
     assert not attempts, f"a heartbeat tried the real certificate check: {attempts}"
 
 
+@pytest.fixture(autouse=True)
+def app_open(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests run as though the menu bar app is open (decision 0032).
+
+    Tests of the app check pass their own `app_running` to the guard, call
+    `paths.app_lock_held` directly, or are marked `real_app_check`.
+    """
+    if request.node.get_closest_marker("real_app_check"):
+        return
+    monkeypatch.setattr(paths, "app_is_running", lambda: True)
+
+
 @pytest.fixture
 def data_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point the data folder at a temporary directory for the test."""

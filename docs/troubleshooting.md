@@ -307,6 +307,15 @@ Choose a port from 1024 to 65535 that no other program on this Mac uses, and poi
 
 That's a fixed rule. See [move](configuration.md#move) for the full list of always-blocked names.
 
+### The bridge-mail-mcp app isn't open, so every tool refuses
+
+From 0.4.0, the assistant can use bridge-mail-mcp only while the [menu bar app](app.md#when-the-app-is-closed) is open. Open it from Applications; the tools work again within a moment, without restarting your AI app. To have it open after every restart, turn on **Open at Login** on the Permissions tab.
+
+If the app is open and the assistant still gets this message:
+
+- Check for the red **The assistant's tools are off because of app.lock** line in Status and Activity, and see [its fix](#the-assistants-tools-are-off-because-of-applock).
+- The AI app or the remote server may use a different data folder from the app's, set with `BRIDGE_MAIL_MCP_HOME`. The app's Remote tab says so for the remote server. Use the standard folder for both.
+
 ### bridge-mail-mcp is paused by the user
 
 The kill switch is on, so every tool refuses.
@@ -813,6 +822,7 @@ The line ends with a reason. Find it here:
 
 | Reason | What it means | What to do |
 |---|---|---|
+| `app_not_running` | The menu bar app was closed when the request came | Open the app, and turn on **Open at Login** so it opens after a restart. See [the bridge-mail-mcp app isn't open](#the-bridge-mail-mcp-app-isnt-open-so-every-tool-refuses) |
 | `remote_off` | Remote access is off, or its address, issuer, or subjects aren't set | Run `uv run bridge-mail-mcp settings remote on`, which names anything missing |
 | `provider_unreachable` | bridge-mail-mcp couldn't get your identity provider's keys | See [couldn't fetch the identity provider's keys](#couldnt-fetch-the-identity-providers-keys) |
 | `expired` | The token is out of date | Usually harmless: the agent gets a new one. If every request says this, check the Mac's clock in **System Settings > General > Date & Time** |
@@ -940,6 +950,13 @@ These are the messages the **Setup** tab can show, other than the ones the [chec
 - **There are no Bridge account details yet. Save them first.** Save the account before you check the certificate.
 - **This copy of the app has no server to run.** The app was built from source. Use a release build, or run setup in Terminal: `cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup`.
 - **The server couldn't be run** or **The server's answer couldn't be read.** The server the app carries may be damaged. Quit the app and open it again, which puts it in place again if needed. If it keeps happening, download the app again.
+
+### The assistant's tools are off because of app.lock
+
+The app couldn't hold its lock on `app.lock` in the data folder, so the server treats it as closed and every tool refuses. The line's details say why.
+
+- **isn't a file this app made**: something else is at `~/Library/Application Support/BridgeMailMCP/app.lock`. Move it to the Desktop, then quit the app and open it again.
+- **couldn't be opened**: check that you own the data folder and that your Mac has free disk space, then quit the app and open it again.
 
 ### The server couldn't be put in place
 
@@ -1162,4 +1179,4 @@ The same as above: this copy wasn't checked by Apple, so it may not be the relea
 
 ### You can't use this version of the application with this version of macOS
 
-The app needs macOS 15 or later. Update macOS, or use the server without the app; the `settings` commands do everything the app's Permissions section does.
+The app needs macOS 15 or later. Update macOS. From 0.4.0 the assistant can use bridge-mail-mcp only while the app is open, so it can't be used without it.

@@ -94,12 +94,23 @@ public enum StatusModel {
     /// `remoteOtherFolder` is whether the remote server reads other settings.
     /// `runtime` is what putting the server in place left to say, if anything.
     /// `installed` is the server version the app put in place, if it knows one.
+    /// `presence` is why the app couldn't hold `app.lock`, if it couldn't.
     public static func evaluate(
         feed: ActivityFeed, settings: LoadedSettings, now: Date, remoteStartedAt: Date? = nil,
         remoteStoppedAt: Date? = nil, remoteOtherFolder: Bool = false,
-        runtime: RuntimeStatus? = nil, installed: ReleaseVersion? = nil
+        runtime: RuntimeStatus? = nil, installed: ReleaseVersion? = nil,
+        presence: AppPresence.Failure? = nil
     ) -> AppStatus {
         var lines: [StatusLine] = []
+        if let presence {
+            lines.append(
+                StatusLine(
+                    .server, .problem, "The assistant's tools are off because of app.lock",
+                    shortText: "The assistant's tools are off",
+                    detail: presence.message
+                        + " While the app can't hold this file, every tool refuses, as if the app were closed."
+                ))
+        }
         if let runtime { lines.append(runtime.line) }
         let fresh = feed.heartbeats.filter { beat in
             guard let seen = beat.lastSeen else { return false }

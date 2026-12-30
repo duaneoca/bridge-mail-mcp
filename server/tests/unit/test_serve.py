@@ -1,12 +1,14 @@
 """`bridge-mail-mcp serve` as an MCP client starts it: a real child process on stdio."""
 
+import fcntl
 import os
 import signal
 import sqlite3
 import subprocess
 import sys
 import time
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 import mcp_types as types
@@ -27,6 +29,17 @@ def child(home: Path) -> StdioServerParameters:
     return StdioServerParameters(
         command=sys.executable, args=["-m", "bridge_mail_mcp", "serve"], env=env
     )
+
+
+@contextmanager
+def app_open(home: Path) -> Iterator[None]:
+    """Hold the lock the menu bar app holds while it runs (decision 0032)."""
+    fd = os.open(home / "app.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
 
 
 def rows(home: Path, sql: str) -> list[tuple[object, ...]]:
@@ -63,13 +76,35 @@ async def test_serve_answers_under_read_only(tmp_path: Path) -> None:
     home.mkdir(mode=0o700)
     account = Account("me@example.test", "127.0.0.1", 1143, "starttls")
     save(home / "settings.json", Settings(account=account))
-    async with Client(child(home), mode="legacy") as client:
-        listed = {tool.name for tool in (await client.list_tools()).tools}
-        allowed = await client.call_tool("get_permissions")
+    with app_open(home):
+        async with Client(child(home), mode="legacy") as client:
+            listed = {tool.name for tool in (await client.list_tools()).tools}
+            allowed = await client.call_tool("get_permissions")
     assert listed == set(policy.READ_ONLY_TOOLS)
     assert not allowed.is_error
     assert isinstance(allowed.content[0], types.TextContent)
     assert '"profile": "read_only"' in allowed.content[0].text
+
+
+@pytest.mark.anyio
+async def test_serve_refuses_while_the_app_is_closed(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    account = Account("me@example.test", "127.0.0.1", 1143, "starttls")
+    save(home / "settings.json", Settings(account=account, profile="organize"))
+    async with Client(child(home), mode="legacy") as client:
+        listed = [tool.name for tool in (await client.list_tools()).tools]
+        refused = await client.call_tool("get_permissions")
+        with app_open(home):
+            allowed = await client.call_tool("get_permissions")
+        again = await client.call_tool("search", {"query": "x"})
+    assert listed == ["get_permissions"]
+    assert isinstance(refused.content[0], types.TextContent)
+    assert refused.content[0].text == policy.APP_NOT_RUNNING
+    assert not allowed.is_error  # the same server, once the app opened
+    assert isinstance(again.content[0], types.TextContent)
+    assert again.content[0].text == policy.APP_NOT_RUNNING  # and closed again
+    assert not (home / "app.lock").stat().st_mode & 0o077
 
 
 def test_sigterm_stops_serve_while_stdin_is_open(tmp_path: Path) -> None:

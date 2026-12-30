@@ -126,6 +126,9 @@ class Settings:
     # Set only by load() when the file is missing or bad. Never read from or
     # written to the file. A locked server refuses every tool.
     locked: LockReason | None = None
+    # Set only by the guard, when the menu bar app isn't running (decision
+    # 0032). Never read from or written to the file. Every tool refuses.
+    app_closed: bool = False
 
 
 DEFAULT_SETTINGS: Final = Settings()

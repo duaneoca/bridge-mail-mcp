@@ -57,6 +57,8 @@ No profile allows sending or deleting mail. Those tools don't exist.
 
 The kill switch makes every tool refuse, including `get_permissions`. The assistant gets the message "bridge-mail-mcp is paused by the user."
 
+From 0.4.0, every tool also refuses while the [menu bar app](app.md#when-the-app-is-closed) is closed. Pausing is for stopping the assistant while the app stays open.
+
 ```bash
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp pause
 ```
