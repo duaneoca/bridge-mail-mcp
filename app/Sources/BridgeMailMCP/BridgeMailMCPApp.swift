@@ -33,10 +33,17 @@ struct BridgeMailMCPApp: App {
         MenuBarExtra {
             MenuContent(model: model, updates: updates)
         } label: {
-            Image(nsImage: StatusIcon.image(for: model.hasRead ? model.status.level : nil))
-                .accessibilityLabel(
-                    model.hasRead ? model.status.accessibilityLabel : "bridge-mail-mcp: checking"
-                )
+            Image(
+                nsImage: StatusIcon.image(
+                    for: model.hasRead ? model.status.level : nil,
+                    active: model.hasRead && model.recentActivity)
+            )
+            .accessibilityLabel(
+                model.hasRead
+                    ? model.status.accessibilityLabel
+                        + (model.recentActivity ? ". The assistant just made a call" : "")
+                    : "bridge-mail-mcp: checking"
+            )
         }
 
         // A menu bar app opens no window at launch.
@@ -62,9 +69,32 @@ enum WindowTitle {
     static let settings = "Settings"
 }
 
-/// The menu bar icon: an envelope colored by the status.
+/// The menu bar icon: an envelope colored by the status, with a small dot in
+/// the accent color for a few seconds after the assistant makes a call.
 enum StatusIcon {
-    static func image(for level: StatusLevel?) -> NSImage {
+    static func image(for level: StatusLevel?, active: Bool = false) -> NSImage {
+        let envelope = envelope(for: level)
+        guard active else { return envelope }
+        // Drawn on each appearance, so the dot follows the accent color.
+        let size = envelope.size
+        let image = NSImage(size: size, flipped: false) { rect in
+            envelope.draw(in: rect)
+            let diameter = (size.height * 0.45).rounded()
+            let dot = NSRect(
+                x: rect.maxX - diameter, y: rect.minY, width: diameter, height: diameter)
+            // A gap around the dot, so it stands apart from the envelope.
+            NSGraphicsContext.current?.compositingOperation = .clear
+            NSBezierPath(ovalIn: dot.insetBy(dx: -1.5, dy: -1.5)).fill()
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(ovalIn: dot).fill()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+
+    private static func envelope(for level: StatusLevel?) -> NSImage {
         let base = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
         let color: NSColor?
         switch level {

@@ -66,6 +66,10 @@ public final class AppModel {
     private let presence: AppPresence?
     /// Why the app couldn't hold that lock, if it couldn't.
     public private(set) var presenceFailure: AppPresence.Failure?
+    private var pulse = ActivityPulse()
+    /// Whether the menu bar icon shows its activity dot: a new call came in
+    /// within the last few seconds.
+    public private(set) var recentActivity = false
 
     /// The command that pauses bridge-mail-mcp from Terminal, which works even
     /// when the app can't save.
@@ -119,6 +123,8 @@ public final class AppModel {
         guard number > readsApplied else { return }
         readsApplied = number
         feed.apply(read)
+        pulse.update(newestID: feed.calls.first?.id, readLog: feed.hasLog, now: clock())
+        recentActivity = pulse.isOn(at: clock())
         settings = loaded
         remoteRegistered = registered
         let now = clock()
