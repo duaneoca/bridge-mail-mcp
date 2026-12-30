@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from bridge_mail_mcp import tls
+from bridge_mail_mcp import fixes, tls
 from tests.fakebridge import BridgeCertificate, FakeBridge, Mode
 
 
@@ -354,3 +354,10 @@ def test_open_verified_remembers_its_last_pin_check(
         assert bad is not None
         assert (bad.pinned_sha256, bad.ok) == (hashlib.sha256(other_cert.der).digest(), False)
         assert bad.at >= good.at
+
+
+def test_repin_advice_is_conditional_and_asks_for_a_comparison() -> None:
+    assert fixes.REPIN.startswith("Only if Bridge was just updated or reinstalled")
+    assert "compare" in fixes.REPIN
+    assert "don't trust it" in fixes.REPIN
+    assert "Trust it again" not in fixes.REPIN

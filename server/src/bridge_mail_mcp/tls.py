@@ -76,7 +76,7 @@ class PinMismatchError(TlsError):
     def __init__(self, expected: str, actual: str) -> None:
         super().__init__(
             "Bridge's certificate changed since you trusted it, so bridge-mail-mcp won't "
-            "connect. If you just updated or reinstalled Bridge, check the new one. " + fixes.REPIN
+            "connect. " + fixes.REPIN
         )
         self.expected = expected
         self.actual = actual

@@ -361,7 +361,7 @@ def test_unreadable_pin_is_replaced_after_yes(
         script = Script("yes")
         assert setup_flow.repin(script.console, settings_file, pin) is True
     assert "a certificate was trusted before, but its file can't be used" in script.text
-    assert "Run: bridge-mail-mcp setup --repin" not in script.text
+    assert fixes.REPIN not in script.text
     assert tls.load_pin(pin) == bridge_cert.der
 
 
