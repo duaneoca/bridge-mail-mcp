@@ -41,7 +41,7 @@ struct BridgeMailMCPApp: App {
             .accessibilityLabel(
                 model.hasRead
                     ? model.status.accessibilityLabel
-                        + (model.recentActivity ? ". The assistant just used a tool" : "")
+                        + (model.recentActivity ? ". The assistant just made a call" : "")
                     : "bridge-mail-mcp: checking"
             )
         }

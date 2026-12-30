@@ -29,14 +29,26 @@ struct ActivityPulseTests {
         #expect(!pulse.isOn(at: Self.now + 10))
     }
 
-    @Test func anEmptyLogThenAFirstCallLightsIt() {
+    @Test func aFirstCallAfterAnEmptyLogLightsIt() {
         var pulse = ActivityPulse()
         pulse.update(newestID: nil, now: Self.now)
         pulse.update(newestID: 1, now: Self.now)
-        // The first id the app ever sees may be old: no dot for it.
-        #expect(!pulse.isOn(at: Self.now))
-        pulse.update(newestID: 2, now: Self.now)
         #expect(pulse.isOn(at: Self.now))
+    }
+
+    @Test func noLogYetThenOldCallsDontLightIt() {
+        var pulse = ActivityPulse()
+        pulse.update(newestID: nil, readLog: false, now: Self.now)
+        pulse.update(newestID: 7, now: Self.now)
+        #expect(!pulse.isOn(at: Self.now))
+    }
+
+    @Test func aReplacedLogsEmptyReadDoesntResetIt() {
+        var pulse = ActivityPulse()
+        pulse.update(newestID: 50, now: Self.now)
+        pulse.update(newestID: nil, now: Self.now + 1)  // a new file's first read
+        pulse.update(newestID: 3, now: Self.now + 2)
+        #expect(!pulse.isOn(at: Self.now + 2))
     }
 
     @Test func aNewLogStartingAgainDoesntLightIt() {

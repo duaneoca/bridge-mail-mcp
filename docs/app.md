@@ -16,7 +16,7 @@ In Finder, the app's icon is a plug about to connect to an envelope. The icon in
 | Yellow | Working, with something to know: the profile is read-only, bridge-mail-mcp is paused, an AI app is still running an older version, a call was refused in the last 5 minutes, or the activity list may be missing the newest calls |
 | Red | Something needs fixing before the assistant can get mail, or remote access is on but the remote server isn't running. Open **Status and Activity** from the menu to see what and how to fix it |
 
-For a few seconds after each new call the assistant makes, a small dot in your Mac's accent color shows at the envelope's bottom right, so you can see when the assistant is using your mail. It doesn't blink or move. Calls already in the log when the app opens don't show it.
+For a few seconds after each new call the assistant makes, a small dot in your Mac's accent color shows at the envelope's bottom right, so you can see when the assistant is using your mail. It doesn't blink or move. Calls already in the log when the app opens don't show it. Refused calls show it too. The dot is a convenience: it reads the activity log, which any program running as you could change, so its absence doesn't prove nothing happened. Only a closed app does that.
 
 Red wins over yellow: if anything is red, the icon is red. For a moment after the app opens, before its first check, the envelope is plain. The app checks every second, so the icon catches up within a few seconds of any change. With VoiceOver, the icon reads its meaning in words.
 

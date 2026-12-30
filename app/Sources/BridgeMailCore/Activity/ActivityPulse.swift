@@ -15,9 +15,14 @@ public struct ActivityPulse: Sendable, Equatable {
     /// A pulse that has seen no calls yet.
     public init() {}
 
-    /// Take in the newest call id after a read.
-    public mutating func update(newestID: Int64?, now: Date) {
-        guard let newestID else { return }
+    /// Take in the newest call id after a read. `readLog` is whether the read
+    /// found the log: a first read of a log with no calls makes any later
+    /// call new.
+    public mutating func update(newestID: Int64?, readLog: Bool = true, now: Date) {
+        guard let newestID else {
+            if newest == nil && readLog { newest = 0 }
+            return
+        }
         if let newest, newestID > newest { seenAt = now }
         newest = newestID
     }

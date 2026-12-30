@@ -123,7 +123,7 @@ public final class AppModel {
         guard number > readsApplied else { return }
         readsApplied = number
         feed.apply(read)
-        pulse.update(newestID: feed.calls.first?.id, now: clock())
+        pulse.update(newestID: feed.calls.first?.id, readLog: feed.hasLog, now: clock())
         recentActivity = pulse.isOn(at: clock())
         settings = loaded
         remoteRegistered = registered
