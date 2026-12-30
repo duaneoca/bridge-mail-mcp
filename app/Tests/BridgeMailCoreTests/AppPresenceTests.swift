@@ -41,6 +41,28 @@ struct AppPresenceTests {
         #expect(try second.take())
     }
 
+    @Test func aLockFileRemovedWhileHeldIsTakenAgain() throws {
+        let folder = try TempFolder()
+        let presence = AppPresence(folder: folder.path)
+        #expect(try presence.take())
+        #expect(unlink(presence.path) == 0)
+        #expect(Self.free(presence.path))  // the server sees no app
+        #expect(try presence.take())
+        #expect(!Self.free(presence.path))
+    }
+
+    @Test func aLockFileReplacedWhileHeldIsTakenAgain() throws {
+        let folder = try TempFolder()
+        let presence = AppPresence(folder: folder.path)
+        #expect(try presence.take())
+        let spare = folder.path + "/spare"
+        #expect(FileManager.default.createFile(atPath: spare, contents: nil))
+        #expect(rename(spare, presence.path) == 0)
+        #expect(Self.free(presence.path))
+        #expect(try presence.take())
+        #expect(!Self.free(presence.path))
+    }
+
     @Test func aMissingDataFolderIsMadePrivate() throws {
         let folder = try TempFolder()
         let data = folder.path + "/new/BridgeMailMCP"

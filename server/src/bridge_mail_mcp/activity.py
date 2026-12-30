@@ -25,7 +25,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from importlib import resources
@@ -763,6 +763,11 @@ class Heartbeat:
     prune_interval: float = PRUNE_SECONDS
     monotonic: Monotonic = time.monotonic
     pid: int = field(default_factory=os.getpid)
+    # Whether the menu bar app runs, as the guard asks it (decision 0032), so
+    # opening or closing the app tells the client its tools changed.
+    app_running: Callable[[], bool] = field(
+        default=lambda: paths.app_is_running()  # noqa: PLW0108 - looked up at each tick
+    )
     _started_at: str = field(default="", init=False)
     _allowed: frozenset[str] | None = field(default=None, init=False)
     _last_problem: tuple[SettingsState, str | None] | None = field(default=None, init=False)
@@ -856,7 +861,10 @@ class Heartbeat:
         loaded = self.store.current()
         state = settings_state(loaded)
         self._report_settings(state, loaded.problem)
-        self._report_tools(policy.allowed_tools(loaded.settings, self._widest_caller(loaded)))
+        shown = loaded.settings
+        if shown.locked is None and not self.app_running():
+            shown = replace(shown, app_closed=True)
+        self._report_tools(policy.allowed_tools(shown, self._widest_caller(loaded)))
         self._check_bridge(loaded, now)
         pin_ok, pin_checked_at = self._pin_status(loaded, now)
         if state == "ok" and self._last_state not in (None, "ok"):

@@ -145,7 +145,7 @@ Your AI app may still start bridge-mail-mcp while the app is closed. That's how 
 
 The app shows that it's open by holding a lock on a file, `app.lock`, in the data folder. macOS lets go of it the moment the app quits or crashes, so the tools stop at once. If the app can't hold the file, Status and Activity shows a red **The assistant's tools are off because of app.lock** line; see [troubleshooting](troubleshooting.md#the-assistants-tools-are-off-because-of-applock).
 
-**Pause** stops the tools while the app stays open.
+A call that has already started when you quit finishes, but a change it was about to make is checked again first and refused. **Pause** stops the tools while the app stays open.
 
 ## Quit or remove the app
 

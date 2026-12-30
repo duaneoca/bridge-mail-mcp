@@ -136,10 +136,11 @@ public final class AppModel {
         hasRead = true
     }
 
-    /// Take `app.lock` if this app doesn't hold it yet. Another copy holding
-    /// it is fine: the tools work while any copy runs.
+    /// Take `app.lock` if this app doesn't hold it, or holds a copy that was
+    /// removed or replaced. Another copy of the app holding it is fine: the
+    /// tools work while any copy runs.
     private func holdPresence() {
-        guard let presence, !presence.isHeld else { return }
+        guard let presence else { return }
         do {
             _ = try presence.take()
             presenceFailure = nil

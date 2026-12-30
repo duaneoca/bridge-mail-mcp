@@ -946,6 +946,29 @@ def make_heartbeat(
     return heartbeat, changes, probe
 
 
+def test_opening_or_closing_the_app_changes_the_tools(
+    log: ActivityLog, clock: FakeClock, tmp_path: Path
+) -> None:
+    settings_file = tmp_path / "settings.json"
+    save(settings_file, replace(DEFAULT_SETTINGS, profile="organize"))
+    app_open = [False]
+    heartbeat, changes, _ = make_heartbeat(log, settings_file, app_running=lambda: app_open[0])
+    heartbeat.tick()
+    assert changes == []
+    app_open[0] = True
+    heartbeat.tick()
+    assert changes == [SHIPPED_TOOLS]
+    app_open[0] = False
+    heartbeat.tick()
+    assert changes == [SHIPPED_TOOLS, frozenset()]
+    # A locked file shows nothing either way, without asking about the app.
+    save(settings_file, replace(DEFAULT_SETTINGS, profile="organize"))
+    settings_file.write_text("not json")
+    heartbeat.app_running = lambda: pytest.fail("asked about the app while locked")
+    heartbeat.tick()
+    assert changes == [SHIPPED_TOOLS, frozenset()]
+
+
 def test_tick_writes_heartbeat_with_state(
     log: ActivityLog, clock: FakeClock, tmp_path: Path
 ) -> None:

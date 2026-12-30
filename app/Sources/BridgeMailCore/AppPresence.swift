@@ -40,7 +40,8 @@ public final class AppPresence: @unchecked Sendable {
         self.folder = folder
     }
 
-    /// Whether this app holds the lock.
+    /// Whether this app holds a lock. `take` checks that it is still on the
+    /// file at `path`.
     public var isHeld: Bool { lock.withLock { descriptor >= 0 } }
 
     /// Take the lock if nobody holds it. True if this app holds it now, false
@@ -48,7 +49,13 @@ public final class AppPresence: @unchecked Sendable {
     public func take() throws(Failure) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        if descriptor >= 0 { return true }
+        if descriptor >= 0 {
+            if holdsTheFileAtPath() { return true }
+            // Removed or replaced while the app ran: the server can't see
+            // this lock any more, so take the one at the path.
+            close(descriptor)
+            descriptor = -1
+        }
         try makeFolder()
         let fd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0o600)
         guard fd >= 0 else {
@@ -69,6 +76,14 @@ public final class AppPresence: @unchecked Sendable {
         }
         descriptor = fd
         return true
+    }
+
+    /// Whether the held descriptor is still the file at `path`.
+    private func holdsTheFileAtPath() -> Bool {
+        var held = stat()
+        var atPath = stat()
+        guard fstat(descriptor, &held) == 0, lstat(path, &atPath) == 0 else { return false }
+        return held.st_dev == atPath.st_dev && held.st_ino == atPath.st_ino
     }
 
     /// Give the lock up, as quitting does. For tests.
