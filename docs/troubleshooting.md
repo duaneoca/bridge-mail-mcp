@@ -1024,7 +1024,7 @@ A `settings` command or another copy of the app was saving the settings at the s
 
 ### Couldn't pause from the app
 
-If **Pause** fails because another program held the settings too long, try again. If the settings file has a problem, **Pause** offers **Repair…**, which makes every tool refuse at once by replacing the file with a clean, paused one; see [Permissions](app.md#permissions). In a build made from source, the message ends with a command instead. Run it in Terminal. It works even when the settings file is broken:
+If the app can't save a pause, it pauses through the server instead, which usually works. If that fails too, the message says why; try again. If the settings file has a problem, **Pause** offers **Repair…**, which makes every tool refuse at once by replacing the file with a clean, paused one; see [Permissions](app.md#permissions). In a build made from source, the message ends with a command instead. Run it in Terminal. It works even when the settings file is broken:
 
 ```bash
 cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp pause

@@ -122,9 +122,10 @@ public struct ServerCommands: Sendable {
     public func repair() throws -> RepairReport {
         let answer = try call(["repair"], seconds: Self.quickSeconds)
         guard let kept = answer["kept_account"] as? Bool else { throw Self.unreadable }
-        let backup = (answer["backup"] as? String).flatMap { name in
-            RepairReport.isBackupName(name) ? name : nil
-        }
+        // A name this app wouldn't make is an answer it can't trust, not "no backup".
+        let backup = answer["backup"] as? String
+        if let backup, !RepairReport.isBackupName(backup) { throw Self.unreadable }
+        guard backup != nil || answer["backup"] is NSNull else { throw Self.unreadable }
         return RepairReport(backup: backup, keptAccount: kept)
     }
 

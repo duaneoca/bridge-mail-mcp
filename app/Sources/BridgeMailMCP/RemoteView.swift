@@ -284,7 +284,19 @@ private struct RemoteSetupSection: View {
             SettingField(
                 title: "Issuer", saved: remote.issuer, prompt: "https://example.auth0.com/",
                 disabled: model.isSaving
-            ) { await model.setRemoteAddress(.issuer, to: $0) }
+            ) { issuer in
+                // Subjects are unique only within one issuer: confirm a change
+                // that applies to the next request.
+                if remote.enabled,
+                    !Alerts.confirm(
+                        "Change the issuer while remote access is on?",
+                        "It applies to the next request. Your allowed subjects stay, and each is then trusted from the new issuer, so check they belong to it.",
+                        action: "Change")
+                {
+                    return nil
+                }
+                return await model.setRemoteAddress(.issuer, to: issuer)
+            }
             Text("Your identity provider\u{2019}s issuer address, exactly as it gives it.")
                 .font(.caption).foregroundStyle(.secondary)
             subjects

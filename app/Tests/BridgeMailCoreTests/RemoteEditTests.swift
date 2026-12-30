@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 
@@ -148,6 +149,42 @@ struct RemoteEditTests {
     ])
     func onlyABackupNameTheServerMakesIsShown(_ name: String, _ shown: Bool) {
         #expect(RepairReport.isBackupName(name) == shown)
+    }
+
+    @Test func aPauseTheAppCantSaveIsTriedAgainThroughTheServer() async throws {
+        try folder.write(AppModelTests.readOnly)
+        let server = FakeServer()
+        server.answers["repair"] = #"{"ok": true, "backup": null, "kept_account": false}"#
+        let model = model(commands: server.commands(folder))
+        await model.refresh()
+        // Another writer holds the lock, so the app's own save gives up.
+        let fd = open(folder.path + "/.settings.lock", O_RDWR | O_CREAT, 0o600)
+        #expect(flock(fd, LOCK_EX) == 0)
+        defer { close(fd) }
+        #expect(await model.setPaused(true) == nil)
+        #expect(server.actions == ["repair"])
+    }
+
+    @Test func aBackupNameTheAppWouldntMakeIsAnUnreadableAnswer() async throws {
+        let server = FakeServer()
+        server.answers["repair"] =
+            #"{"ok": true, "backup": "../elsewhere", "kept_account": true}"#
+        let message = await model(commands: server.commands(folder)).repair()
+        #expect(message.hasPrefix("The settings file wasn't repaired."))
+        #expect(message.contains("couldn't be read"))
+    }
+
+    @Test func subjectsCompareByCodePointAsTheServerDoes() async throws {
+        try folder.write(Self.remoteOn)
+        let model = model()
+        // "é" written as one code point, then as e and a combining accent.
+        #expect(await model.allowSubject("caf\u{E9}") == nil)
+        #expect(await model.allowSubject("cafe\u{301}") == nil)
+        #expect(remote?.allowedSubjects.count == 3)
+        #expect(await model.disallowSubject("cafe\u{301}") == nil)
+        #expect(
+            remote?.allowedSubjects.map { Array($0.unicodeScalars) }
+                == [Array("auth0|1".unicodeScalars), Array("caf\u{E9}".unicodeScalars)])
     }
 
     @Test func pauseThatCantSavePointsAtRepair() async throws {

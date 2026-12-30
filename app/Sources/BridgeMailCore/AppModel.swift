@@ -279,6 +279,13 @@ public final class AppModel {
         guard let message = await change({ $0.killSwitch = paused }) else { return nil }
         guard paused else { return message }
         if canRepair {
+            // `app repair` on a file without problems only pauses, and saves
+            // without the app's folder checks, so it may work where this didn't.
+            if case .valid = settings {
+                let repaired = await repair()
+                if repaired.hasPrefix(Self.pausedPrefix) { return nil }
+                return message + "\n\n" + repaired
+            }
             return message + "\n\nTo pause now, use Repair on the Permissions tab in Settings."
         }
         return message + "\n\nTo pause now, run this in Terminal:\n" + Self.pauseCommand
@@ -407,6 +414,8 @@ public final class AppModel {
         return "The remote server couldn't be registered with macOS: " + why
     }
 
+    static let pausedPrefix = "bridge-mail-mcp is paused."
+
     /// Whether the app can run Repair: it carries the server.
     public var canRepair: Bool { commands?.isAvailable ?? false }
 
@@ -427,7 +436,7 @@ public final class AppModel {
             return "The settings file wasn't repaired.\n" + message
         case .success(let report):
             guard let backup = report.backup else {
-                return "bridge-mail-mcp is paused.\nThe settings file had no problem, so nothing "
+                return Self.pausedPrefix + "\nThe settings file had no problem, so nothing "
                     + "else changed. Turn Pause off when you're ready."
             }
             return "The settings file was replaced, and bridge-mail-mcp is paused.\n"
@@ -484,7 +493,11 @@ public final class AppModel {
         guard !subject.isEmpty else { return RemoteEditError.emptySubject.message }
         return await change { settings in
             var remote = settings.remote ?? RemoteSettings()
-            if !remote.allowedSubjects.contains(subject) { remote.allowedSubjects.append(subject) }
+            // Compared by code point, as the server compares them.
+            let scalars = Array(subject.unicodeScalars)
+            if !remote.allowedSubjects.contains(where: { Array($0.unicodeScalars) == scalars }) {
+                remote.allowedSubjects.append(subject)
+            }
             settings.remote = remote
         }
     }
@@ -494,7 +507,8 @@ public final class AppModel {
     public func disallowSubject(_ subject: String) async -> String? {
         await change { settings in
             guard var remote = settings.remote else { return }
-            let kept = remote.allowedSubjects.filter { $0 != subject }
+            let scalars = Array(subject.unicodeScalars)
+            let kept = remote.allowedSubjects.filter { Array($0.unicodeScalars) != scalars }
             if remote.enabled && kept.isEmpty && !remote.allowedSubjects.isEmpty {
                 throw RemoteEditError.lastSubject
             }
