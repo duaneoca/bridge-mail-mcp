@@ -340,7 +340,7 @@ public enum RemoteServiceError: Error, Equatable, Sendable {
         switch self {
         case .notRegistered:
             return "The remote server isn't registered with macOS yet. "
-                + "Run: bridge-mail-mcp remote register"
+                + "Switch Remote access on to register it."
         case .couldNotRun(let why): return "launchctl couldn't be run (\(why))."
         case .failedWith(let action, let reason): return "launchctl \(action) failed: \(reason)"
         case .didNotStop:

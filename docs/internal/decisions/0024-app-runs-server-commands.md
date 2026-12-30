@@ -20,7 +20,7 @@ The app keeps writing `settings.json` with its own Swift code (0012). It can now
 
 - The app runs programs other than `launchctl`: the runtime's Python, by its fixed path, without a shell, with fixed arguments and a time limit.
 - The password passes through the memory of the app and the server command, which it didn't before. Both drop it as soon as it is stored.
-- Repairing a damaged settings file runs the existing `pause` command.
+- Repairing a damaged settings file runs `app repair`, which does what the existing `pause` command does and answers in JSON (M4 step 8).
 
 ## Built in M4 step 5
 

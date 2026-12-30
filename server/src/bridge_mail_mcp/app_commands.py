@@ -13,8 +13,12 @@ fixed code the app can act on, and `message`, plain text it can show.
   presents the one the user was shown (decision 0025, hard rule 8).
 - `store-password`: store the Bridge password read from standard input
   (hard rule 7). It never appears in an answer, an argument, or a log.
+- `repair`: what `bridge-mail-mcp pause` does, for the app's Repair button.
+  An invalid settings file is backed up and replaced with a paused one that
+  keeps only its account; a valid one is just paused.
 
-None of them changes settings.json: the app writes that itself (decision 0012).
+Only `repair` changes settings.json, and only as `pause` does: the app writes
+every other change itself (decision 0012).
 """
 
 import argparse
@@ -26,8 +30,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import BinaryIO, Final, TextIO
 
-from bridge_mail_mcp import keychain, setup_flow, tls
-from bridge_mail_mcp.settings import Account, load
+from bridge_mail_mcp import keychain, repair, setup_flow, tls
+from bridge_mail_mcp.settings import Account, SettingsError, load
 
 EXIT_OK: Final = 0
 EXIT_REFUSED: Final = 1
@@ -61,6 +65,7 @@ def run(action: str, args: argparse.Namespace, out: TextIO, stdin: BinaryIO) -> 
         ),
         "trust": lambda: trust(settings_path, pin_path, args.fingerprint),
         "store-password": lambda: store_password(settings_path, stdin),
+        "repair": lambda: repair_settings(settings_path),
     }
     try:
         answer = commands[action]()
@@ -118,6 +123,27 @@ def _fetch(account: Account) -> bytes:
         return tls.fetch_certificate(account.imap_host, account.imap_port, account.imap_security)
     except tls.TlsError as exc:
         raise AppError("bridge_unreachable", str(exc)) from exc
+
+
+# repair
+
+
+def repair_settings(settings_path: Path) -> dict[str, object]:
+    """Pause, backing up and replacing an invalid file. Never reports the old file's text."""
+    try:
+        paused = repair.pause(settings_path)
+    except repair.BackupError as exc:
+        raise AppError(
+            "backup_failed",
+            f"The settings file couldn't be backed up ({exc.why}), so it wasn't changed.",
+        ) from exc
+    except SettingsError as exc:
+        raise AppError("not_saved", str(exc)) from exc
+    return {
+        "ok": True,
+        "backup": None if paused.backup is None else paused.backup.name,
+        "kept_account": paused.kept_account is not None,
+    }
 
 
 # check

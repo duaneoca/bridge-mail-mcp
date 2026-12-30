@@ -2,7 +2,7 @@ import BridgeMailCore
 import SwiftUI
 
 /// Remote access: the on and off switch, the remote limit, what the remote
-/// server is doing, and its setup, which is shown but changed in Terminal.
+/// server is doing, and its setup.
 struct RemoteView: View {
     let model: AppModel
 
@@ -13,8 +13,7 @@ struct RemoteView: View {
         case .missing:
             Form {
                 Text("Remote access can't be set up until bridge-mail-mcp is set up.")
-                Text("Run setup in Terminal first:")
-                CommandText(command: Links.setupCommand)
+                Text("Save your Bridge account on the Setup tab first.")
                 StopWithoutSettings(model: model)
                 OtherFolderWarning(model: model)
             }
@@ -44,12 +43,25 @@ private struct OtherFolderWarning: View {
                 Text(
                     "The remote server uses a different data folder, so this app can't turn its remote access off: "
                 ) + Text(verbatim: DisplayText.clean(other, limit: 200))
-                Text(
-                    "To stop it for good and register it with the usual folder, run these in a new Terminal window:"
-                )
-                CommandText(
-                    command: RemoteForm.command + " remote unregister\n"
-                        + RemoteService.registerCommand)
+                if model.canRegisterRemote {
+                    Button("Register It with This App\u{2019}s Folder\u{2026}") {
+                        guard
+                            Alerts.confirm(
+                                "Register the remote server again?",
+                                "This stops the remote server and registers it again with this app\u{2019}s data folder. It then follows the settings shown here, including the Remote access switch.",
+                                action: "Register")
+                        else { return }
+                        Alerts.saving { await model.registerRemote(fresh: true) }
+                    }
+                    .disabled(model.isSwitchingRemote || model.isSaving)
+                } else {
+                    Text(
+                        "To stop it for good and register it with the usual folder, run these in a new Terminal window:"
+                    )
+                    CommandText(
+                        command: RemoteForm.command + " remote unregister\n"
+                            + RemoteService.registerCommand)
+                }
             }
         }
     }
@@ -70,8 +82,6 @@ private struct StopWithoutSettings: View {
                     Alerts.saving { await model.setRemote(false) }
                 }
                 .disabled(model.isSwitchingRemote)
-                Text("Or run this in Terminal:")
-                CommandText(command: RemoteForm.command + " remote stop")
             }
         }
     }
@@ -90,18 +100,19 @@ private struct RemoteForm: View {
                 switchSection(remote)
                 limitSection(remote)
                 activitySection
-                setupSection(remote)
+                RemoteSetupSection(model: model, remote: remote)
             } else {
                 Section {
                     Text("Remote access isn't set up.")
                     Text(
-                        "It lets an AI agent that runs in the cloud, rather than on this Mac, use your mail tools through a web address. Setting it up takes a tunnel and an identity provider."
+                        "It lets an AI agent that runs in the cloud, rather than on this Mac, use your mail tools through a web address. Setting it up takes a tunnel and an identity provider. Fill in the values below as the guide describes."
                     )
                     .font(.callout).foregroundStyle(.secondary)
                     if let url = Links.remoteGuide {
                         Link("How to set up remote access", destination: url)
                     }
                 }
+                RemoteSetupSection(model: model, remote: RemoteSettings())
             }
         }
         .formStyle(.grouped)
@@ -114,7 +125,8 @@ private struct RemoteForm: View {
     @ViewBuilder
     private func switchSection(_ remote: RemoteSettings) -> some View {
         let missing = remote.missingForStart
-        let canTurnOn = missing.isEmpty && model.remoteRegistered
+        let canTurnOn =
+            missing.isEmpty && (model.remoteRegistered || model.canRegisterRemote)
         Section {
             Toggle(
                 "Remote access",
@@ -145,18 +157,17 @@ private struct RemoteForm: View {
                 }
                 .disabled(model.isSwitchingRemote)
             }
-            if !missing.isEmpty {
-                Text("Remote access can't be switched on until these are set: ")
-                    + Text(verbatim: missing.joined(separator: ", "))
-                Text("Set them in Terminal, replacing the capitals with your own values:")
-                CommandText(
-                    command: [
-                        "\(Self.command) settings remote url YOUR_PUBLIC_ADDRESS",
-                        "\(Self.command) settings remote issuer YOUR_ISSUER",
-                        "\(Self.command) settings remote allow-subject 'YOUR_SUBJECT'",
-                    ].joined(separator: "\n"))
+            if let version = RemoteStatus.freshServers(model.feed, now: Date()).first?.version {
+                LabeledContent("Version") {
+                    Text(verbatim: DisplayText.clean(version, limit: 40))
+                }
             }
-            if !model.remoteRegistered {
+            if !missing.isEmpty {
+                Text(
+                    "Remote access can't be switched on until the public address, the issuer, and at least one allowed subject are set below."
+                )
+            }
+            if !model.remoteRegistered && !model.canRegisterRemote {
                 Text(
                     "The remote server isn't registered with macOS yet. Register it once in Terminal:"
                 )
@@ -250,44 +261,149 @@ private struct RemoteForm: View {
             .font(.caption).foregroundStyle(.secondary)
         }
     }
+}
 
-    private func setupSection(_ remote: RemoteSettings) -> some View {
+/// The remote server's setup: the public address, the issuer, who may sign
+/// in, and the port. Each change is checked as the server would check it,
+/// and saved on its own.
+private struct RemoteSetupSection: View {
+    let model: AppModel
+    let remote: RemoteSettings
+    @State private var newSubject = ""
+
+    var body: some View {
         Section("Setup") {
-            LabeledContent("Public address") { Self.value(remote.publicURL) }
-            LabeledContent("Issuer") { Self.value(remote.issuer) }
-            LabeledContent("Allowed subjects") {
-                if remote.allowedSubjects.isEmpty {
-                    Text("None: nobody is let in").foregroundStyle(.secondary)
-                } else {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        // By position: Swift treats some differently written text as equal.
-                        ForEach(Array(remote.allowedSubjects.enumerated()), id: \.offset) {
-                            _, subject in
-                            Text(verbatim: DisplayText.clean(subject, limit: 255))
-                                .lineLimit(1).clipped().textSelection(.enabled)
-                        }
-                    }
-                }
-            }
-            LabeledContent("Port") { Text(verbatim: "127.0.0.1:\(remote.port)") }
+            SettingField(
+                title: "Public address", saved: remote.publicURL,
+                prompt: "https://mail.example.com/mcp", disabled: model.isSaving
+            ) { await model.setRemoteAddress(.publicURL, to: $0) }
             Text(
-                "You can't change these here yet. Step 3 of the remote access guide has the Terminal commands that change them."
+                "The https:// address your tunnel gives. Changing it restarts the remote server."
             )
+            .font(.caption).foregroundStyle(.secondary)
+            SettingField(
+                title: "Issuer", saved: remote.issuer, prompt: "https://example.auth0.com/",
+                disabled: model.isSaving
+            ) { issuer in
+                // Subjects are unique only within one issuer: confirm a change
+                // that applies to the next request.
+                if remote.enabled,
+                    !Alerts.confirm(
+                        "Change the issuer while remote access is on?",
+                        "It applies to the next request. Your allowed subjects stay, and each is then trusted from the new issuer, so check they belong to it.",
+                        action: "Change")
+                {
+                    return nil
+                }
+                return await model.setRemoteAddress(.issuer, to: issuer)
+            }
+            Text("Your identity provider\u{2019}s issuer address, exactly as it gives it.")
+                .font(.caption).foregroundStyle(.secondary)
+            subjects
+            SettingField(
+                title: "Port", saved: String(remote.port),
+                prompt: String(RemoteSettings.defaultPort),
+                disabled: model.isSaving
+            ) { await model.setRemotePort($0) }
+            Text(
+                "The remote server listens on 127.0.0.1 at this port. Point your tunnel at it. Changing it restarts the remote server."
+            )
+            .font(.caption).foregroundStyle(.secondary)
             if let url = Links.remoteGuide {
                 Link("Remote access guide", destination: url)
             }
-            Text("To check the remote server from Terminal, run:")
-            CommandText(command: "\(Self.command) remote status")
         }
     }
 
     @ViewBuilder
-    private static func value(_ text: String?) -> some View {
-        if let text {
-            Text(verbatim: DisplayText.clean(text, limit: 300))
-                .lineLimit(2).clipped().textSelection(.enabled)
-        } else {
-            Text("Not set").foregroundStyle(.secondary)
+    private var subjects: some View {
+        LabeledContent("Allowed subjects") {
+            if remote.allowedSubjects.isEmpty {
+                Text("None: nobody is let in").foregroundStyle(.secondary)
+            }
+        }
+        // By position: Swift treats some differently written text as equal.
+        ForEach(Array(remote.allowedSubjects.enumerated()), id: \.offset) { _, subject in
+            HStack {
+                Text(verbatim: DisplayText.clean(subject, limit: 255))
+                    .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                Spacer()
+                Button {
+                    Alerts.saving { await model.disallowSubject(subject) }
+                } label: {
+                    Image(systemName: "minus.circle")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Remove")
+                .help("Stop letting this subject in")
+                .disabled(model.isSaving)
+            }
+        }
+        HStack {
+            TextField("Add a subject", text: $newSubject, prompt: Text("auth0|1234567890"))
+                .labelsHidden()
+                .onSubmit(add)
+            Button("Add", action: add)
+                .disabled(
+                    model.isSaving
+                        || newSubject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        Text(
+            "Who may use remote access: the subject (sub) of each person\u{2019}s token, as your identity provider shows it. Nobody else is let in."
+        )
+        .font(.caption).foregroundStyle(.secondary)
+    }
+
+    private func add() {
+        let subject = newSubject
+        Task { @MainActor in
+            if let message = await model.allowSubject(subject) {
+                Alerts.show(message)
+            } else {
+                newSubject = ""
+            }
+        }
+    }
+}
+
+/// A text setting, saved when the user presses Return or clicks Save.
+/// Until then the field shows what they typed; after a refusal it keeps it.
+private struct SettingField: View {
+    let title: String
+    let saved: String?
+    let prompt: String
+    let disabled: Bool
+    let save: @MainActor (String) async -> String?
+    @State private var draft: String?
+
+    private var changed: Bool { draft.map { $0 != (saved ?? "") } ?? false }
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack {
+                TextField(
+                    title,
+                    text: Binding(get: { draft ?? saved ?? "" }, set: { draft = $0 }),
+                    prompt: Text(verbatim: prompt)
+                )
+                .labelsHidden()
+                .multilineTextAlignment(.trailing)
+                .onSubmit(commit)
+                if changed {
+                    Button("Save", action: commit).disabled(disabled)
+                }
+            }
+        }
+    }
+
+    private func commit() {
+        guard changed, let value = draft else { return }
+        Task { @MainActor in
+            if let message = await save(value) {
+                Alerts.show(message)
+            } else {
+                draft = nil
+            }
         }
     }
 }

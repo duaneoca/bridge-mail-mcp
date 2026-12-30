@@ -268,6 +268,7 @@ public final class AppModel {
         case .failure(let error as SettingsWriteError): return error.message
         case .failure(let error as BlockedFolderError): return error.message
         case .failure(let error as RemoteServiceError): return error.message
+        case .failure(let error as RemoteEditError): return error.message
         case .failure(let error):
             return "Couldn't save the settings (\(error)). Nothing was changed."
         }
@@ -277,6 +278,16 @@ public final class AppModel {
     public func setPaused(_ paused: Bool) async -> String? {
         guard let message = await change({ $0.killSwitch = paused }) else { return nil }
         guard paused else { return message }
+        if canRepair {
+            // `app repair` on a file without problems only pauses, and saves
+            // without the app's folder checks, so it may work where this didn't.
+            if case .valid = settings {
+                let repaired = await repair()
+                if repaired.hasPrefix(Self.pausedPrefix) { return nil }
+                return message + "\n\n" + repaired
+            }
+            return message + "\n\nTo pause now, use Repair on the Permissions tab in Settings."
+        }
         return message + "\n\nTo pause now, run this in Terminal:\n" + Self.pauseCommand
     }
 
@@ -313,11 +324,18 @@ public final class AppModel {
 
     private func startRemote() async -> String? {
         let service = service
-        guard await Task.detached(operation: { service.isRegistered }).value else {
-            await refresh()
-            return "The remote server isn't registered with macOS yet.\n"
-                + "Run this in Terminal, then switch Remote access on again:\n"
-                + RemoteService.registerCommand
+        if await !Task.detached(operation: { service.isRegistered }).value {
+            // Registered on first use, so there's no separate step.
+            guard canRegisterRemote else {
+                await refresh()
+                return "The remote server isn't registered with macOS yet.\n"
+                    + "Run this in Terminal, then switch Remote access on again:\n"
+                    + RemoteService.registerCommand
+            }
+            if let message = await registerRemote(fresh: false) { return message }
+            guard await Task.detached(operation: { service.isRegistered }).value else {
+                return RemoteServiceError.notRegistered.message
+            }
         }
         let wasOn = OSAllocatedUnfairLock<Bool?>(initialState: nil)
         if let message = await change({ settings in
@@ -368,6 +386,160 @@ public final class AppModel {
         }
     }
 
+    /// Whether the app can run the server's own `remote register`: it
+    /// carries the server, and uses the default data folder, which is the
+    /// one `remote register` registers. Builds from source can't.
+    public var canRegisterRemote: Bool {
+        guard let installer, store.folder == defaultFolder else { return false }
+        return FileManager.default.isExecutableFile(atPath: installer.python)
+    }
+
+    /// Register the remote server with macOS, as `bridge-mail-mcp remote
+    /// register` does. With `fresh`, unregister it first, which stops a
+    /// remote server that uses another data folder. Returns what to tell
+    /// the user if it failed.
+    public func registerRemote(fresh: Bool) async -> String? {
+        guard let installer, canRegisterRemote else {
+            return RuntimeInstallError.notInstalled.message
+        }
+        let result = await Self.offPool { Result { try installer.registerRemote(fresh: fresh) } }
+        await refresh()
+        guard case .failure(let error) = result else { return nil }
+        let why: String
+        if case .remoteFailed(let reason)? = error as? RuntimeInstallError {
+            why = reason
+        } else {
+            why = (error as? RuntimeInstallError)?.message ?? "\(error)"
+        }
+        return "The remote server couldn't be registered with macOS: " + why
+    }
+
+    static let pausedPrefix = "bridge-mail-mcp is paused."
+
+    /// Whether the app can run Repair: it carries the server.
+    public var canRepair: Bool { commands?.isAvailable ?? false }
+
+    /// Repair: pause, and replace a settings file with a problem with a
+    /// paused one, keeping a copy (`bridge-mail-mcp app repair`). Returns
+    /// what to tell the user, whether it worked or not.
+    public func repair() async -> String {
+        guard let commands, commands.isAvailable else {
+            return ServerCommandError.notInstalled.message
+        }
+        savesInProgress += 1
+        defer { savesInProgress -= 1 }
+        let result = await Self.offPool { Result { try commands.repair() } }
+        await refresh()
+        switch result {
+        case .failure(let error):
+            let message = (error as? ServerCommandError)?.message ?? "\(error)"
+            return "The settings file wasn't repaired.\n" + message
+        case .success(let report):
+            guard let backup = report.backup else {
+                return Self.pausedPrefix + "\nThe settings file had no problem, so nothing "
+                    + "else changed. Turn Pause off when you're ready."
+            }
+            return "The settings file was replaced, and bridge-mail-mcp is paused.\n"
+                + "A copy of the old file was saved in the data folder as \(backup). "
+                + (report.keptAccount
+                    ? "Your Bridge account was kept. " : "Its Bridge account couldn't be read. ")
+                + "Everything else is back to the defaults: the Read only profile, no tool "
+                + "switches, no blocked folders, and remote access off. Set them again, then "
+                + "turn Pause off."
+        }
+    }
+
+    /// Set the remote server's public address or the identity provider's
+    /// issuer. Changing the address restarts a running remote server, which
+    /// reads it only when it starts.
+    public func setRemoteAddress(_ field: RemoteAddressField, to text: String) async -> String? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard SettingsRules.isHTTPSURL(value.unicodeScalars.map(\.value)) else {
+            return RemoteEditError.notAnAddress(field).message
+        }
+        if let message = await change({ settings in
+            var remote = settings.remote ?? RemoteSettings()
+            switch field {
+            case .publicURL: remote.publicURL = value
+            case .issuer: remote.issuer = value
+            }
+            settings.remote = remote
+        }) {
+            return message
+        }
+        return field == .publicURL ? await restartRemoteIfRunning() : nil
+    }
+
+    /// Set the port the remote server listens on, on 127.0.0.1. Restarts a
+    /// running remote server.
+    public func setRemotePort(_ text: String) async -> String? {
+        let digits = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard digits.count <= 5, digits.allSatisfy({ $0.isASCII && $0.isNumber }),
+            let port = Int(digits), RemoteEditError.portRange.contains(port)
+        else { return RemoteEditError.badPort.message }
+        if let message = await change({ settings in
+            var remote = settings.remote ?? RemoteSettings()
+            remote.port = port
+            settings.remote = remote
+        }) {
+            return message
+        }
+        return await restartRemoteIfRunning()
+    }
+
+    /// Let a token subject in. Spaces around it are dropped.
+    public func allowSubject(_ text: String) async -> String? {
+        let subject = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !subject.isEmpty else { return RemoteEditError.emptySubject.message }
+        return await change { settings in
+            var remote = settings.remote ?? RemoteSettings()
+            // Compared by code point, as the server compares them.
+            let scalars = Array(subject.unicodeScalars)
+            if !remote.allowedSubjects.contains(where: { Array($0.unicodeScalars) == scalars }) {
+                remote.allowedSubjects.append(subject)
+            }
+            settings.remote = remote
+        }
+    }
+
+    /// Stop letting a token subject in, as written in the file. The last one
+    /// can't go while remote access is on.
+    public func disallowSubject(_ subject: String) async -> String? {
+        await change { settings in
+            guard var remote = settings.remote else { return }
+            let scalars = Array(subject.unicodeScalars)
+            let kept = remote.allowedSubjects.filter { Array($0.unicodeScalars) != scalars }
+            if remote.enabled && kept.isEmpty && !remote.allowedSubjects.isEmpty {
+                throw RemoteEditError.lastSubject
+            }
+            remote.allowedSubjects = kept
+            settings.remote = remote
+        }
+    }
+
+    /// The remote server reads its address and port only when it starts.
+    /// Only while remote access is on: a server still running while it's
+    /// off is left to Stop the remote server, not started again.
+    private func restartRemoteIfRunning() async -> String? {
+        guard remoteServerRunning, settings.validSettings?.remote?.enabled == true else {
+            return nil
+        }
+        let service = service
+        remoteStartedAt = clock()
+        let result = await Self.offPool {
+            Result {
+                try service.unload()
+                try service.load()
+            }
+        }
+        await refresh()
+        guard case .failure(let error) = result else { return nil }
+        remoteStartedAt = nil
+        return "Saved, but the remote server couldn't be restarted to use it: "
+            + ((error as? RemoteServiceError)?.message ?? "\(error)")
+            + "\nSwitch Remote access off and on again."
+    }
+
     private func stopRemote() async -> String? {
         let service = service
         var problems: [String] = []
@@ -400,6 +572,43 @@ extension RuntimeInstaller.Outcome {
             return RuntimeManifest.Release(folderName: name).flatMap {
                 ReleaseVersion($0.version)
             }
+        }
+    }
+}
+
+/// The two addresses on the Remote tab.
+public enum RemoteAddressField: Sendable, Equatable {
+    /// `remote.public_url`, the address the tunnel gives.
+    case publicURL
+    /// `remote.issuer`, the identity provider's issuer.
+    case issuer
+}
+
+/// Why a remote setting wasn't changed. Worded as the server's
+/// `bridge-mail-mcp settings remote` words them.
+public enum RemoteEditError: Error, Equatable, Sendable {
+    case notAnAddress(RemoteAddressField)
+    case badPort
+    case emptySubject
+    case lastSubject
+
+    static let portRange = 1024...65535
+
+    /// What to tell the user.
+    public var message: String {
+        switch self {
+        case .notAnAddress(let field):
+            let name = field == .publicURL ? "public address" : "issuer"
+            return "That isn't a usable address, so nothing was changed.\nThe \(name) must start "
+                + "with https://, and can't contain a user name, ?, #, spaces, or letters "
+                + "outside A to Z."
+        case .badPort:
+            return "The port must be a number from 1024 to 65535, so nothing was changed."
+        case .emptySubject:
+            return "Paste a subject first. Nothing was changed."
+        case .lastSubject:
+            return "That's the last allowed subject, and remote access is on, so nothing was "
+                + "changed.\nTurn remote access off first."
         }
     }
 }

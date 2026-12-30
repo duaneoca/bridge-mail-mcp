@@ -188,7 +188,12 @@ struct MenuContent: View {
         // can't save and gives the Terminal command that always works.
         let paused = model.settings.isPaused
         Button(paused ? "Resume" : "Pause") {
-            Alerts.saving { await model.setPaused(!paused) }
+            if case .invalid = model.settings, model.canRepair {
+                // Pause can't save a file with a problem; Repair can.
+                RepairButton.repair(model)
+            } else {
+                Alerts.saving { await model.setPaused(!paused) }
+            }
         }
         .disabled(model.isSaving || !model.hasRead)
         Button(WindowTitle.settings + "\u{2026}") { open(AppInfo.settingsWindowID) }
