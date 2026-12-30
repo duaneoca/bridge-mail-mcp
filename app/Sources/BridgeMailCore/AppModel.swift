@@ -504,8 +504,12 @@ public final class AppModel {
     }
 
     /// The remote server reads its address and port only when it starts.
+    /// Only while remote access is on: a server still running while it's
+    /// off is left to Stop the remote server, not started again.
     private func restartRemoteIfRunning() async -> String? {
-        guard remoteServerRunning else { return nil }
+        guard remoteServerRunning, settings.validSettings?.remote?.enabled == true else {
+            return nil
+        }
         let service = service
         remoteStartedAt = clock()
         let result = await Self.offPool {

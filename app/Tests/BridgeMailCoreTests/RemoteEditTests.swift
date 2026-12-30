@@ -159,3 +159,44 @@ struct RemoteEditTests {
         #expect(!message.contains("Terminal"))
     }
 }
+
+/// A running remote server is restarted for a new port only while remote access is on.
+@MainActor
+struct RemoteRestartTests {
+    func running(settings: String) async throws -> (AppModel, Registration, TestLog) {
+        let log = try TestLog()
+        try log.exec(
+            "INSERT INTO heartbeat VALUES (42, '2026-12-07T14:00:00.000Z', '2026-12-07T14:03:22.125Z', "
+                + "'0.4.0', 'http', 'ok', 'read_only', 1, '2026-12-07T14:03:20.000Z', 0, "
+                + "'2026-12-07T14:03:21.000Z', NULL, NULL)")
+        try log.folder.write(settings)
+        let registration = try Registration(fake: FakeLaunchctl(loaded: true, running: true))
+        let model = AppModel(
+            reader: log.reader, store: log.folder.store, service: registration.service,
+            clock: { StatusModelTests.now })
+        await model.refresh()
+        #expect(model.remoteServerRunning)
+        return (model, registration, log)
+    }
+
+    func restarts(_ registration: Registration) -> Bool {
+        registration.fake.calls.contains { $0.first == "bootout" }
+            && registration.fake.calls.contains { $0.first == "bootstrap" }
+    }
+
+    @Test func aNewPortRestartsTheServerWhileRemoteAccessIsOn() async throws {
+        let (model, registration, log) = try await running(settings: RemoteEditTests.remoteOn)
+        #expect(await model.setRemotePort("9000") == nil)
+        #expect(restarts(registration))
+        withExtendedLifetime(log) {}
+    }
+
+    @Test func aNewPortLeavesAServerAloneWhileRemoteAccessIsOff() async throws {
+        let off = RemoteEditTests.remoteOn.replacingOccurrences(
+            of: "\"enabled\": true", with: "\"enabled\": false")
+        let (model, registration, log) = try await running(settings: off)
+        #expect(await model.setRemotePort("9000") == nil)
+        #expect(!registration.fake.calls.contains { $0.first == "bootstrap" })
+        withExtendedLifetime(log) {}
+    }
+}
