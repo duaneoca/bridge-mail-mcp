@@ -269,6 +269,7 @@ public final class AppModel {
         case .failure(let error as BlockedFolderError): return error.message
         case .failure(let error as RemoteServiceError): return error.message
         case .failure(let error as RemoteEditError): return error.message
+        case .failure(let error as ReadChangeError): return error.message
         case .failure(let error):
             return "Couldn't save the settings (\(error)). Nothing was changed."
         }
@@ -308,8 +309,9 @@ public final class AppModel {
     /// Choose which folders the assistant can read: every folder, all but
     /// the hidden ones, or only the chosen ones (decision 0029). Each mode
     /// keeps its own list. Returns what to tell the user if it wasn't saved.
-    public func setReadMode(_ mode: ReadMode) async -> String? {
-        await change { PrivateFolders.setMode(mode, in: &$0) }
+    /// `expected` is the mode the user saw, which must still be the one on disk.
+    public func setReadMode(_ mode: ReadMode, from expected: ReadMode) async -> String? {
+        await change { try PrivateFolders.setMode(mode, from: expected, in: &$0) }
     }
 
     /// Change the list `mode` keeps: hidden folders, or readable ones.

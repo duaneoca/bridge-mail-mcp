@@ -666,13 +666,41 @@ def test_folders_works_while_paused(monkeypatch: pytest.MonkeyPatch, listing: li
     assert answer["ok"] is True
 
 
-def test_folders_stops_at_the_limit(monkeypatch: pytest.MonkeyPatch, listing: list[object]) -> None:
+def test_folders_stops_at_the_count_limit(
+    monkeypatch: pytest.MonkeyPatch, listing: list[object]
+) -> None:
     del listing
-    many = [_folder(f"Folders/F{number}") for number in range(app_commands.MAX_LISTED_FOLDERS + 1)]
+    monkeypatch.setattr(app_commands, "MAX_LISTED_FOLDERS", 3)
+    many = [_folder(f"Folders/F{number}") for number in range(4)]
     monkeypatch.setattr(imap.Mailbox, "connect", lambda *_args, **_kwargs: _ListingMailbox(many))
     _, answer, _ = run(monkeypatch, "folders")
     assert answer["more"] is True
-    assert len(answer["folders"]) == app_commands.MAX_LISTED_FOLDERS  # type: ignore[arg-type]
+    assert len(answer["folders"]) == 3  # type: ignore[arg-type]
+
+
+def test_folders_answer_fits_what_the_app_reads(
+    monkeypatch: pytest.MonkeyPatch, listing: list[object]
+) -> None:
+    """The app reads at most 64 KiB of an answer, so a long list stops short of that."""
+    del listing
+    many = [_folder("Folders/" + "\u00e9" * 200 + str(number)) for number in range(2000)]
+    monkeypatch.setattr(imap.Mailbox, "connect", lambda *_args, **_kwargs: _ListingMailbox(many))
+    _, answer, text = run(monkeypatch, "folders")
+    assert len(text.encode()) < 64 * 1024
+    assert answer["more"] is True
+    assert answer["folders"]
+
+
+def test_folders_exactly_at_the_count_limit_is_complete(
+    monkeypatch: pytest.MonkeyPatch, listing: list[object]
+) -> None:
+    del listing
+    monkeypatch.setattr(app_commands, "MAX_LISTED_FOLDERS", 2)
+    two = [_folder("Folders/A"), _folder("Folders/B")]
+    monkeypatch.setattr(imap.Mailbox, "connect", lambda *_args, **_kwargs: _ListingMailbox(two))
+    _, answer, _ = run(monkeypatch, "folders")
+    assert answer["more"] is False
+    assert len(answer["folders"]) == 2  # type: ignore[arg-type]
 
 
 def test_folders_leaves_out_a_name_that_isnt_text(
@@ -684,6 +712,7 @@ def test_folders_leaves_out_a_name_that_isnt_text(
     status, answer, _ = run(monkeypatch, "folders")
     assert status == cli.EXIT_OK
     assert [folder["name"] for folder in answer["folders"]] == ["Folders/Fine"]  # type: ignore[attr-defined]
+    assert answer["more"] is True, "the app is told the list is incomplete"
 
 
 def test_folders_needs_a_trusted_certificate(monkeypatch: pytest.MonkeyPatch) -> None:

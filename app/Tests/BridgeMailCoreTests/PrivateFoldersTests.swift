@@ -121,15 +121,46 @@ struct PrivateFoldersTests {
         #expect(!PrivateFolders.modeChangeWidens(from: .only, to: .only))
     }
 
+    @Test func partsCompareByScalarsAsThePythonServerDoes() {
+        // NFKC and case folding turn these into different code points in
+        // Python, so the server doesn't hide one through the other, though
+        // Swift's `==` calls them equal.
+        let hidden = "Folders/\u{390}"
+        let listed = "Folders/\u{3AA}\u{301}"
+        #expect(!PrivateFolders.contains([hidden], listed, mode: .allExcept))
+        #expect(PrivateFolders.hiddenBy(listed + "/Old", hidden: [hidden]) == nil)
+        let listing = FolderListing(
+            folders: [
+                ListedFolder(name: listed, selectable: true, inAllExcept: true, inOnly: true)
+            ],
+            more: false)
+        #expect(PrivateFolders.missing([hidden], listing: listing, mode: .allExcept) == [hidden])
+    }
+
+    @Test func aCharacterTheServerDoesntKnowMatchesOnlyExactly() {
+        let unknown = "Folders/X\u{378}"
+        #expect(PrivateFolders.contains([unknown], unknown, mode: .allExcept))
+        #expect(!PrivateFolders.contains([unknown], "folders/x\u{378}", mode: .allExcept))
+        #expect(PrivateFolders.hiddenBy(unknown + "/Old", hidden: [unknown]) == nil)
+        #expect(PrivateFolders.hiddenBy("Folders/X/Old", hidden: ["Folders/X"]) == "Folders/X")
+    }
+
     // MARK: Saving
+
+    @Test func aModeChangedMeanwhileIsntOverwritten() async throws {
+        try folder.write(Self.hidingPersonal)
+        let message = await model().setReadMode(.all, from: .only)
+        #expect(message == ReadChangeError.changed.message)
+        #expect(read?.mode == .allExcept)
+    }
 
     @Test func choosingAModeMakesTheReadSection() async throws {
         try folder.write(Self.readOnly)
         let model = model()
-        #expect(await model.setReadMode(.all) == nil)
+        #expect(await model.setReadMode(.all, from: .all) == nil)
         #expect(read == nil, "all folders with no read section changes nothing")
         #expect(try folder.read().contains("\"schema_version\": 1"))
-        #expect(await model.setReadMode(.only) == nil)
+        #expect(await model.setReadMode(.only, from: .all) == nil)
         #expect(read == ReadSettings(mode: .only))
         #expect(try folder.read().contains("\"schema_version\": 3"))
     }
@@ -137,11 +168,11 @@ struct PrivateFoldersTests {
     @Test func switchingModesKeepsBothLists() async throws {
         try folder.write(Self.hidingPersonal)
         let model = model()
-        #expect(await model.setReadMode(.only) == nil)
+        #expect(await model.setReadMode(.only, from: .allExcept) == nil)
         #expect(read?.mode == .only)
         #expect(read?.hiddenFolders == ["Folders/Personal"])
         #expect(read?.readableFolders == ["INBOX"])
-        #expect(await model.setReadMode(.all) == nil)
+        #expect(await model.setReadMode(.all, from: .only) == nil)
         #expect(read?.mode == .all)
         #expect(read?.hiddenFolders == ["Folders/Personal"])
     }
@@ -177,7 +208,7 @@ struct PrivateFoldersTests {
     }
 
     @Test func savingNeedsASettingsFile() async {
-        #expect(await model().setReadMode(.only) != nil)
+        #expect(await model().setReadMode(.only, from: .all) != nil)
     }
 
     // MARK: The folders command

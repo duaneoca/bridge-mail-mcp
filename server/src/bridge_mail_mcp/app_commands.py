@@ -39,6 +39,8 @@ from bridge_mail_mcp.settings import Account, Read, SettingsError, load
 EXIT_OK: Final = 0
 EXIT_REFUSED: Final = 1
 MAX_LISTED_FOLDERS: Final = 2000
+# The app reads at most 64 KiB of a command's answer; leave room for the rest of it.
+MAX_LISTING_BYTES: Final = 60 * 1024
 MAX_EXPORTED_BYTES: Final = 64 * 1024
 _FINGERPRINT_HEX: Final = re.compile(r"[0-9A-F]{64}")
 _PEM_BLOCK: Final = re.compile(
@@ -154,8 +156,16 @@ def folders(settings_path: Path, pin_path: Path) -> dict[str, object]:
     except imap.ImapError as exc:
         raise AppError("bridge_refused", str(exc)) from exc
     every = Read(mode="all_except")
-    result = [
-        {
+    result: list[dict[str, object]] = []
+    size = 0
+    complete = True
+    for folder in listed:
+        if not _is_text(folder.name):
+            # A name that isn't valid Unicode, such as one UTF-7 decoded to a
+            # lone surrogate, can't be written as an answer or saved.
+            complete = False
+            continue
+        entry: dict[str, object] = {
             "name": folder.name,
             "selectable": folder.selectable,
             "in_all_except": policy.can_read(every, folder.name, folder.flags),
@@ -163,12 +173,12 @@ def folders(settings_path: Path, pin_path: Path) -> dict[str, object]:
                 Read(mode="only", readable_folders=(folder.name,)), folder.name, folder.flags
             ),
         }
-        for folder in listed[:MAX_LISTED_FOLDERS]
-        # A name that isn't valid Unicode, such as one UTF-7 decoded to a lone
-        # surrogate, can't be written as an answer or saved, so it can't be chosen.
-        if _is_text(folder.name)
-    ]
-    return {"ok": True, "folders": result, "more": len(listed) > MAX_LISTED_FOLDERS}
+        size += len(json.dumps(entry, ensure_ascii=False).encode()) + 2
+        if len(result) >= MAX_LISTED_FOLDERS or size > MAX_LISTING_BYTES:
+            complete = False
+            break
+        result.append(entry)
+    return {"ok": True, "folders": result, "more": not complete}
 
 
 def _is_text(name: str) -> bool:

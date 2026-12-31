@@ -226,7 +226,8 @@ private struct ReadSection: View {
                 return
             }
         }
-        Alerts.saving { await model.setReadMode(wanted) }
+        let seen = mode
+        Alerts.saving { await model.setReadMode(wanted, from: seen) }
     }
 }
 
@@ -235,14 +236,22 @@ private struct ReadSection: View {
 /// if the change lets the assistant read more.
 private struct FolderPickerSheet: View {
     let model: AppModel
-    let mode: ReadMode
-    /// The list as it was when the sheet opened.
-    let original: [String]
+    /// The mode and its list as they were when the sheet opened. Kept as
+    /// state, so a settings refresh while it is open doesn't change what
+    /// Save compares with.
+    @State private var mode: ReadMode
+    @State private var original: [String]
     @Environment(\.dismiss) private var dismiss
     @State private var listing: FolderListing?
     @State private var problem: String?
     @State private var selected: [String] = []
     @State private var isSaving = false
+
+    init(model: AppModel, mode: ReadMode, original: [String]) {
+        self.model = model
+        _mode = State(initialValue: mode)
+        _original = State(initialValue: original)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -291,8 +300,10 @@ private struct FolderPickerSheet: View {
                 }
             }
             if listing.more {
-                Text("Bridge has more folders than this list shows.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text(
+                    "Bridge has folders this list can't show. To keep them private, hide a folder that holds them, or use Only mode."
+                )
+                .font(.caption).foregroundStyle(.secondary)
             }
             if let problem {
                 Text(verbatim: problem).foregroundStyle(.red)

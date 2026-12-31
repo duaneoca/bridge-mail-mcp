@@ -84,22 +84,38 @@ public enum PrivateFolders {
         case .all: return false
         case .only: return list.contains { same($0, name) || (isInbox($0) && isInbox(name)) }
         case .allExcept:
-            let parts = BlockedFolders.segments(BlockedFolders.normalize(name))
-            return list.contains {
-                same($0, name) || BlockedFolders.segments(BlockedFolders.normalize($0)) == parts
+            let parts = Self.parts(name)
+            return list.contains { entry in
+                guard !same(entry, name) else { return true }
+                guard let parts, let entryParts = Self.parts(entry) else { return false }
+                return entryParts.count == parts.count && startsWith(parts, entryParts)
             }
         }
+    }
+
+    /// A name's normalized path parts, as `policy` splits them. Nil when it
+    /// has a character the server's Unicode doesn't assign: macOS might
+    /// normalize it differently, so such a name only matches exactly.
+    static func parts(_ name: String) -> [String]? {
+        if name.unicodeScalars.contains(where: BlockedFolders.isUnassigned) { return nil }
+        return BlockedFolders.segments(BlockedFolders.normalize(name))
+    }
+
+    /// Whether `parts` begins with `prefix`, each part compared by scalars,
+    /// as Python compares: NFKC and case folding don't always give NFC, so
+    /// Swift's `==` could call two parts equal that the server doesn't.
+    static func startsWith(_ parts: [String], _ prefix: [String]) -> Bool {
+        prefix.count <= parts.count && zip(parts, prefix).allSatisfy { same($0, $1) }
     }
 
     /// The hidden folder that `name` is inside, so it is hidden too.
     /// Compared as `policy.can_read` compares, by normalized path parts.
     /// Nil if none. (Another spelling of `name` itself is `contains`.)
     public static func hiddenBy(_ name: String, hidden: [String]) -> String? {
-        let parts = BlockedFolders.segments(BlockedFolders.normalize(name))
+        guard let parts = parts(name) else { return nil }
         return hidden.first { folder in
-            let hiddenParts = BlockedFolders.segments(BlockedFolders.normalize(folder))
-            return parts.count > hiddenParts.count
-                && Array(parts.prefix(hiddenParts.count)) == hiddenParts
+            guard let hiddenParts = Self.parts(folder) else { return false }
+            return parts.count > hiddenParts.count && startsWith(parts, hiddenParts)
         }
     }
 
@@ -155,10 +171,28 @@ public enum PrivateFolders {
 
     /// Switch modes, keeping both lists. Choosing "all folders" with no read
     /// section changes nothing, so the file keeps its version.
-    public static func setMode(_ mode: ReadMode, in settings: inout Settings) {
+    ///
+    /// `expected` is the mode the user saw. If the file says another, the
+    /// question asked was about the wrong change, so nothing is saved.
+    public static func setMode(
+        _ mode: ReadMode, from expected: ReadMode, in settings: inout Settings
+    ) throws {
+        guard (settings.read?.mode ?? .all) == expected else { throw ReadChangeError.changed }
         if settings.read == nil, mode == .all { return }
         var read = settings.read ?? ReadSettings(mode: mode)
         read.mode = mode
         settings.read = read
+    }
+}
+
+/// Why a private folders change wasn't saved.
+public enum ReadChangeError: Error, Equatable, Sendable {
+    /// The settings changed since the user looked, so what they were asked no longer applies.
+    case changed
+
+    /// What to show the user.
+    public var message: String {
+        "Which folders the assistant can read changed meanwhile, so nothing was saved. "
+            + "Look at the choice again."
     }
 }
