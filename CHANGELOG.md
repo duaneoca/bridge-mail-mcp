@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- Private folders. A new `read` section in the settings keeps folders from the assistant: every folder but the ones you hide, or only the ones you choose. Every folder the server opens, counts, lists, or moves mail into or out of is checked first, and a private folder answers like one that doesn't exist. A file with this section uses settings format 3, which versions before 0.4.0 refuse rather than ignore. See [`read`](docs/configuration.md#read).
+- `get_permissions` says whether some folders are private, without naming them, and `read_thread` notes that a conversation may be incomplete when they are.
 - The menu bar app's Remote tab edits the public address, issuer, allowed subjects, and port, with the same checks as the `settings remote` commands. Changing the address or port restarts a running remote server. The first time you switch remote access on, the app registers the remote server with macOS itself, and the tab shows the version the remote server runs. A remote server registered with another data folder can be registered again with the app's folder from the tab. See [Remote](docs/app.md#remote).
 - **Repair…** on the Permissions tab, also offered by **Pause** in the menu, replaces a settings file that has a problem with a paused one that keeps your Bridge account, after saving a copy. It runs the new `bridge-mail-mcp app repair`, which does what `pause` does. See [Permissions](docs/app.md#permissions).
 - The menu bar envelope shows a small dot for a few seconds after each new call the assistant makes, so you can see when it's using your mail. See [the icon](docs/app.md#the-icon).
@@ -16,6 +18,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Changed
 
+- Repair and `bridge-mail-mcp pause` keep which folders are private when they replace a damaged settings file. If they can't tell, no folder is readable until you choose again, and they say so.
 - Messages that end with what to do, in tool refusals, `check`, the app's Setup check, and the logs, now name the menu bar app's tab first and the Terminal command as the alternative, for example "Use the Setup tab in the bridge-mail-mcp app, or run: bridge-mail-mcp setup". A changed certificate says to trust the new one only if Bridge was just updated or reinstalled, after comparing it with the one Bridge exports.
 - Every tool refuses while the menu bar app is closed, for every AI app on this Mac and for remote callers, so the envelope in the menu bar shows when the assistant has access. The assistant is told to ask you to open the app, and the tools work again as soon as you do, without restarting your AI app. Turn on **Open at Login** to keep access after a restart. See [when the app is closed](docs/app.md#when-the-app-is-closed).
 - Release builds are a disk image for Macs with Apple silicon, instead of a zip, and the app inside carries the server with its own copy of Python. Intel Macs aren't supported from 0.4.0.

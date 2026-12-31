@@ -17,7 +17,7 @@ from bridge_mail_mcp import imap, keychain, policy, tls, tools
 from bridge_mail_mcp.context import LOCAL_STDIO, CallContext
 from bridge_mail_mcp.imap import Mailbox
 from bridge_mail_mcp.keychain import Secret
-from bridge_mail_mcp.settings import Account, Remote, Settings
+from bridge_mail_mcp.settings import Account, Read, Remote, Settings
 from bridge_mail_mcp.tools import Call, RefusedError, ToolError
 
 REF = {"folder": "INBOX", "uid": 1, "uidvalidity": 7}
@@ -715,3 +715,57 @@ def test_a_remote_change_goes_ahead_when_nothing_changed() -> None:
     mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
     tools.set_flags(remote_call(mailbox, REMOTE_ORGANIZE), {"refs": [REF], "add": ["\\Seen"]})
     assert mailbox.stored
+
+
+# Private folders (decision 0029). The gate itself is tested in test_imap.py
+# and, against a real IMAP server, in tests/integration/test_private_folders.py.
+
+_PRIVATE = Read(mode="all_except", hidden_folders=("Folders/Personal",))
+
+
+def test_get_permissions_says_folders_are_private_without_naming_them() -> None:
+    settings = Settings(blocked_folders=("Folders/Personal/Old", "Folders/Work"), read=_PRIVATE)
+    call = Call(settings, lambda: None, lambda: settings, context=LOCAL_STDIO)  # type: ignore[arg-type, return-value]
+    result = tools.get_permissions(call, {})
+    assert result["private_folders"] is True
+    assert result["blocked_folders"] == ["Trash", "Spam", "Folders/Work"]
+    assert tools.get_permissions(ORGANIZE, {})["private_folders"] is False
+
+
+def test_a_thread_says_it_may_be_incomplete_when_folders_are_private() -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    settings = Settings(read=_PRIVATE)
+    call = Call(settings, lambda: mailbox, lambda: settings, context=LOCAL_STDIO)  # type: ignore[arg-type, return-value]
+    assert tools.THREAD_PRIVATE_NOTE in tools.read_thread(call, {"ref": REF})["note"]
+    assert "note" not in tools.read_thread(scripted(mailbox), {"ref": REF})
+
+
+@pytest.mark.parametrize(("tool", "arguments"), WRITES)
+def test_a_write_follows_the_settings_read_just_before_it(
+    tool: str, arguments: dict[str, Any]
+) -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    later = replace(ACCOUNT_SETTINGS, read=_PRIVATE)
+    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: later, context=LOCAL_STDIO)  # type: ignore[arg-type, return-value]
+    tools.TOOLS[tool](call, arguments)
+    assert mailbox.followed == [_PRIVATE]
+
+
+def test_marking_read_follows_the_settings_read_just_before_it() -> None:
+    mailbox = ScriptedMailbox({1: b"Subject: s\r\n\r\nbody"})
+    later = replace(ACCOUNT_SETTINGS, read=_PRIVATE)
+    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: later, context=LOCAL_STDIO)  # type: ignore[arg-type, return-value]
+    tools.read_message(call, {"ref": REF, "mark_as_read": True})
+    assert mailbox.followed == [_PRIVATE]
+
+
+def test_a_reply_is_refused_if_the_original_was_made_private_meanwhile() -> None:
+    class Hiding(ScriptedMailbox):
+        def ensure_readable(self, _folder: str) -> None:
+            raise imap.FolderNotFoundError(imap.FOLDER_NOT_FOUND)
+
+    mailbox = Hiding({1: b"From: sam@example.test\r\nSubject: s\r\n\r\nbody"})
+    call = Call(ACCOUNT_SETTINGS, lambda: mailbox, lambda: ACCOUNT_SETTINGS, context=LOCAL_STDIO)  # type: ignore[arg-type, return-value]
+    with pytest.raises(ToolError, match="Folder not found"):
+        tools.create_draft(call, {"reply_to": REF, "body": "hi"})
+    assert not mailbox.appended

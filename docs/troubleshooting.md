@@ -497,7 +497,13 @@ The folder changed since the assistant listed it, so the old message numbers can
 
 ### Folder not found
 
-The folder name the assistant used doesn't exist. Folder names are shown by `list_folders`. Bridge puts your own folders under `Folders/` and labels under `Labels/`.
+The folder name the assistant used doesn't exist, or you made it [private](configuration.md#read). A private folder gets the same answer, so the assistant can't tell which. Folder names are shown by `list_folders`, which leaves private folders out. Bridge puts your own folders under `Folders/` and labels under `Labels/`.
+
+If you expected the assistant to read the folder, check which folders are private in the `read` section of the settings. In the `all_except` mode, All Mail, Starred, and every label are private too, because they also show mail from the hidden folders. In the `only` mode, a folder must be listed by its exact name, and folders inside it aren't included.
+
+### No folder is readable after a repair
+
+Repair, or `bridge-mail-mcp pause`, replaced a broken settings file. It couldn't tell which folders the file kept private, so it made none readable rather than risk showing private mail. Every folder tool says "Folder not found" until you choose the folders again in the [`read`](configuration.md#read) section. The copy of the broken file, named `settings.json.invalid-` and the time, still has your old choice.
 
 ### Message not found
 

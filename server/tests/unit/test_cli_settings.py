@@ -14,6 +14,7 @@ from bridge_mail_mcp.cli import EXIT_OK, EXIT_REFUSED, main
 from bridge_mail_mcp.settings import (
     DEFAULT_SETTINGS,
     Account,
+    Read,
     Settings,
     SettingsError,
     load,
@@ -416,3 +417,51 @@ def test_show_names_the_line_of_a_json_mistake(data_home: Path) -> None:
     )
     _, out = run("settings", "show")
     assert "isn't valid JSON: line 3, column 3: Expecting ',' delimiter" in out
+
+
+@pytest.mark.usefixtures("data_home")
+@pytest.mark.parametrize(
+    ("read", "said"),
+    [
+        (None, "all."),
+        (Read(mode="all", hidden_folders=("A",)), "all."),
+        (
+            Read(mode="all_except", hidden_folders=("A",)),
+            "all but 1 chosen folder, and never All Mail, Starred, or a label.",
+        ),
+        (Read(mode="only", readable_folders=("A", "B")), "only 2 chosen folders."),
+        (Read(mode="only"), "none."),
+    ],
+)
+def test_show_says_which_folders_are_readable(read: Read | None, said: str) -> None:
+    save(paths.settings_path(), replace(DEFAULT_SETTINGS, read=read))
+    _code, out = run("settings", "show")
+    assert f"Folders the assistant can read: {said}" in out
+    # Never the names.
+    assert '"A"' not in out.split("Folders the assistant can read:")[1].split("\n")[0]
+
+
+def test_pause_says_when_no_folder_is_readable(data_home: Path) -> None:
+    data_home.mkdir(parents=True)
+    paths.settings_path().write_text("{", encoding="utf-8")
+    code, out = run("pause")
+    assert code == EXIT_OK
+    assert "no folder is readable now" in out
+    assert load(paths.settings_path()).settings.read == Read(mode="only")
+
+
+def test_pause_keeps_a_valid_read_section(data_home: Path) -> None:
+    data_home.mkdir(parents=True)
+    document = {
+        "schema_version": 3,
+        "kill_switch": "broken",
+        "profile": "read_only",
+        "read": {"mode": "all_except", "hidden_folders": ["Folders/Personal"]},
+    }
+    paths.settings_path().write_text(json.dumps(document), encoding="utf-8")
+    code, out = run("pause")
+    assert code == EXIT_OK
+    assert "no folder is readable" not in out
+    kept = load(paths.settings_path()).settings
+    assert kept.kill_switch is True
+    assert kept.read == Read(mode="all_except", hidden_folders=("Folders/Personal",))

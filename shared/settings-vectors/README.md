@@ -2,7 +2,7 @@
 
 These files are the contract between the two programs that read `settings.json`: the Python server and the Swift menu bar app. Each one is a complete settings file. The Python and Swift test suites both load every file and must reach the verdict recorded in `expected.json`. See `docs/internal/decisions/0012-swift-settings-writer.md`.
 
-- `valid/`: files the server accepts. `expected.json` gives the settings each one means: profile, kill switch, tools switched on (reserved tools such as `download_attachment` are ignored), blocked folders, subjects, and whether an account is set up.
+- `valid/`: files the server accepts. `expected.json` gives the settings each one means: profile, kill switch, tools switched on (reserved tools such as `download_attachment` are ignored), blocked folders, subjects, whether an account is set up, the `remote` section, and the `read` section (which folders the assistant can read).
 - `invalid/`: files that lock the server, so every tool refuses. `expected.json` gives the kind of problem and where it is.
 
 The files are exact bytes, including CRLF line endings, byte order marks, and invalid UTF-8. `.gitattributes` stops git from converting them. Edit them with a script or a hex editor, not a text editor that might fix them.
@@ -34,7 +34,7 @@ A `path` names the setting with dots, as the server's messages do: `account.imap
 | `type` | Wrong kind of value. Whole numbers must be written without a decimal point or exponent, so `1143.0`, `1e3`, and `1e400` are the wrong type; `true` is not a number and `1` is not a boolean |
 | `missing` | A required setting is missing. One problem per section, however many are missing |
 | `unknown_key` | A setting that doesn't exist. One problem per section, however many there are |
-| `enum` | Not one of the allowed values. Case matters. For `schema_version`, not `1` or `2` |
+| `enum` | Not one of the allowed values. Case matters. For `schema_version`, not `1`, `2`, or `3` |
 | `range` | A number outside its range, including whole numbers far beyond 64 bits. The range is checked for any number, so `70000.5` breaks both `type` and `range`, and `1e400`, which reads as infinity, does too |
 | `length` | Text too short or too long. Lengths count Unicode code points |
 | `max_items` | Too many list entries |
@@ -44,6 +44,6 @@ A `path` names the setting with dots, as the server's messages do: `account.imap
 
 | `url` | `remote.public_url` or `remote.issuer` isn't, exactly: `https://`; a host of two or more labels split by `.`, each 1 to 63 of `a-z 0-9 -` (lower case only), none starting or ending with `-`, the last starting with a letter (so no IP address, no `localhost`, no trailing dot); then optionally `:` and a port of 1 to 5 digits with no leading zero, from 1 to 65535, but not `443`; then optionally a path starting with `/` made only of ASCII letters, digits, and ``._~!$&'()*+,;=:@%/-``, with no `//`, no segment that is `.` or `..`, and every `%` followed by two hex digits other than `2e` or `2E`. Nothing may follow: no `?`, no `#`, no line break. Each address has one spelling, because the server compares it exactly as text |
 | `incomplete` | `remote.enabled` is `true` but `public_url` or `issuer` is missing, or `allowed_subjects` is missing or empty |
-| `version` | The file has a `remote` section but `schema_version` isn't `2` (including when `schema_version` is missing) |
+| `version` | The file has a `read` section but `schema_version` isn't `3`, or a `remote` section and no `read` section but `schema_version` isn't `2` (including when `schema_version` is missing). A version `3` file without a `read` section is valid |
 
 `account` text rules (`pattern` on `keychain_service`, `control_character` on `bridge_user`) are checked only when the rest of `account` has no problems, so a broken `account` section reports its other problems first. `remote` text rules (`url`, then `control_character` on each subject, then `incomplete`) work the same way for the `remote` section. The `version` rule is checked only when `schema_version` has no problem of its own. These problems come after the schema's, in this order: `account`, then `remote`, then `version`.

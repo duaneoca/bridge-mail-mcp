@@ -21,6 +21,7 @@ The assistant gets these from `list_recent`, `search`, and `read_thread`. If a f
 - Subjects, sender names, attachment filenames, and folder names are also written by other people. Treat them the same way, even though they sit outside the block.
 - Images and links in emails are never loaded.
 - Reading a message doesn't mark it as read unless the assistant asks for that with `mark_as_read`. See [peek or mark as read](#peek-or-mark-as-read).
+- From 0.4.0, folders you make [private](configuration.md#read) are out of reach of every tool. The server checks every folder it opens, counts, lists, or moves mail into or out of, and a private folder gets the same answer as one that doesn't exist, "Folder not found". A new draft is still saved when Drafts is private, because saving reads nothing.
 
 ## Summary
 
@@ -70,11 +71,14 @@ Returns what the assistant may do right now, so it can explain its limits to you
 {
   "profile": "read_only",
   "allowed_tools": ["get_permissions", "list_folders", "list_recent", "search", "read_message", "read_thread"],
-  "blocked_folders": ["Trash", "Spam", "Folders/Taxes"]
+  "blocked_folders": ["Trash", "Spam", "Folders/Taxes"],
+  "private_folders": false
 }
 ```
 
-`blocked_folders` lists Trash and Spam plus any folders in your `move.blocked_folders` setting.
+`blocked_folders` lists Trash and Spam plus any folders in your `move.blocked_folders` setting, except any you also made private.
+
+`private_folders` is `true` when you keep some folders from the assistant (see [`read`](configuration.md#read)). It never says which.
 
 For a [remote caller](remote.md#what-a-remote-caller-can-do), `allowed_tools` lists only what that caller may use, and the result also has `"remote_limit"`, the remote ceiling (`read_only` or `organize`). `profile` is still your local profile. When paused, when the settings file is missing or has a problem, or when the menu bar app is closed, this tool refuses like every other tool.
 
@@ -96,7 +100,7 @@ Lists every folder and label with message counts.
 }
 ```
 
-In Proton Mail Bridge, folders under `Labels/` are labels, and folders under `Folders/` are your own folders. `messages` and `unseen` are `null` for a folder that can't be opened (such as `Labels` itself) or whose counts Bridge didn't give.
+In Proton Mail Bridge, folders under `Labels/` are labels, and folders under `Folders/` are your own folders. Folders you made [private](configuration.md#read) aren't listed. `messages` and `unseen` are `null` for a folder that can't be opened (such as `Labels` itself) or whose counts Bridge didn't give.
 
 ## `list_recent`
 
@@ -209,6 +213,8 @@ Reads every message in a conversation, oldest first. It finds related messages i
 
 **Returns:** `{ "messages": [ ... ] }`, each item shaped like a `read_message` result, with its own `marked_read`. When some messages couldn't be marked, the result also has a `note` saying which.
 
+When some folders are [private](configuration.md#read), the thread isn't searched in them, nor in All Mail, and `note` says the conversation may have more messages than these.
+
 A message that can't be read (for example, it was moved while the thread was being read) is listed as `{ "ref": ..., "error": "..." }` and the rest of the thread is still returned. `read_thread` reads at most 2 MB of each message and 32 MB in all; a longer message has `body_truncated` set to `true`, and any message past the 32 MB total is listed with an `error` that suggests `read_message`.
 
 Two copies count as the same message only when their Message-ID, size, and date all match. An email that copies another message's Message-ID is shown as a separate message, not in place of the real one.
@@ -286,7 +292,8 @@ The destination must be written exactly as `list_folders` shows it; only `INBOX`
 - The destination is Trash or Spam, matched by the folder's role or by name anywhere in its path, ignoring case
 - The destination is in your `move.blocked_folders` setting, or inside a folder that is
 - The destination name contains a control character, such as a line break
-- The destination doesn't exist, can't hold messages (such as `Labels` itself), or is the folder the messages are already in
+- The destination doesn't exist, is [private](configuration.md#read), can't hold messages (such as `Labels` itself), or is the folder the messages are already in. A private folder gets the same answer as one that doesn't exist
+- The messages are in a private folder
 - The mail server can't move messages without deleting them
 - More than 100 messages, or messages from more than one folder
 
