@@ -75,27 +75,37 @@ public enum PrivateFolders {
         }
     }
 
-    /// Whether `name` is on `list` as `mode` matches it: "only" mode matches
-    /// the exact name (INBOX in any case); "all but" mode matches exactly
-    /// too, since each entry is a folder the user ticked.
+    /// Whether `name` is on `list` as `policy.can_read` matches it: "only"
+    /// mode matches the exact name (INBOX in any ASCII case); "all but" mode
+    /// matches by normalized path parts, so `folders/personal` written by
+    /// hand still counts as Bridge's `Folders/Personal`.
     public static func contains(_ list: [String], _ name: String, mode: ReadMode) -> Bool {
-        list.contains { same($0, name) || (mode == .only && isInbox($0) && isInbox(name)) }
+        switch mode {
+        case .all: return false
+        case .only: return list.contains { same($0, name) || (isInbox($0) && isInbox(name)) }
+        case .allExcept:
+            let parts = BlockedFolders.segments(BlockedFolders.normalize(name))
+            return list.contains {
+                same($0, name) || BlockedFolders.segments(BlockedFolders.normalize($0)) == parts
+            }
+        }
     }
 
-    /// The hidden folder that also hides `name`, though it isn't `name`
-    /// itself: a folder `name` is inside, or another spelling of it. Compared
-    /// as `policy.can_read` compares, by normalized path parts. Nil if none.
+    /// The hidden folder that `name` is inside, so it is hidden too.
+    /// Compared as `policy.can_read` compares, by normalized path parts.
+    /// Nil if none. (Another spelling of `name` itself is `contains`.)
     public static func hiddenBy(_ name: String, hidden: [String]) -> String? {
         let parts = BlockedFolders.segments(BlockedFolders.normalize(name))
         return hidden.first { folder in
             let hiddenParts = BlockedFolders.segments(BlockedFolders.normalize(folder))
-            return !same(folder, name) && parts.count >= hiddenParts.count
+            return parts.count > hiddenParts.count
                 && Array(parts.prefix(hiddenParts.count)) == hiddenParts
         }
     }
 
-    /// Chosen names Bridge no longer lists, in the list's order. Only
-    /// meaningful when the listing is complete.
+    /// Chosen names that match no folder Bridge lists, as `contains`
+    /// matches, in the list's order. Only meaningful when the listing is
+    /// complete.
     public static func missing(_ chosen: [String], listing: FolderListing, mode: ReadMode)
         -> [String]
     {

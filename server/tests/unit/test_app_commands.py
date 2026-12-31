@@ -675,6 +675,17 @@ def test_folders_stops_at_the_limit(monkeypatch: pytest.MonkeyPatch, listing: li
     assert len(answer["folders"]) == app_commands.MAX_LISTED_FOLDERS  # type: ignore[arg-type]
 
 
+def test_folders_leaves_out_a_name_that_isnt_text(
+    monkeypatch: pytest.MonkeyPatch, listing: list[object]
+) -> None:
+    del listing
+    odd = [_folder("Folders/A\ud83dB"), _folder("Folders/Fine")]
+    monkeypatch.setattr(imap.Mailbox, "connect", lambda *_args, **_kwargs: _ListingMailbox(odd))
+    status, answer, _ = run(monkeypatch, "folders")
+    assert status == cli.EXIT_OK
+    assert [folder["name"] for folder in answer["folders"]] == ["Folders/Fine"]  # type: ignore[attr-defined]
+
+
 def test_folders_needs_a_trusted_certificate(monkeypatch: pytest.MonkeyPatch) -> None:
     write_account(1143)
     status, answer, _ = run(monkeypatch, "folders")

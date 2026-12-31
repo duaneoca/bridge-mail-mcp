@@ -51,7 +51,12 @@ struct PrivateFoldersTests {
         #expect(PrivateFolders.same(Self.composed, Self.composed))
         #expect(!PrivateFolders.contains([Self.composed], Self.decomposed, mode: .only))
         #expect(PrivateFolders.contains(["inbox"], "INBOX", mode: .only))
-        #expect(!PrivateFolders.contains(["inbox"], "INBOX", mode: .allExcept))
+        #expect(PrivateFolders.contains(["inbox"], "INBOX", mode: .allExcept))
+        #expect(
+            PrivateFolders.contains(["folders.personal/"], "Folders/Personal", mode: .allExcept))
+        #expect(PrivateFolders.contains([Self.composed], Self.decomposed, mode: .allExcept))
+        #expect(!PrivateFolders.contains(["Folders"], "Folders/Personal", mode: .allExcept))
+        #expect(!PrivateFolders.contains(["INBOX"], "INBOX", mode: .all))
         // A dotless i is not an ASCII i, so it never names INBOX.
         #expect(!PrivateFolders.contains(["\u{131}nbox"], "INBOX", mode: .only))
     }
@@ -74,20 +79,29 @@ struct PrivateFoldersTests {
         let hidden = ["Folders/Personal"]
         #expect(PrivateFolders.hiddenBy("Folders/Personal/Old", hidden: hidden) == hidden[0])
         #expect(PrivateFolders.hiddenBy("folders.personal.old", hidden: hidden) == hidden[0])
-        #expect(PrivateFolders.hiddenBy(" FOLDERS/PERSONAL/ ", hidden: hidden) == hidden[0])
+        #expect(PrivateFolders.hiddenBy(" FOLDERS/PERSONAL/OLD ", hidden: hidden) == hidden[0])
+        #expect(PrivateFolders.hiddenBy(" FOLDERS/PERSONAL/ ", hidden: hidden) == nil)
         #expect(PrivateFolders.hiddenBy("Folders/Personal", hidden: hidden) == nil)
+        #expect(PrivateFolders.hiddenBy("folders/personal", hidden: hidden) == nil)
         #expect(PrivateFolders.hiddenBy("Folders/PersonalOld", hidden: hidden) == nil)
         #expect(PrivateFolders.hiddenBy("Folders", hidden: hidden) == nil)
-        #expect(PrivateFolders.hiddenBy(Self.decomposed, hidden: [Self.composed]) == Self.composed)
+        #expect(
+            PrivateFolders.hiddenBy(Self.decomposed + "/Old", hidden: [Self.composed])
+                == Self.composed)
     }
 
     @Test func chosenFoldersBridgeNoLongerHas() {
         let chosen = ["Folders/Personal", "Folders/Gone", "inbox"]
         #expect(
             PrivateFolders.missing(chosen, listing: Self.listing, mode: .only) == ["Folders/Gone"])
+        // A hidden name written another way still hides Bridge's folder, so it isn't missing.
+        let hidden = ["folders/personal", "Folders/Gone", "FOLDERS.Personal/"]
         #expect(
-            PrivateFolders.missing(chosen, listing: Self.listing, mode: .allExcept)
-                == ["Folders/Gone", "inbox"])
+            PrivateFolders.missing(hidden, listing: Self.listing, mode: .allExcept)
+                == ["Folders/Gone"])
+        #expect(
+            PrivateFolders.missing(["Folders/Personal"], listing: Self.listing, mode: .only)
+                == [])
     }
 
     @Test func changesThatLetTheAssistantReadMore() {

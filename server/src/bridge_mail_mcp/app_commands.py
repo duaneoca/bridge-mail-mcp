@@ -164,8 +164,19 @@ def folders(settings_path: Path, pin_path: Path) -> dict[str, object]:
             ),
         }
         for folder in listed[:MAX_LISTED_FOLDERS]
+        # A name that isn't valid Unicode, such as one UTF-7 decoded to a lone
+        # surrogate, can't be written as an answer or saved, so it can't be chosen.
+        if _is_text(folder.name)
     ]
     return {"ok": True, "folders": result, "more": len(listed) > MAX_LISTED_FOLDERS}
+
+
+def _is_text(name: str) -> bool:
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 # repair
