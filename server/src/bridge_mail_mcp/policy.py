@@ -324,8 +324,9 @@ def _is_all_mail(normalized: str, flags: frozenset[str]) -> bool:
     return _ALL_MAIL_FLAG in flags or normalized in ALL_MAIL_NAMES
 
 
-def _is_inbox(name: str) -> bool:
-    return name.upper() == "INBOX"
+def is_inbox(name: str) -> bool:
+    """INBOX in any case, as IMAP says. ASCII only, so a dotless i never counts."""
+    return name.isascii() and name.upper() == "INBOX"
 
 
 def can_read(read: Read | None, name: str, flags: Iterable[str]) -> bool:
@@ -354,7 +355,7 @@ def can_read(read: Read | None, name: str, flags: Iterable[str]) -> bool:
         return False
     if read.mode == "only":
         return any(
-            name == chosen or (_is_inbox(name) and _is_inbox(chosen))
+            name == chosen or (is_inbox(name) and is_inbox(chosen))
             for chosen in read.readable_folders
         )
     return not _hidden_by_all_except(read, normalized, lowered)

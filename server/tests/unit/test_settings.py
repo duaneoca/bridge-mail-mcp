@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from bridge_mail_mcp import settings as settings_module
 from bridge_mail_mcp.settings import (
     ABOUT,
     DEFAULT_SETTINGS,
@@ -898,6 +899,33 @@ def test_a_read_section_is_saved_as_version_3(tmp_path: Path) -> None:
             {"schema_version": 3, "kill_switch": False, "profile": "read_only", "read": []},
             NOTHING_READABLE,
         ),
+        ({"schema_version": 2, "kill_switch": "no", "profile": "read_only"}, None),
+        # A hint that the file had a read section: what it said can't be told.
+        (
+            {"schema_version": 3, "kill_switch": "no", "profile": "read_only"},
+            NOTHING_READABLE,
+        ),
+        (
+            {
+                "schema_version": 3,
+                "kill_switch": False,
+                "profile": "read_only",
+                "Read": {"mode": "all_except", "hidden_folders": ["Folders/Personal"]},
+            },
+            NOTHING_READABLE,
+        ),
+        (
+            {
+                "schema_version": 1,
+                "kill_switch": False,
+                "profile": "read_only",
+                "raed": {"mode": "only"},
+            },
+            NOTHING_READABLE,
+        ),
+        ({"schema_version": True, "kill_switch": False, "profile": "read_only"}, NOTHING_READABLE),
+        ({"schema_version": "1", "kill_switch": False, "profile": "read_only"}, NOTHING_READABLE),
+        ({"kill_switch": False, "profile": "read_only"}, NOTHING_READABLE),
         # A file that isn't an object can't say anything.
         ([], NOTHING_READABLE),
     ],
@@ -917,3 +945,26 @@ def test_a_file_that_isnt_json_makes_nothing_readable(tmp_path: Path) -> None:
 
 def test_a_missing_file_says_nothing_about_folders(tmp_path: Path) -> None:
     assert load(tmp_path / "settings.json").settings.read is None
+
+
+def test_a_lone_surrogate_in_the_read_section_makes_nothing_readable(tmp_path: Path) -> None:
+    document = {
+        "schema_version": 3,
+        "kill_switch": False,
+        "profile": "read_only",
+        "read": {"mode": "all_except", "hidden_folders": ["\ud800"]},
+    }
+    loaded = load(write_json(tmp_path / "settings.json", document))
+    assert loaded.settings.locked == "invalid"
+    assert loaded.settings.read == NOTHING_READABLE
+
+
+def test_a_read_section_that_cant_be_checked_makes_nothing_readable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_document: Any) -> None:
+        raise RecursionError
+
+    monkeypatch.setattr(settings_module, "_read_kept", broken)
+    loaded = load(write_json(tmp_path / "settings.json", {"schema_version": 1}))
+    assert loaded.settings.read == NOTHING_READABLE

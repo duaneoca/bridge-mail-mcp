@@ -581,15 +581,21 @@ def _read_from(raw: Mapping[str, Any] | None) -> Read | None:
 def _read_kept(document: Any) -> Read | None:
     """The read section to keep from a file that is otherwise invalid.
 
-    A file that was read as a JSON object and has no read section said every
-    folder is readable. A read section that is valid on its own is kept. When
-    the section is broken, or the file couldn't be read as an object at all,
-    what it said can't be told, so no folder is readable (decision 0029).
+    A read section that is valid on its own is kept. A file without one said
+    every folder is readable only when nothing hints that it had one: its
+    `schema_version` is 1 or 2, and every top-level name is one the format
+    knows, so a misspelled `"Read"` isn't taken for no section. Otherwise
+    (a broken section, a file that couldn't be read as an object, or any
+    such hint) what it said can't be told, so no folder is readable
+    (decision 0029).
     """
     if not isinstance(document, Mapping):
         return NOTHING_READABLE
     if "read" not in document:
-        return None
+        version = document.get("schema_version")
+        plain_version = type(version) is int and version in (1, REMOTE_SCHEMA_VERSION)
+        known = all(name in SCHEMA["properties"] for name in document)
+        return None if plain_version and known else NOTHING_READABLE
     raw = document["read"]
     if _read_section_problem(raw):
         return NOTHING_READABLE

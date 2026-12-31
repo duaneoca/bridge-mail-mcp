@@ -431,8 +431,8 @@ class Mailbox:
         """
         folders = self._all_folders()
         entry = next((folder for folder in folders if folder.name == name), None)
-        if entry is None and name.upper() == "INBOX":
-            entry = next((folder for folder in folders if folder.name.upper() == "INBOX"), None)
+        if entry is None and policy.is_inbox(name):
+            entry = next((folder for folder in folders if policy.is_inbox(folder.name)), None)
         if entry is None or not self._can_read(entry):
             raise FolderNotFoundError(FOLDER_NOT_FOUND)
         return entry

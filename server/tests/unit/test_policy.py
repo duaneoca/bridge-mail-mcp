@@ -402,3 +402,9 @@ def test_nothing_readable() -> None:
     assert private_folders(nothing)
     assert not private_folders(None)
     assert not private_folders(Read(mode="all", readable_folders=("INBOX",)))
+
+
+def test_inbox_matches_in_ascii_case_only() -> None:
+    only = Read(mode="only", readable_folders=("INBOX",))
+    assert can_read(only, "inbox", ())
+    assert not can_read(only, "\u0131nbox", ())  # dotless i upper-cases to I
