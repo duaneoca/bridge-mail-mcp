@@ -172,7 +172,7 @@ public enum BlockedFolders {
         return String(view)
     }
 
-    private static func segments(_ normalized: String) -> [String] {
+    static func segments(_ normalized: String) -> [String] {
         normalized.unicodeScalars.split(
             omittingEmptySubsequences: false, whereSeparator: { $0 == "/" || $0 == "." }
         ).map { string(strip(Array($0))) }

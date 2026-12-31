@@ -406,6 +406,19 @@ def _check_login(account: Account, pinned: bytes) -> CheckResult:
     return CheckResult("login", name, True)
 
 
+def all_folders(account: Account, pin_path: Path) -> list[imap.Folder]:
+    """Every folder Bridge lists, for the user choosing private folders (`app folders`).
+
+    Logs in to the pinned Bridge, as the login check does. The password goes
+    only to Bridge. Raises tls.TlsError, keychain.KeychainError, or imap.ImapError.
+    """
+    pinned = tls.load_pin(pin_path)
+    password = keychain.read_password(account.keychain_service, account.bridge_user)
+    # Every folder: the user is choosing among them, and nothing reaches the assistant.
+    with imap.Mailbox.connect(account, pinned, password, read=None) as mailbox:
+        return mailbox.folders()
+
+
 def command_path() -> Path:
     """The absolute path of the installed bridge-mail-mcp command."""
     return Path(sys.prefix) / "bin" / "bridge-mail-mcp"

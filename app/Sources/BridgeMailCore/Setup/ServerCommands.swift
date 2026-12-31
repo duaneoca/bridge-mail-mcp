@@ -131,6 +131,24 @@ public struct ServerCommands: Sendable {
         return RepairReport(backup: backup, keptAccount: kept, nothingReadable: nothingReadable)
     }
 
+    /// `app folders`: every folder Bridge lists, for the private folder
+    /// picker. Logs in to Bridge, as `check` does.
+    public func folders() throws -> FolderListing {
+        let answer = try call(["folders"], seconds: Self.checkSeconds)
+        guard let items = answer["folders"] as? [[String: Any]], let more = answer["more"] as? Bool
+        else { throw Self.unreadable }
+        let folders = try items.map { item -> ListedFolder in
+            guard let name = item["name"] as? String, !name.isEmpty,
+                let selectable = item["selectable"] as? Bool,
+                let inAllExcept = item["in_all_except"] as? Bool,
+                let inOnly = item["in_only"] as? Bool
+            else { throw Self.unreadable }
+            return ListedFolder(
+                name: name, selectable: selectable, inAllExcept: inAllExcept, inOnly: inOnly)
+        }
+        return FolderListing(folders: folders, more: more)
+    }
+
     // MARK: Running
 
     static let unreadable = ServerCommandError.refused(

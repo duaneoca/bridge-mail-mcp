@@ -81,15 +81,20 @@ def _check_w_is_last(tree: ast.AST) -> None:
 def test_setup_never_reads_the_password() -> None:
     """Setup stores the password through security's own prompt and never reads it back.
 
-    Only `check` reads it, to log in, and hands it straight to the pinned connection.
+    Only `check` and the folder list (`app folders`) read it, to log in, and
+    each hands it straight to the pinned connection.
     """
     for step in (setup_flow.setup, setup_flow.repin, setup_flow._store_password, setup_flow._pin):
         assert "read_password" not in inspect.getsource(step)
     assert "reveal" not in sources()["setup_flow.py"]
     login = inspect.getsource(setup_flow._check_login)
     assert "imap.Mailbox.connect(account, pinned, password, read=NOTHING_READABLE)" in login
-    assert "say(" not in login
-    assert sources()["setup_flow.py"].count("read_password") == 1
+    listing = inspect.getsource(setup_flow.all_folders)
+    assert "imap.Mailbox.connect(account, pinned, password, read=None)" in listing
+    for reader in (login, listing):
+        assert "say(" not in reader
+        assert reader.count("read_password") == 1
+    assert sources()["setup_flow.py"].count("read_password") == 2
 
 
 def test_only_setup_saves_a_pin() -> None:

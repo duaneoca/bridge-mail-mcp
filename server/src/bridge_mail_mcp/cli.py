@@ -124,6 +124,7 @@ def _add_app_commands(commands: "argparse._SubParsersAction[argparse.ArgumentPar
     )
     trust.add_argument("--fingerprint", required=True)
     actions.add_parser("store-password", help="store the Bridge password read from standard input")
+    actions.add_parser("folders", help="list every folder Bridge has, for the folder picker")
     actions.add_parser("repair", help="pause, replacing an invalid settings file with a paused one")
 
 

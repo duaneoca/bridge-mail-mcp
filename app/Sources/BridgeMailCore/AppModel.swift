@@ -269,6 +269,7 @@ public final class AppModel {
         case .failure(let error as BlockedFolderError): return error.message
         case .failure(let error as RemoteServiceError): return error.message
         case .failure(let error as RemoteEditError): return error.message
+        case .failure(let error as ReadChangeError): return error.message
         case .failure(let error):
             return "Couldn't save the settings (\(error)). Nothing was changed."
         }
@@ -302,6 +303,41 @@ public final class AppModel {
     public func unblock(_ folder: String) async -> String? {
         await change { settings in
             settings.blockedFolders = BlockedFolders.removing(folder, from: settings.blockedFolders)
+        }
+    }
+
+    /// Choose which folders the assistant can read: every folder, all but
+    /// the hidden ones, or only the chosen ones (decision 0029). Each mode
+    /// keeps its own list. Returns what to tell the user if it wasn't saved.
+    /// `expected` is the mode the user saw, which must still be the one on disk.
+    public func setReadMode(_ mode: ReadMode, from expected: ReadMode) async -> String? {
+        await change { try PrivateFolders.setMode(mode, from: expected, in: &$0) }
+    }
+
+    /// Change the list `mode` keeps: hidden folders, or readable ones.
+    /// Returns what to tell the user if it wasn't saved.
+    public func changeReadFolders(
+        adding added: [String], removing removed: [String], mode: ReadMode
+    )
+        async -> String?
+    {
+        await change {
+            PrivateFolders.apply(adding: added, removing: removed, mode: mode, to: &$0)
+        }
+    }
+
+    /// Every folder Bridge lists, for the private folder picker
+    /// (`bridge-mail-mcp app folders`). The app never talks to Bridge itself.
+    public func listFolders() async -> Result<FolderListing, ServerCommandError> {
+        guard let commands, commands.isAvailable else { return .failure(.notInstalled) }
+        return await Self.offPool {
+            do {
+                return .success(try commands.folders())
+            } catch let error as ServerCommandError {
+                return .failure(error)
+            } catch {
+                return .failure(.couldNotRun("\(error)"))
+            }
         }
     }
 

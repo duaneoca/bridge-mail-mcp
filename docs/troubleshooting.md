@@ -499,11 +499,11 @@ The folder changed since the assistant listed it, so the old message numbers can
 
 The folder name the assistant used doesn't exist, or you made it [private](configuration.md#read). A private folder gets the same answer, so the assistant can't tell which. Folder names are shown by `list_folders`, which leaves private folders out. Bridge puts your own folders under `Folders/` and labels under `Labels/`.
 
-If you expected the assistant to read the folder, check which folders are private in the `read` section of the settings. In the `all_except` mode, All Mail, Starred, and every label are private too, because they also show mail from the hidden folders. In the `only` mode, a folder must be listed by its exact name, and folders inside it aren't included.
+If you expected the assistant to read the folder, check which folders are private on the app's [Permissions](app.md#permissions) tab, or in the `read` section of the settings. In the `all_except` mode, All Mail, Starred, and every label are private too, because they also show mail from the hidden folders. In the `only` mode, a folder must be listed by its exact name, and folders inside it aren't included.
 
 ### No folder is readable after a repair
 
-Repair, or `bridge-mail-mcp pause`, replaced a broken settings file. It couldn't tell which folders the file kept private, so it made none readable rather than risk showing private mail. Every folder tool says "Folder not found" until you choose the folders again in the [`read`](configuration.md#read) section. The copy of the broken file, named `settings.json.invalid-` and the time, still has your old choice.
+Repair, or `bridge-mail-mcp pause`, replaced a broken settings file. It couldn't tell which folders the file kept private, so it made none readable rather than risk showing private mail. Every folder tool says "Folder not found" until you choose the folders again on the app's [Permissions](app.md#permissions) tab (see [`read`](configuration.md#read)). The copy of the broken file, named `settings.json.invalid-` and the time, still has your old choice.
 
 ### Message not found
 
@@ -956,6 +956,17 @@ These are the messages the **Setup** tab can show, other than the ones the [chec
 - **There are no Bridge account details yet. Save them first.** Save the account before you check the certificate.
 - **This copy of the app has no server to run.** The app was built from source. Use a release build, or run setup in Terminal: `cd ~/bridge-mail-mcp/server && uv run bridge-mail-mcp setup`.
 - **The server couldn't be run** or **The server's answer couldn't be read.** The server the app carries may be damaged. Quit the app and open it again, which puts it in place again if needed. If it keeps happening, download the app again.
+
+### Choose Folders
+
+These are the messages **Choose Folders…** on the **Permissions** tab can show.
+
+- **Couldn't get the folders from Bridge.** The reason follows it. The app lists your folders through the server, which logs in to Bridge, so make sure Bridge is open, then click **Try Again**. If the reason is about the certificate or the password, fix it on the [Setup](app.md#setup) tab first. A changed certificate is explained in [Bridge's certificate changed](#bridges-certificate-changed).
+- **Bridge no longer has these folders.** A folder on your list was renamed or deleted in Proton Mail. In **All but** mode a name counts as present if it matches a folder ignoring capitals, as the server matches it. In **Only** mode it does nothing now; in **All but** mode a new folder with that name would be private. Untick it and click **Save** to take it off the list.
+- **Shows copies of mail from other folders, private ones too.** You ticked Starred or a label in **Only** mode. A message in a private folder that is starred or labeled shows there too. Untick it unless that's what you want.
+- **Bridge has folders this list can't show.** The list stops at 2,000 folders, or fewer when names are long, and leaves out a name that isn't valid text. Those folders can't be ticked. To keep them private, hide a folder that holds them, or use **Only** mode, where a folder you didn't choose stays private.
+- **Which folders the assistant can read changed meanwhile, so nothing was saved.** The settings changed while you were choosing, for example in another window or by hand. Look at the choice again, then change it.
+- **The list can have at most 200 folders** or another reason the settings weren't saved. Each list holds up to 200 folders. In **Only** mode, choose fewer folders; in **All but** mode, hide a folder that holds the others instead.
 
 ### The assistant's tools are off because of app.lock
 

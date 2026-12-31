@@ -13,6 +13,9 @@ fixed code the app can act on, and `message`, plain text it can show.
   presents the one the user was shown (decision 0025, hard rule 8).
 - `store-password`: store the Bridge password read from standard input
   (hard rule 7). It never appears in an answer, an argument, or a log.
+- `folders`: every folder Bridge lists, for the app's private folder picker,
+  with what each mode does with it (decision 0029). The names go only to
+  the app, which shows them to the user; never to the assistant.
 - `repair`: what `bridge-mail-mcp pause` does, for the app's Repair button.
   An invalid settings file is backed up and replaced with a paused one that
   keeps only its account; a valid one is just paused.
@@ -30,11 +33,14 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import BinaryIO, Final, TextIO
 
-from bridge_mail_mcp import keychain, repair, setup_flow, tls
-from bridge_mail_mcp.settings import Account, SettingsError, load
+from bridge_mail_mcp import imap, keychain, policy, repair, setup_flow, tls
+from bridge_mail_mcp.settings import Account, Read, SettingsError, load
 
 EXIT_OK: Final = 0
 EXIT_REFUSED: Final = 1
+MAX_LISTED_FOLDERS: Final = 2000
+# The app reads at most 64 KiB of a command's answer; leave room for the rest of it.
+MAX_LISTING_BYTES: Final = 60 * 1024
 MAX_EXPORTED_BYTES: Final = 64 * 1024
 _FINGERPRINT_HEX: Final = re.compile(r"[0-9A-F]{64}")
 _PEM_BLOCK: Final = re.compile(
@@ -65,6 +71,7 @@ def run(action: str, args: argparse.Namespace, out: TextIO, stdin: BinaryIO) -> 
         ),
         "trust": lambda: trust(settings_path, pin_path, args.fingerprint),
         "store-password": lambda: store_password(settings_path, stdin),
+        "folders": lambda: folders(settings_path, pin_path),
         "repair": lambda: repair_settings(settings_path),
     }
     try:
@@ -123,6 +130,63 @@ def _fetch(account: Account) -> bytes:
         return tls.fetch_certificate(account.imap_host, account.imap_port, account.imap_security)
     except tls.TlsError as exc:
         raise AppError("bridge_unreachable", str(exc)) from exc
+
+
+# folders
+
+
+def folders(settings_path: Path, pin_path: Path) -> dict[str, object]:
+    """Every folder Bridge lists, and what each read mode does with it.
+
+    Logs in to the pinned Bridge, as `check` does. Pause doesn't stop it:
+    the user is choosing folders, and nothing reaches the assistant.
+
+    - `in_all_except`: readable in `all_except` mode unless the user hides it.
+      False for All Mail, Starred, and labels, which that mode always hides.
+    - `in_only`: readable in `only` mode if the user chooses it. False for
+      All Mail, which is never readable when folders are private.
+    """
+    account = _account(settings_path)
+    try:
+        listed = setup_flow.all_folders(account, pin_path)
+    except (tls.NoPinError, tls.PinUnreadableError, tls.PinMismatchError) as exc:
+        raise AppError("not_trusted", str(exc)) from exc
+    except tls.TlsError as exc:
+        raise AppError("bridge_unreachable", str(exc)) from exc
+    except imap.ImapError as exc:
+        raise AppError("bridge_refused", str(exc)) from exc
+    every = Read(mode="all_except")
+    result: list[dict[str, object]] = []
+    size = 0
+    complete = True
+    for folder in listed:
+        if not _is_text(folder.name):
+            # A name that isn't valid Unicode, such as one UTF-7 decoded to a
+            # lone surrogate, can't be written as an answer or saved.
+            complete = False
+            continue
+        entry: dict[str, object] = {
+            "name": folder.name,
+            "selectable": folder.selectable,
+            "in_all_except": policy.can_read(every, folder.name, folder.flags),
+            "in_only": policy.can_read(
+                Read(mode="only", readable_folders=(folder.name,)), folder.name, folder.flags
+            ),
+        }
+        size += len(json.dumps(entry, ensure_ascii=False).encode()) + 2
+        if len(result) >= MAX_LISTED_FOLDERS or size > MAX_LISTING_BYTES:
+            complete = False
+            break
+        result.append(entry)
+    return {"ok": True, "folders": result, "more": not complete}
+
+
+def _is_text(name: str) -> bool:
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 # repair
