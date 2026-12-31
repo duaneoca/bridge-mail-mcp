@@ -305,6 +305,40 @@ public final class AppModel {
         }
     }
 
+    /// Choose which folders the assistant can read: every folder, all but
+    /// the hidden ones, or only the chosen ones (decision 0029). Each mode
+    /// keeps its own list. Returns what to tell the user if it wasn't saved.
+    public func setReadMode(_ mode: ReadMode) async -> String? {
+        await change { PrivateFolders.setMode(mode, in: &$0) }
+    }
+
+    /// Change the list `mode` keeps: hidden folders, or readable ones.
+    /// Returns what to tell the user if it wasn't saved.
+    public func changeReadFolders(
+        adding added: [String], removing removed: [String], mode: ReadMode
+    )
+        async -> String?
+    {
+        await change {
+            PrivateFolders.apply(adding: added, removing: removed, mode: mode, to: &$0)
+        }
+    }
+
+    /// Every folder Bridge lists, for the private folder picker
+    /// (`bridge-mail-mcp app folders`). The app never talks to Bridge itself.
+    public func listFolders() async -> Result<FolderListing, ServerCommandError> {
+        guard let commands, commands.isAvailable else { return .failure(.notInstalled) }
+        return await Self.offPool {
+            do {
+                return .success(try commands.folders())
+            } catch let error as ServerCommandError {
+                return .failure(error)
+            } catch {
+                return .failure(.couldNotRun("\(error)"))
+            }
+        }
+    }
+
     /// Turn remote access on or off, as `bridge-mail-mcp remote start` and
     /// `remote stop` do. Returns what to tell the user if something failed.
     ///

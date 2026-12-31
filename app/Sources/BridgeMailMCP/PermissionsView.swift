@@ -125,6 +125,8 @@ private struct PermissionsForm: View {
                 .font(.caption).foregroundStyle(.secondary)
             }
 
+            ReadSection(model: model, read: settings.read)
+
             FolderSection(model: model, folders: settings.blockedFolders)
 
             Section("Activity log") {
@@ -146,6 +148,278 @@ private struct PermissionsForm: View {
         }
         .formStyle(.grouped)
         .disabled(model.isSaving)
+    }
+}
+
+/// Which folders the assistant can read (decision 0029): the mode, the
+/// folders chosen for it, and a button that lists Bridge's folders to tick.
+private struct ReadSection: View {
+    let model: AppModel
+    let read: ReadSettings?
+    @State private var isChoosing = false
+
+    private var mode: ReadMode { read?.mode ?? .all }
+    private var chosen: [String] { PrivateFolders.chosen(read, mode: mode) }
+
+    var body: some View {
+        Section {
+            Picker(
+                "Folders",
+                selection: Binding(get: { mode }, set: { wanted in setMode(wanted) })
+            ) {
+                Text("All folders").tag(ReadMode.all)
+                Text("All but the folders I hide").tag(ReadMode.allExcept)
+                Text("Only the folders I choose").tag(ReadMode.only)
+            }
+            .pickerStyle(.radioGroup)
+            if mode != .all {
+                if chosen.isEmpty {
+                    Text(mode == .allExcept ? "No folders hidden yet." : "No folders chosen yet.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(chosen.enumerated()), id: \.offset) { _, folder in
+                        Text(verbatim: BlockedFolders.display(folder))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(Text(verbatim: BlockedFolders.display(folder)))
+                    }
+                }
+                Button(
+                    mode == .allExcept ? "Choose Folders to Hide\u{2026}" : "Choose Folders\u{2026}"
+                ) {
+                    isChoosing = true
+                }
+            }
+        } header: {
+            Text("Folders the assistant can read")
+        } footer: {
+            Group {
+                switch mode {
+                case .all:
+                    Text("The assistant can read every folder.")
+                case .allExcept:
+                    Text(
+                        "Folders inside a hidden folder are hidden too. So are All Mail, Starred, and every label, because they show mail from the hidden folders."
+                    )
+                case .only:
+                    Text(
+                        "Folders inside these, and folders made later, stay private. All Mail is never readable."
+                    )
+                }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .sheet(isPresented: $isChoosing) {
+            FolderPickerSheet(model: model, mode: mode, original: chosen)
+        }
+    }
+
+    private func setMode(_ wanted: ReadMode) {
+        guard wanted != mode else { return }
+        if PrivateFolders.modeChangeWidens(from: mode, to: wanted) {
+            let text =
+                wanted == .all
+                ? "The assistant will be able to read mail in every folder, including All Mail, which holds a copy of every message."
+                : "Folders private now may become readable. Each choice keeps its own list, so check the folders for this one."
+            guard Alerts.confirm("Let the assistant read more?", text, action: "Change") else {
+                return
+            }
+        }
+        Alerts.saving { await model.setReadMode(wanted) }
+    }
+}
+
+/// Lists Bridge's folders with a box to tick for each. In "all but" mode a
+/// ticked folder is hidden; in "only" mode it is readable. Saving asks first
+/// if the change lets the assistant read more.
+private struct FolderPickerSheet: View {
+    let model: AppModel
+    let mode: ReadMode
+    /// The list as it was when the sheet opened.
+    let original: [String]
+    @Environment(\.dismiss) private var dismiss
+    @State private var listing: FolderListing?
+    @State private var problem: String?
+    @State private var selected: [String] = []
+    @State private var isSaving = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(
+                mode == .allExcept
+                    ? "Hide folders from the assistant"
+                    : "Let the assistant read only these folders"
+            )
+            .font(.headline)
+            content
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Save", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(listing == nil || isSaving)
+            }
+        }
+        .padding(20)
+        .frame(width: 460, height: 520)
+        .task { await load() }
+    }
+
+    @ViewBuilder private var content: some View {
+        if let listing {
+            let missing = PrivateFolders.missing(selected, listing: listing, mode: mode)
+            List {
+                if !missing.isEmpty, !listing.more {
+                    Section {
+                        ForEach(Array(missing.enumerated()), id: \.offset) { _, name in
+                            row(name, note: "Not in Bridge any more", warning: true, enabled: true)
+                        }
+                    } header: {
+                        Label(
+                            "Bridge no longer has these folders. Untick them to take them off the list.",
+                            systemImage: "exclamationmark.triangle"
+                        )
+                        .foregroundStyle(.orange)
+                    }
+                }
+                Section {
+                    ForEach(Array(listing.folders.enumerated()), id: \.offset) { _, folder in
+                        listedRow(folder)
+                    }
+                }
+            }
+            if listing.more {
+                Text("Bridge has more folders than this list shows.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let problem {
+                Text(verbatim: problem).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } else if let problem {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Couldn't get the folders from Bridge.")
+                Text(verbatim: DisplayText.clean(problem, limit: 1_000))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Try Again") { Task { await load() } }
+            }
+            Spacer()
+        } else {
+            HStack {
+                ProgressView().controlSize(.small)
+                Text("Asking Bridge for your folders\u{2026}")
+            }
+            Spacer()
+        }
+    }
+
+    @ViewBuilder private func listedRow(_ folder: ListedFolder) -> some View {
+        let isChosen = PrivateFolders.contains(selected, folder.name, mode: mode)
+        if mode == .allExcept, !folder.inAllExcept {
+            row(folder.name, note: "Always hidden in this mode", isOn: true, enabled: false)
+        } else if mode == .only, !folder.inOnly {
+            row(folder.name, note: "Never readable", isOn: false, enabled: false)
+        } else if mode == .only, !folder.selectable {
+            row(folder.name, note: "Holds only other folders", isOn: false, enabled: false)
+        } else if mode == .allExcept, !isChosen,
+            let parent = PrivateFolders.hiddenBy(folder.name, hidden: selected)
+        {
+            row(
+                folder.name, note: "Hidden with " + BlockedFolders.display(parent), isOn: true,
+                enabled: false)
+        } else if mode == .only, isChosen, folder.showsCopies {
+            row(
+                folder.name, note: "Shows copies of mail from other folders, private ones too",
+                warning: true, enabled: true)
+        } else {
+            row(folder.name, note: nil, enabled: true)
+        }
+    }
+
+    /// One folder with its box. `isOn` overrides the box for rows that can't change.
+    private func row(
+        _ name: String, note: String?, warning: Bool = false, isOn: Bool? = nil, enabled: Bool
+    ) -> some View {
+        Toggle(
+            isOn: Binding(
+                get: { isOn ?? PrivateFolders.contains(selected, name, mode: mode) },
+                set: { on in toggle(name, on) })
+        ) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: BlockedFolders.display(name))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(Text(verbatim: BlockedFolders.display(name)))
+                if let note {
+                    Text(verbatim: note)
+                        .font(.caption)
+                        .foregroundStyle(warning ? .orange : .secondary)
+                }
+            }
+        }
+        .toggleStyle(.checkbox)
+        .disabled(!enabled)
+    }
+
+    private func toggle(_ name: String, _ on: Bool) {
+        problem = nil
+        if on {
+            if !selected.contains(where: { PrivateFolders.same($0, name) }) {
+                selected.append(name)
+            }
+        } else {
+            selected.removeAll { PrivateFolders.contains([$0], name, mode: mode) }
+        }
+    }
+
+    private func load() async {
+        problem = nil
+        selected = original
+        switch await model.listFolders() {
+        case .success(let found): listing = found
+        case .failure(let error): problem = error.message
+        }
+    }
+
+    private func save() {
+        let added = selected.filter { name in !original.contains { PrivateFolders.same($0, name) } }
+        let removed = original.filter { name in
+            !selected.contains { PrivateFolders.same($0, name) }
+        }
+        guard !added.isEmpty || !removed.isEmpty else {
+            dismiss()
+            return
+        }
+        let widened = PrivateFolders.widened(from: original, to: selected, mode: mode)
+        if !widened.isEmpty {
+            let shown = widened.prefix(10).map { "\u{2022} " + BlockedFolders.display($0) }
+            var text =
+                "The assistant will be able to read mail in:\n" + shown.joined(separator: "\n")
+            if widened.count > shown.count { text += "\nand \(widened.count - shown.count) more" }
+            if mode == .allExcept {
+                text += "\nand the folders inside them."
+            }
+            let copies = widened.filter { name in
+                listing?.folders.contains { PrivateFolders.same($0.name, name) && $0.showsCopies }
+                    ?? false
+            }
+            if mode == .only, !copies.isEmpty {
+                text +=
+                    "\n\nStarred and labels show copies of messages from other folders, private ones too."
+            }
+            guard Alerts.confirm("Let the assistant read more?", text, action: "Save") else {
+                return
+            }
+        }
+        isSaving = true
+        Task { @MainActor in
+            problem = await model.changeReadFolders(adding: added, removing: removed, mode: mode)
+            isSaving = false
+            if problem == nil { dismiss() }
+        }
     }
 }
 

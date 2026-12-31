@@ -129,7 +129,7 @@ Trash and Spam are always blocked, whether or not they're listed. You can't unbl
 
 ### `read`
 
-From release 0.4.0 ([decision 0029](internal/decisions/0029-private-folders.md)). Which folders the assistant can read. Without this section, it can read every folder. Local and remote callers get the same folders. The menu bar app's **Permissions** tab sets it from release 0.4.0. `settings show` says which folders are readable, by count, without naming them.
+From release 0.4.0 ([decision 0029](internal/decisions/0029-private-folders.md)). Which folders the assistant can read. Without this section, it can read every folder. Local and remote callers get the same folders. The menu bar app's [**Permissions**](app.md#permissions) tab sets it from release 0.4.0, with a list of your folders to tick. `settings show` says which folders are readable, by count, without naming them.
 
 | Setting | Default | What it does |
 |---|---|---|

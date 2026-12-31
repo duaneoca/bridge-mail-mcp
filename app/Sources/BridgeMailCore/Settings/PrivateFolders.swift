@@ -1,0 +1,154 @@
+import Foundation
+
+/// One folder Bridge lists, as `bridge-mail-mcp app folders` describes it.
+/// The server decides what each mode does with it (policy.can_read), so the
+/// app never has its own copy of that rule.
+public struct ListedFolder: Sendable, Equatable {
+    /// The name exactly as Bridge lists it.
+    public let name: String
+    /// Whether it holds mail. Folders that only hold other folders don't.
+    public let selectable: Bool
+    /// Readable in "all but" mode unless the user hides it. False for All
+    /// Mail, Starred, and labels, which that mode always hides.
+    public let inAllExcept: Bool
+    /// Readable in "only" mode if the user chooses it. False for All Mail.
+    public let inOnly: Bool
+
+    /// A folder as the server describes it.
+    public init(name: String, selectable: Bool, inAllExcept: Bool, inOnly: Bool) {
+        self.name = name
+        self.selectable = selectable
+        self.inAllExcept = inAllExcept
+        self.inOnly = inOnly
+    }
+
+    /// Whether the user can choose it in `mode`: hiding it in "all but"
+    /// mode, or allowing it in "only" mode. Folders the mode always hides,
+    /// and in "only" mode folders that hold no mail, can't be chosen.
+    public func canChoose(in mode: ReadMode) -> Bool {
+        switch mode {
+        case .all: return false
+        case .allExcept: return inAllExcept
+        case .only: return inOnly && selectable
+        }
+    }
+
+    /// Whether choosing it in "only" mode shows copies of mail from other
+    /// folders: Starred and labels, which "all but" mode always hides.
+    public var showsCopies: Bool { inOnly && !inAllExcept }
+}
+
+/// What `app folders` found.
+public struct FolderListing: Sendable, Equatable {
+    /// Every folder, in Bridge's order.
+    public let folders: [ListedFolder]
+    /// Whether Bridge had more folders than the server lists.
+    public let more: Bool
+
+    /// A listing as the server answers it.
+    public init(folders: [ListedFolder], more: Bool) {
+        self.folders = folders
+        self.more = more
+    }
+}
+
+/// The private folders rules the app needs, compared as the server compares
+/// (decision 0029). Names are compared by Unicode scalars, as Python compares
+/// text: Swift's `==` treats some differently written names as equal.
+public enum PrivateFolders {
+    /// Whether two names are the same text, as Python's `==` says.
+    public static func same(_ one: String, _ other: String) -> Bool {
+        one.unicodeScalars.elementsEqual(other.unicodeScalars)
+    }
+
+    /// INBOX in any ASCII case, as `policy.is_inbox` says.
+    static func isInbox(_ name: String) -> Bool {
+        name.unicodeScalars.allSatisfy(\.isASCII) && name.uppercased() == "INBOX"
+    }
+
+    /// The list `mode` keeps. "All folders" keeps none.
+    public static func chosen(_ read: ReadSettings?, mode: ReadMode) -> [String] {
+        switch mode {
+        case .all: return []
+        case .allExcept: return read?.hiddenFolders ?? []
+        case .only: return read?.readableFolders ?? []
+        }
+    }
+
+    /// Whether `name` is on `list` as `mode` matches it: "only" mode matches
+    /// the exact name (INBOX in any case); "all but" mode matches exactly
+    /// too, since each entry is a folder the user ticked.
+    public static func contains(_ list: [String], _ name: String, mode: ReadMode) -> Bool {
+        list.contains { same($0, name) || (mode == .only && isInbox($0) && isInbox(name)) }
+    }
+
+    /// The hidden folder that also hides `name`, though it isn't `name`
+    /// itself: a folder `name` is inside, or another spelling of it. Compared
+    /// as `policy.can_read` compares, by normalized path parts. Nil if none.
+    public static func hiddenBy(_ name: String, hidden: [String]) -> String? {
+        let parts = BlockedFolders.segments(BlockedFolders.normalize(name))
+        return hidden.first { folder in
+            let hiddenParts = BlockedFolders.segments(BlockedFolders.normalize(folder))
+            return !same(folder, name) && parts.count >= hiddenParts.count
+                && Array(parts.prefix(hiddenParts.count)) == hiddenParts
+        }
+    }
+
+    /// Chosen names Bridge no longer lists, in the list's order. Only
+    /// meaningful when the listing is complete.
+    public static func missing(_ chosen: [String], listing: FolderListing, mode: ReadMode)
+        -> [String]
+    {
+        chosen.filter { name in
+            !listing.folders.contains { contains([name], $0.name, mode: mode) }
+        }
+    }
+
+    /// The names a change from `old` to `new` would let the assistant read:
+    /// folders no longer hidden in "all but" mode, folders newly allowed in
+    /// "only" mode.
+    public static func widened(from old: [String], to new: [String], mode: ReadMode) -> [String] {
+        switch mode {
+        case .all: return []
+        case .allExcept: return old.filter { name in !new.contains { same($0, name) } }
+        case .only: return new.filter { name in !old.contains { same($0, name) } }
+        }
+    }
+
+    /// Whether switching modes can let the assistant read more. Leaving
+    /// "all folders" never can; any other switch may, depending on the lists.
+    public static func modeChangeWidens(from old: ReadMode, to new: ReadMode) -> Bool {
+        old != .all && old != new
+    }
+
+    /// Change the list `mode` keeps: remove `removed` and add `added`,
+    /// comparing exactly, to the settings as they are on disk. Only that
+    /// list changes, so an edit made meanwhile elsewhere is kept.
+    public static func apply(
+        adding added: [String], removing removed: [String], mode: ReadMode,
+        to settings: inout Settings
+    ) {
+        guard mode != .all else { return }
+        var read = settings.read ?? ReadSettings(mode: .all)
+        var list = chosen(read, mode: mode)
+        list.removeAll { name in removed.contains { same($0, name) } }
+        for name in added where !list.contains(where: { same($0, name) }) {
+            list.append(name)
+        }
+        switch mode {
+        case .all: break
+        case .allExcept: read.hiddenFolders = list
+        case .only: read.readableFolders = list
+        }
+        settings.read = read
+    }
+
+    /// Switch modes, keeping both lists. Choosing "all folders" with no read
+    /// section changes nothing, so the file keeps its version.
+    public static func setMode(_ mode: ReadMode, in settings: inout Settings) {
+        if settings.read == nil, mode == .all { return }
+        var read = settings.read ?? ReadSettings(mode: mode)
+        read.mode = mode
+        settings.read = read
+    }
+}
