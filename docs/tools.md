@@ -268,7 +268,7 @@ To keep that from piling up, the assistant is told to:
 
 You delete the older draft yourself in Proton Mail. This is guidance for the assistant, not a rule the server can enforce, so an assistant may still save an extra draft now and then. See [old drafts pile up in Drafts](troubleshooting.md#old-drafts-pile-up-in-drafts).
 
-**Settings are checked again before saving.** If the user pauses the server or changes the profile while the draft is being built, nothing is saved. The same check runs before every move and every flag change.
+**Settings are checked again before saving.** If the user pauses the server, changes the profile, or makes the original's folder [private](configuration.md#read) while the draft is being built, nothing is saved. The same check runs before every move and every flag change, and refuses a move into or out of a folder made private meanwhile.
 
 ## `move_message`
 

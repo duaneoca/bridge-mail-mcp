@@ -288,4 +288,5 @@ def test_get_permissions(settings: Settings) -> None:
             "search",
         ],
         "blocked_folders": ["Trash", "Spam", "Folders/Taxes"],
+        "private_folders": False,
     }
