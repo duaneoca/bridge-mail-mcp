@@ -10,7 +10,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from bridge_mail_mcp import app_commands, cli, fixes, keychain, paths, repair, setup_flow, tls
+from bridge_mail_mcp import (
+    app_commands,
+    cli,
+    fixes,
+    imap,
+    keychain,
+    paths,
+    repair,
+    setup_flow,
+    tls,
+)
 from bridge_mail_mcp.settings import DEFAULT_SETTINGS, Account, SettingsError, load, save
 from tests.fakebridge import BridgeCertificate, FakeBridge
 
@@ -568,3 +578,146 @@ def test_repair_that_cant_save_says_so(monkeypatch: pytest.MonkeyPatch, home: Pa
     assert status == cli.EXIT_REFUSED
     assert answer["error"] == "not_saved"
     assert "Not saved" in str(answer["message"])
+
+
+# folders
+
+
+class _ListingMailbox:
+    def __init__(self, listed: list[imap.Folder]) -> None:
+        self.listed = listed
+
+    def __enter__(self) -> "_ListingMailbox":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+    def folders(self) -> list[imap.Folder]:
+        return self.listed
+
+
+def _folder(name: str, *flags: str) -> imap.Folder:
+    return imap.Folder(name=name, delimiter="/", flags=flags, special_use=None)
+
+
+@pytest.fixture
+def listing(monkeypatch: pytest.MonkeyPatch, bridge_cert: BridgeCertificate) -> list[object]:
+    """Settings with an account, a trusted certificate, a stored password, and a fake Bridge."""
+    write_account(1143)
+    paths.ensure_data_dir()
+    setup_flow.save_trusted_pin(paths.bridge_cert_path(), bridge_cert.der)
+    monkeypatch.setattr(
+        keychain, "read_password", lambda _service, _account: keychain.Secret(PASSWORD)
+    )
+    reads: list[object] = []
+    listed = [
+        _folder("INBOX", "\\hasnochildren"),
+        _folder("Folders", "\\noselect"),
+        _folder("Folders/Personal"),
+        _folder("All Mail", "\\all"),
+        _folder("Starred", "\\flagged"),
+        _folder("Labels/Family"),
+    ]
+
+    def connect(
+        _account: Account, pinned: bytes, password: keychain.Secret, *, read: object
+    ) -> _ListingMailbox:
+        assert pinned == bridge_cert.der
+        assert password.reveal() == PASSWORD
+        reads.append(read)
+        return _ListingMailbox(listed)
+
+    monkeypatch.setattr(imap.Mailbox, "connect", connect)
+    return reads
+
+
+def test_folders_lists_every_folder_with_what_each_mode_does(
+    monkeypatch: pytest.MonkeyPatch, listing: list[object]
+) -> None:
+    status, answer, text = run(monkeypatch, "folders")
+    assert status == cli.EXIT_OK
+    assert listing == [None], "the user's own list shows every folder"
+    assert answer == {
+        "ok": True,
+        "more": False,
+        "folders": [
+            {"name": "INBOX", "selectable": True, "in_all_except": True, "in_only": True},
+            {"name": "Folders", "selectable": False, "in_all_except": True, "in_only": True},
+            {
+                "name": "Folders/Personal",
+                "selectable": True,
+                "in_all_except": True,
+                "in_only": True,
+            },
+            {"name": "All Mail", "selectable": True, "in_all_except": False, "in_only": False},
+            {"name": "Starred", "selectable": True, "in_all_except": False, "in_only": True},
+            {"name": "Labels/Family", "selectable": True, "in_all_except": False, "in_only": True},
+        ],
+    }
+    assert PASSWORD not in text
+
+
+def test_folders_works_while_paused(monkeypatch: pytest.MonkeyPatch, listing: list[object]) -> None:
+    settings = load(paths.settings_path()).settings
+    save(paths.settings_path(), replace(settings, kill_switch=True))
+    status, answer, _ = run(monkeypatch, "folders")
+    assert status == cli.EXIT_OK
+    assert answer["ok"] is True
+
+
+def test_folders_stops_at_the_limit(monkeypatch: pytest.MonkeyPatch, listing: list[object]) -> None:
+    del listing
+    many = [_folder(f"Folders/F{number}") for number in range(app_commands.MAX_LISTED_FOLDERS + 1)]
+    monkeypatch.setattr(imap.Mailbox, "connect", lambda *_args, **_kwargs: _ListingMailbox(many))
+    _, answer, _ = run(monkeypatch, "folders")
+    assert answer["more"] is True
+    assert len(answer["folders"]) == app_commands.MAX_LISTED_FOLDERS  # type: ignore[arg-type]
+
+
+def test_folders_needs_a_trusted_certificate(monkeypatch: pytest.MonkeyPatch) -> None:
+    write_account(1143)
+    status, answer, _ = run(monkeypatch, "folders")
+    assert status == cli.EXIT_REFUSED
+    assert answer["error"] == "not_trusted"
+
+
+def test_folders_needs_an_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, answer, _ = run(monkeypatch, "folders")
+    assert answer["error"] == "settings_missing"
+
+
+@pytest.mark.parametrize(
+    ("raised", "code"),
+    [
+        (tls.BridgeUnreachableError("Bridge isn't running."), "bridge_unreachable"),
+        (imap.LoginRejectedError(imap.LOGIN_REJECTED), "bridge_refused"),
+        (tls.PinMismatchError("AA", "BB"), "not_trusted"),
+    ],
+)
+def test_folders_when_bridge_says_no(
+    monkeypatch: pytest.MonkeyPatch, listing: list[object], raised: Exception, code: str
+) -> None:
+    del listing
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise raised
+
+    monkeypatch.setattr(imap.Mailbox, "connect", refuse)
+    status, answer, _ = run(monkeypatch, "folders")
+    assert status == cli.EXIT_REFUSED
+    assert answer["error"] == code
+    assert answer["message"] == str(raised)
+
+
+def test_folders_when_the_password_is_missing(
+    monkeypatch: pytest.MonkeyPatch, listing: list[object]
+) -> None:
+    del listing
+
+    def missing(_service: str, _account: str) -> keychain.Secret:
+        raise keychain.KeychainError("The Bridge password isn't in the Keychain.")
+
+    monkeypatch.setattr(keychain, "read_password", missing)
+    _, answer, _ = run(monkeypatch, "folders")
+    assert answer["error"] == "keychain"

@@ -9,18 +9,23 @@ the activity log, or in server.log, and the private messages must be where
 they were, with the flags they had.
 """
 
+import io
 import json
 import logging
 import ssl
+import sys
+from dataclasses import replace
 from email.message import EmailMessage
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Final
 
 import imapclient
 import pytest
 
-from bridge_mail_mcp import server
-from bridge_mail_mcp.settings import Account, Read
+from bridge_mail_mcp import cli, keychain, paths, server, setup_flow
+from bridge_mail_mcp.keychain import Secret
+from bridge_mail_mcp.settings import DEFAULT_SETTINGS, Account, Read, save
 from tests.integration import seed
 from tests.integration.test_canary import TRANSPORTS, Run, running
 
@@ -221,3 +226,37 @@ async def test_every_folder_is_readable_without_a_read_section(
         assert CANARY_BODY in read["body"]
         permissions = await run.call("get_permissions")
         assert permissions["private_folders"] is False
+
+
+def test_the_folder_picker_lists_every_folder_for_the_user(
+    monkeypatch: pytest.MonkeyPatch,
+    data_home: Path,
+    account: Account,
+    pinned: bytes,
+    private_refs: dict[str, dict[str, Any]],
+) -> None:
+    """`app folders` shows the user every folder, private ones too, and never logs a call."""
+    del private_refs
+    paths.ensure_data_dir()
+    save(paths.settings_path(), replace(DEFAULT_SETTINGS, account=account, read=HIDE_PERSONAL))
+    setup_flow.save_trusted_pin(paths.bridge_cert_path(), pinned)
+    monkeypatch.setattr(keychain, "read_password", lambda _s, _a: Secret(seed.PASSWORD))
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO()))
+    out = io.StringIO()
+    assert cli.main(["app", "folders"], out=out) == cli.EXIT_OK
+    answer = json.loads(out.getvalue())
+    by_name = {folder["name"]: folder for folder in answer["folders"]}
+    assert set(PRIVATE_COPIES) <= set(by_name)
+    assert by_name["Folders/Personal"]["in_all_except"] is True
+    assert by_name["Folders/Personal"]["in_only"] is True
+    assert by_name["All Mail"] == {
+        "name": "All Mail",
+        "selectable": True,
+        "in_all_except": False,
+        "in_only": False,
+    }
+    assert by_name["Starred"]["in_all_except"] is False
+    assert by_name["Labels/Family"]["in_all_except"] is False
+    assert by_name["Labels/Family"]["in_only"] is True
+    assert not (data_home / "activity.db").exists()
+    assert CANARY_SUBJECT not in out.getvalue()
