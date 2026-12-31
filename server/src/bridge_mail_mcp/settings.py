@@ -29,12 +29,17 @@ from bridge_mail_mcp import fixes, paths
 Profile = Literal["read_only", "organize", "custom"]
 RemoteProfile = Literal["read_only", "organize"]
 ImapSecurity = Literal["starttls", "ssl"]
+ReadMode = Literal["all", "all_except", "only"]
 LockReason = Literal["missing", "invalid"]
 
 SCHEMA_VERSION: Final = 1
 # Files with a remote section are version 2, so an older server or app, which
 # doesn't know remote access, refuses them instead of misreading them.
 REMOTE_SCHEMA_VERSION: Final = 2
+# Files with a read section are version 3, so a server or app from before
+# 0.4.0 refuses them, which is safer than ignoring which folders are private
+# (decision 0029).
+READ_SCHEMA_VERSION: Final = 3
 DEFAULT_REMOTE_PORT: Final = 8765
 MAX_SETTINGS_BYTES: Final = 64 * 1024
 DEFAULT_KEYCHAIN_SERVICE: Final = "bridge_mail_mcp"
@@ -113,6 +118,26 @@ class Remote:
 
 
 @dataclass(frozen=True)
+class Read:
+    """Which folders the assistant can read. See docs/configuration.md#read.
+
+    Each mode keeps its own list, so switching modes never turns the private
+    list of one into the allowed list of the other. The rule itself is
+    `policy.can_read`.
+    """
+
+    mode: ReadMode = "all"
+    hidden_folders: tuple[str, ...] = ()
+    readable_folders: tuple[str, ...] = ()
+
+
+# What a damaged settings file is given when its read section can't be told:
+# no folder is readable until the user chooses. Resetting it to every folder
+# would reveal private mail (hard rule 5).
+NOTHING_READABLE: Final = Read(mode="only")
+
+
+@dataclass(frozen=True)
 class Settings:
     kill_switch: bool = False
     profile: Profile = "read_only"
@@ -123,6 +148,8 @@ class Settings:
     download_dir: str = DEFAULT_DOWNLOAD_DIR
     # None when the file has no remote section: remote access is off.
     remote: Remote | None = None
+    # None when the file has no read section: every folder is readable.
+    read: Read | None = None
     # Set only by load() when the file is missing or bad. Never read from or
     # written to the file. A locked server refuses every tool.
     locked: LockReason | None = None
@@ -175,6 +202,7 @@ _StrictValidator: Final = validators.extend(  # type: ignore[no-untyped-call]
 SCHEMA: Final = _load_schema()
 _VALIDATOR: Final = _StrictValidator(SCHEMA)
 _ACCOUNT_VALIDATOR: Final = _StrictValidator({"$defs": SCHEMA["$defs"], "$ref": "#/$defs/account"})
+_READ_VALIDATOR: Final = _StrictValidator({"$defs": SCHEMA["$defs"], "$ref": "#/$defs/read"})
 
 
 class _DuplicateKeyError(ValueError):
@@ -480,12 +508,15 @@ def validation_problems(document: Any) -> list[str]:
             problems.append(text_problem)
     if "remote" in document and "remote" not in sections_with_errors:
         problems.extend(_remote_text_problems(document["remote"]))
-    if (
-        "remote" in document
-        and "schema_version" not in sections_with_errors
-        and document.get("schema_version") != REMOTE_SCHEMA_VERSION
-    ):
-        problems.append("schema_version: should be 2, because the file has a remote section")
+    if "schema_version" not in sections_with_errors:
+        version = document.get("schema_version")
+        if "read" in document:
+            if version != READ_SCHEMA_VERSION or isinstance(version, bool):
+                problems.append("schema_version: should be 3, because the file has a read section")
+        elif "remote" in document and (
+            version != REMOTE_SCHEMA_VERSION or isinstance(version, bool)
+        ):
+            problems.append("schema_version: should be 2, because the file has a remote section")
     return problems
 
 
@@ -531,6 +562,57 @@ def _account_from(document: Any) -> Account | None:
     )
 
 
+def _read_section_problem(raw: Any) -> bool:
+    if nesting_depth(raw) > MAX_NESTING or has_lone_surrogate(raw):
+        return True
+    return any(True for _ in _READ_VALIDATOR.iter_errors(raw))
+
+
+def _read_from(raw: Mapping[str, Any] | None) -> Read | None:
+    if raw is None:
+        return None
+    return Read(
+        mode=raw["mode"],
+        hidden_folders=tuple(raw.get("hidden_folders", [])),
+        readable_folders=tuple(raw.get("readable_folders", [])),
+    )
+
+
+def _read_kept(document: Any) -> Read | None:
+    """The read section to keep from a file that is otherwise invalid.
+
+    A file that was read as a JSON object and has no read section said every
+    folder is readable. A read section that is valid on its own is kept. When
+    the section is broken, or the file couldn't be read as an object at all,
+    what it said can't be told, so no folder is readable (decision 0029).
+    """
+    if not isinstance(document, Mapping):
+        return NOTHING_READABLE
+    if "read" not in document:
+        return None
+    raw = document["read"]
+    if _read_section_problem(raw):
+        return NOTHING_READABLE
+    return _read_from(raw)
+
+
+def _read_document(read: Read) -> dict[str, Any]:
+    return {
+        "mode": read.mode,
+        "hidden_folders": list(read.hidden_folders),
+        "readable_folders": list(read.readable_folders),
+    }
+
+
+def schema_version(settings: Settings) -> int:
+    """The version a file with these settings is saved as: the lowest that holds them."""
+    if settings.read is not None:
+        return READ_SCHEMA_VERSION
+    if settings.remote is not None:
+        return REMOTE_SCHEMA_VERSION
+    return SCHEMA_VERSION
+
+
 def _remote_from(raw: Mapping[str, Any] | None) -> Remote | None:
     if raw is None:
         return None
@@ -570,6 +652,7 @@ def from_document(document: Mapping[str, Any]) -> Settings:
         include_subjects=document.get("activity", {}).get("include_subjects", False),
         download_dir=document.get("attachments", {}).get("download_dir", DEFAULT_DOWNLOAD_DIR),
         remote=_remote_from(document.get("remote")),
+        read=_read_from(document.get("read")),
     )
 
 
@@ -577,7 +660,7 @@ def to_document(settings: Settings) -> dict[str, Any]:
     """Turn Settings into the JSON document written to disk."""
     document: dict[str, Any] = {
         "_about": ABOUT,
-        "schema_version": SCHEMA_VERSION if settings.remote is None else REMOTE_SCHEMA_VERSION,
+        "schema_version": schema_version(settings),
         "kill_switch": settings.kill_switch,
         "profile": settings.profile,
         "tools": {name: True for name in sorted(settings.enabled_tools)},
@@ -595,6 +678,8 @@ def to_document(settings: Settings) -> dict[str, Any]:
     document["attachments"] = {"download_dir": settings.download_dir}
     if settings.remote is not None:
         document["remote"] = _remote_document(settings.remote)
+    if settings.read is not None:
+        document["read"] = _read_document(settings.read)
     return document
 
 
@@ -603,7 +688,14 @@ def _fail_closed(problem: str, document: Any = None) -> LoadedSettings:
         account = _account_from(document)
     except Exception:  # noqa: BLE001 - an account we can't check is no account
         account = None
-    fallback = replace(DEFAULT_SETTINGS, account=account, locked="invalid")
+    try:
+        read = _read_kept(document)
+    except Exception:  # noqa: BLE001 - a section we can't check can't be told
+        read = NOTHING_READABLE
+    # A locked server refuses every tool, so these grant nothing. They are kept
+    # so that `pause` can save a clean file without losing the connection
+    # details or revealing private folders.
+    fallback = replace(DEFAULT_SETTINGS, account=account, read=read, locked="invalid")
     return LoadedSettings(settings=fallback, problem=safe_message(problem))
 
 

@@ -113,19 +113,37 @@ struct RemoteEditTests {
     @Test func repairSaysWhatChanged() async throws {
         let server = FakeServer()
         server.answers["repair"] =
-            #"{"ok": true, "backup": "settings.json.invalid-20261229T120000000000Z", "kept_account": true}"#
+            #"{"ok": true, "backup": "settings.json.invalid-20261229T120000000000Z", "kept_account": true, "nothing_readable": false}"#
         let model = model(commands: server.commands(folder))
         #expect(model.canRepair)
         let message = await model.repair()
         #expect(message.hasPrefix("The settings file was replaced"))
         #expect(message.contains("settings.json.invalid-20261229T120000000000Z"))
         #expect(message.contains("Your Bridge account was kept"))
+        #expect(!message.contains("no folder is readable"))
         #expect(server.actions == ["repair"])
+    }
+
+    @Test func repairSaysWhenNoFolderIsReadable() async throws {
+        let server = FakeServer()
+        server.answers["repair"] =
+            #"{"ok": true, "backup": "settings.json.invalid-20261229T120000000000Z", "kept_account": false, "nothing_readable": true}"#
+        let message = await model(commands: server.commands(folder)).repair()
+        #expect(message.contains("no folder is readable until you choose them"))
+    }
+
+    @Test func aRepairAnswerWithoutTheReadableFlagIsUnreadable() async throws {
+        let server = FakeServer()
+        server.answers["repair"] =
+            #"{"ok": true, "backup": "settings.json.invalid-20261229T120000000000Z", "kept_account": true}"#
+        let message = await model(commands: server.commands(folder)).repair()
+        #expect(message.hasPrefix("The settings file wasn't repaired."))
     }
 
     @Test func repairOfAFileWithoutProblemsOnlyPauses() async throws {
         let server = FakeServer()
-        server.answers["repair"] = #"{"ok": true, "backup": null, "kept_account": false}"#
+        server.answers["repair"] =
+            #"{"ok": true, "backup": null, "kept_account": false, "nothing_readable": false}"#
         let message = await model(commands: server.commands(folder)).repair()
         #expect(message.hasPrefix("bridge-mail-mcp is paused."))
     }
@@ -154,7 +172,8 @@ struct RemoteEditTests {
     @Test func aPauseTheAppCantSaveIsTriedAgainThroughTheServer() async throws {
         try folder.write(AppModelTests.readOnly)
         let server = FakeServer()
-        server.answers["repair"] = #"{"ok": true, "backup": null, "kept_account": false}"#
+        server.answers["repair"] =
+            #"{"ok": true, "backup": null, "kept_account": false, "nothing_readable": false}"#
         let model = model(commands: server.commands(folder))
         await model.refresh()
         // Another writer holds the lock, so the app's own save gives up.
@@ -168,7 +187,7 @@ struct RemoteEditTests {
     @Test func aBackupNameTheAppWouldntMakeIsAnUnreadableAnswer() async throws {
         let server = FakeServer()
         server.answers["repair"] =
-            #"{"ok": true, "backup": "../elsewhere", "kept_account": true}"#
+            #"{"ok": true, "backup": "../elsewhere", "kept_account": true, "nothing_readable": false}"#
         let message = await model(commands: server.commands(folder)).repair()
         #expect(message.hasPrefix("The settings file wasn't repaired."))
         #expect(message.contains("couldn't be read"))

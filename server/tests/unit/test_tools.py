@@ -212,7 +212,7 @@ def test_opener_turns_every_failure_into_a_tool_error(
 
     monkeypatch.setattr(keychain, "read_password", lambda _s, _a: Secret("pw"))
 
-    def refused(*_args: object) -> Mailbox:
+    def refused(*_args: object, **_kwargs: object) -> Mailbox:
         raise imap.LoginRejectedError(imap.LOGIN_REJECTED)
 
     monkeypatch.setattr(Mailbox, "connect", refused)
@@ -282,6 +282,7 @@ class ScriptedMailbox:
         self.moved: list[tuple[list[int], str]] = []
         self.appended: list[tuple[str, bytes]] = []
         self.extra_folders: list[imap.Folder] = []
+        self.followed: list[object] = []
 
     def folders(self) -> list[imap.Folder]:
         return [
@@ -291,6 +292,15 @@ class ScriptedMailbox:
             imap.Folder("Drafts", "/", ("\\drafts",), "\\Drafts"),
             *self.extra_folders,
         ]
+
+    def drafts_folder(self) -> imap.Folder | None:
+        return next((f for f in self.folders() if f.special_use == "\\Drafts"), None)
+
+    def follow(self, read: object) -> None:
+        self.followed.append(read)
+
+    def ensure_readable(self, _folder: str) -> None:
+        return None
 
     def counts(self, folder: str) -> imap.FolderCounts:
         if folder == "Odd" and self.status_error is not None:

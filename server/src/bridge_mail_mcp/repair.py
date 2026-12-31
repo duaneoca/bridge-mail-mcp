@@ -3,8 +3,10 @@
 `bridge-mail-mcp pause` and the app's Repair button (`app repair`) both use
 `pause`: it turns the kill switch on, and if the file is invalid it first
 copies it to a backup, then replaces it with a valid, paused one. Only the
-account section is kept from an invalid file; everything else goes back to
-the defaults, so a repair never lets the assistant do more than before.
+account section and which folders the assistant can read are kept from an
+invalid file; everything else goes back to the defaults, so a repair never
+lets the assistant do more than before. When the file's read section can't
+be told, no folder is readable until the user chooses (decision 0029).
 """
 
 import os
@@ -13,7 +15,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from bridge_mail_mcp.settings import Account, load, save, settings_lock
+from bridge_mail_mcp.settings import Account, Settings, load, save, settings_lock
 
 
 class BackupError(Exception):
@@ -32,6 +34,15 @@ class Paused:
     backup: Path | None
     # The account kept from the invalid file, if it had a readable one.
     kept_account: Account | None
+    # True when an invalid file was replaced and no folder is readable now,
+    # because its read section said so or couldn't be told.
+    nothing_readable: bool = False
+
+
+def nothing_readable(settings: Settings) -> bool:
+    """Whether these settings let the assistant read no folder at all."""
+    read = settings.read
+    return read is not None and read.mode == "only" and not read.readable_folders
 
 
 def back_up(path: Path) -> Path:
@@ -67,5 +78,10 @@ def pause(path: Path) -> Paused:
             except OSError as exc:
                 raise BackupError(str(exc.strerror or exc)) from exc
             kept = loaded.settings.account
-        save(path, replace(loaded.settings, kill_switch=True, locked=None))
-    return Paused(backup=backup, kept_account=kept)
+        paused = replace(loaded.settings, kill_switch=True, locked=None)
+        save(path, paused)
+    return Paused(
+        backup=backup,
+        kept_account=kept,
+        nothing_readable=backup is not None and nothing_readable(paused),
+    )

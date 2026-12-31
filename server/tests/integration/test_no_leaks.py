@@ -46,7 +46,7 @@ def test_failed_login_logs_no_password(
         caplog.set_level(logging.DEBUG, logger=name)
     canary = "canary-wrong-pw-123"  # gitleaks:allow - synthetic test value
     with pytest.raises(imap.LoginRejectedError) as raised:
-        Mailbox.connect(account, pinned, Secret(canary))
+        Mailbox.connect(account, pinned, Secret(canary), read=None)
     assert canary not in caplog.text
     assert canary not in str(raised.value)
     assert raised.value.__context__ is None

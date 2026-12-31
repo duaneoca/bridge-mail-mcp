@@ -443,6 +443,9 @@ public final class AppModel {
                 + "A copy of the old file was saved in the data folder as \(backup). "
                 + (report.keptAccount
                     ? "Your Bridge account was kept. " : "Its Bridge account couldn't be read. ")
+                + (report.nothingReadable
+                    ? "Which folders the assistant can read couldn't be told, so no folder is "
+                        + "readable until you choose them. " : "")
                 + "Everything else is back to the defaults: the Read only profile, no tool "
                 + "switches, no blocked folders, and remote access off. Set them again, then "
                 + "turn Pause off."

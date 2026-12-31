@@ -30,12 +30,12 @@ def test_connects_only_with_the_pinned_certificate(
     account: Account, other_cert: BridgeCertificate, seeded: seed.Seeded
 ) -> None:
     with pytest.raises(tls.PinMismatchError, match="setup --repin"):
-        Mailbox.connect(account, other_cert.der, Secret(seed.PASSWORD))
+        Mailbox.connect(account, other_cert.der, Secret(seed.PASSWORD), read=None)
 
 
 def test_wrong_password_is_a_plain_error(account: Account, pinned: bytes) -> None:
     with pytest.raises(imap.LoginRejectedError, match="Bridge rejected the username") as raised:
-        Mailbox.connect(account, pinned, Secret("not-the-password"))
+        Mailbox.connect(account, pinned, Secret("not-the-password"), read=None)
     assert raised.value.__context__ is None
     assert "not-the-password" not in str(raised.value)
 

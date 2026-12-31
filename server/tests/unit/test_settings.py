@@ -17,8 +17,10 @@ from bridge_mail_mcp.settings import (
     MAX_NESTING,
     MAX_PROBLEMS_SHOWN,
     MAX_SETTINGS_BYTES,
+    NOTHING_READABLE,
     Account,
     LoadedSettings,
+    Read,
     Settings,
     SettingsError,
     SettingsStore,
@@ -36,7 +38,8 @@ from bridge_mail_mcp.settings import (
 )
 
 LOCKED_MISSING = replace(DEFAULT_SETTINGS, locked="missing")
-LOCKED_INVALID = replace(DEFAULT_SETTINGS, locked="invalid")
+# A file that couldn't be read as an object can't say which folders are readable.
+LOCKED_INVALID = replace(DEFAULT_SETTINGS, read=NOTHING_READABLE, locked="invalid")
 
 ACCOUNT: dict[str, Any] = {
     "bridge_user": "user@example.test",
@@ -155,7 +158,7 @@ def test_long_values_are_shortened() -> None:
             full_document(account=dict(ACCOUNT, bridge_user=5)),
             "account.bridge_user: should be text in double quotes, but is 5",
         ),
-        (full_document(schema_version=3), "schema_version: should be one of 1, 2, but is 3"),
+        (full_document(schema_version=4), "schema_version: should be one of 1, 2, 3, but is 4"),
         (
             full_document(account=dict(ACCOUNT, imap_port=0)),
             "account.imap_port: should be from 1 to 65535, but is 0",
@@ -195,18 +198,18 @@ def test_several_missing_settings_are_named_once() -> None:
 
 
 def test_every_problem_is_listed() -> None:
-    document = full_document(profile="readonly", kill_switch=0, schema_version=3)
+    document = full_document(profile="readonly", kill_switch=0, schema_version=4)
     assert validation_problem(document) == (
         "3 problems:\n"
         "- kill_switch: should be true or false, without quotes, but is 0\n"
         '- profile: should be one of "read_only", "organize", "custom", but is "readonly"\n'
-        "- schema_version: should be one of 1, 2, but is 3"
+        "- schema_version: should be one of 1, 2, 3, but is 4"
     )
 
 
 def test_long_problem_lists_are_capped() -> None:
     document = full_document(
-        profile="x", kill_switch=0, schema_version=3, a=1, tools={"set_flags": 1}, activity=1
+        profile="x", kill_switch=0, schema_version=4, a=1, tools={"set_flags": 1}, activity=1
     )
     problem = validation_problem(document)
     assert problem is not None
@@ -245,7 +248,7 @@ def test_non_loopback_host_is_invalid(host: str) -> None:
         full_document(account=dict(ACCOUNT, imap_port=True)),
         full_document(account=dict(ACCOUNT, imap_port=70000)),
         full_document(account=dict(ACCOUNT, keychain_service="bad name!")),
-        full_document(schema_version=3),
+        full_document(schema_version=4),
         full_document(schema_version=1.0),
         full_document(schema_version=True),
         full_document(account=dict(ACCOUNT, imap_port=1143.0)),
@@ -782,3 +785,135 @@ def test_a_stuck_writer_makes_others_give_up_not_wait_forever(
             pass
     finally:
         os.close(held)
+
+
+# Private folders (decision 0029)
+
+READ_SECTION = {
+    "mode": "all_except",
+    "hidden_folders": ["Folders/Personal"],
+    "readable_folders": ["INBOX"],
+}
+REMOTE_SECTION = {"enabled": False, "allowed_subjects": [], "max_profile": "read_only"}
+
+
+def test_a_read_section_is_read() -> None:
+    loaded = from_document(full_document(schema_version=3, read=READ_SECTION))
+    assert loaded.read == Read(
+        mode="all_except", hidden_folders=("Folders/Personal",), readable_folders=("INBOX",)
+    )
+    assert from_document(full_document()).read is None
+    only_mode = from_document(full_document(schema_version=3, read={"mode": "only"}))
+    assert only_mode.read == NOTHING_READABLE
+
+
+@pytest.mark.parametrize(
+    ("overrides", "problem"),
+    [
+        (
+            {"read": READ_SECTION},
+            "schema_version: should be 3, because the file has a read section",
+        ),
+        (
+            {"schema_version": 2, "read": READ_SECTION, "remote": REMOTE_SECTION},
+            "schema_version: should be 3, because the file has a read section",
+        ),
+        (
+            {"schema_version": 3, "remote": REMOTE_SECTION},
+            "schema_version: should be 2, because the file has a remote section",
+        ),
+        ({"schema_version": 3, "read": {}}, "read: missing the required setting 'mode'"),
+        (
+            {"schema_version": 3, "read": {"mode": "some"}},
+            'read.mode: should be one of "all", "all_except", "only", but is "some"',
+        ),
+        (
+            {"schema_version": 3, "read": {"mode": "only", "readable_folders": ["A", "A"]}},
+            "read.readable_folders: lists the same entry more than once",
+        ),
+        (
+            {"schema_version": 3, "read": {"mode": "all", "hidden": []}},
+            "read: unknown setting 'hidden'. Check the spelling against docs/configuration.md",
+        ),
+    ],
+)
+def test_read_section_rules(overrides: dict[str, Any], problem: str) -> None:
+    assert validation_problem(full_document(**overrides)) == problem
+
+
+def test_version_3_needs_no_read_section() -> None:
+    assert validation_problem(full_document(schema_version=3)) is None
+    assert (
+        validation_problem(
+            full_document(schema_version=3, read=READ_SECTION, remote=REMOTE_SECTION)
+        )
+        is None
+    )
+
+
+def test_a_read_section_is_saved_as_version_3(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    read = Read(mode="only", hidden_folders=("Folders/Personal",), readable_folders=("Work",))
+    save(path, replace(DEFAULT_SETTINGS, read=read))
+    document = json.loads(path.read_text("utf-8"))
+    assert document["schema_version"] == 3
+    assert document["read"] == {
+        "mode": "only",
+        "hidden_folders": ["Folders/Personal"],
+        "readable_folders": ["Work"],
+    }
+    assert load(path).settings.read == read
+    save(path, replace(DEFAULT_SETTINGS, read=None))
+    assert json.loads(path.read_text("utf-8"))["schema_version"] == 1
+
+
+@pytest.mark.parametrize(
+    ("content", "kept"),
+    [
+        # Valid on its own: kept.
+        (
+            {
+                "schema_version": 3,
+                "kill_switch": "no",
+                "profile": "read_only",
+                "read": READ_SECTION,
+            },
+            Read(
+                mode="all_except", hidden_folders=("Folders/Personal",), readable_folders=("INBOX",)
+            ),
+        ),
+        # The file said nothing about folders: every folder, as before.
+        ({"schema_version": 1, "kill_switch": "no", "profile": "read_only"}, None),
+        # A broken read section can't be told.
+        (
+            {
+                "schema_version": 3,
+                "kill_switch": False,
+                "profile": "read_only",
+                "read": {"mode": 1},
+            },
+            NOTHING_READABLE,
+        ),
+        (
+            {"schema_version": 3, "kill_switch": False, "profile": "read_only", "read": []},
+            NOTHING_READABLE,
+        ),
+        # A file that isn't an object can't say anything.
+        ([], NOTHING_READABLE),
+    ],
+)
+def test_an_invalid_file_keeps_its_read_section_only_when_it_can_be_told(
+    tmp_path: Path, content: Any, kept: Read | None
+) -> None:
+    loaded = load(write_json(tmp_path / "settings.json", content))
+    assert loaded.settings.locked == "invalid"
+    assert loaded.settings.read == kept
+
+
+def test_a_file_that_isnt_json_makes_nothing_readable(tmp_path: Path) -> None:
+    loaded = load(write(tmp_path / "settings.json", '{"read": {"mode": "all"}'))
+    assert loaded.settings.read == NOTHING_READABLE
+
+
+def test_a_missing_file_says_nothing_about_folders(tmp_path: Path) -> None:
+    assert load(tmp_path / "settings.json").settings.read is None

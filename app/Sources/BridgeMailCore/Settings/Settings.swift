@@ -97,6 +97,34 @@ public struct RemoteSettings: Equatable, Sendable {
     }
 }
 
+/// Which folders the assistant can read. See docs/configuration.md#read.
+public enum ReadMode: String, CaseIterable, Sendable {
+    /// Every folder.
+    case all
+    /// Every folder but the hidden ones and the folders inside them, and never
+    /// All Mail, Starred, or a label.
+    case allExcept = "all_except"
+    /// Exactly the folders chosen, and never All Mail.
+    case only
+}
+
+/// The read section. A missing section means every folder is readable
+/// (decision 0029). Each mode keeps its own list, so switching modes never
+/// turns a private list into an allowed one.
+public struct ReadSettings: Equatable, Sendable {
+    /// Which folders the assistant can read.
+    public var mode: ReadMode
+    /// The folders `allExcept` hides, as Bridge lists them.
+    public var hiddenFolders: [String] = []
+    /// The folders `only` allows, as Bridge lists them.
+    public var readableFolders: [String] = []
+
+    /// A read section with this mode and empty lists.
+    public init(mode: ReadMode) {
+        self.mode = mode
+    }
+}
+
 /// Everything in settings.json, as the server reads it.
 ///
 /// Text is kept exactly as written: Swift's `==` treats some differently
@@ -118,6 +146,9 @@ public struct Settings: Equatable, Sendable {
     public var downloadDir = "~/Downloads/BridgeMailMCP"
     /// Remote access, if the file has a remote section.
     public var remote: RemoteSettings?
+    /// Which folders the assistant can read, if the file has a read section.
+    /// Every folder when it doesn't.
+    public var read: ReadSettings?
 
     /// Settings as a fresh install has them: read-only, nothing else set.
     public init() {}
@@ -176,6 +207,16 @@ extension Settings {
         if let raw = document["remote"] {
             remote = RemoteSettings(validSection: raw)
         }
+        if let raw = document["read"] {
+            read = ReadSettings(validSection: raw)
+        }
+    }
+
+    /// The version the file is saved as: the lowest that holds these settings.
+    var schemaVersion: Int {
+        if read != nil { return SettingsRules.readSchemaVersion }
+        if remote != nil { return SettingsRules.remoteSchemaVersion }
+        return 1
     }
 
     /// The document saved to disk, in the order the server writes it.
@@ -188,7 +229,7 @@ extension Settings {
             member("_about", text(Self.about)),
             member(
                 "schema_version",
-                .integer(JSONInteger(negative: false, digits: remote == nil ? "1" : "2"))),
+                .integer(JSONInteger(negative: false, digits: String(schemaVersion)))),
             member("kill_switch", .bool(killSwitch)),
             member("profile", text(profile.rawValue)),
             member(
@@ -227,6 +268,16 @@ extension Settings {
                             negative: remote.port < 0, digits: String(remote.port.magnitude)))))
             members.append(member("remote", .object(fields)))
         }
+        if let read {
+            members.append(
+                member(
+                    "read",
+                    .object([
+                        member("mode", text(read.mode.rawValue)),
+                        member("hidden_folders", .array(read.hiddenFolders.map(text))),
+                        member("readable_folders", .array(read.readableFolders.map(text))),
+                    ])))
+        }
         return .object(members)
     }
 }
@@ -249,5 +300,26 @@ extension RemoteSettings {
             maxProfile = value
         }
         if case .integer(let number) = raw["port"], let value = number.intValue { port = value }
+    }
+}
+
+extension ReadSettings {
+    /// A read section that has passed every rule.
+    init(validSection raw: JSONValue) {
+        var mode = ReadMode.only
+        if case .string(let name) = raw["mode"], let value = ReadMode(rawValue: name.string) {
+            mode = value
+        }
+        self.init(mode: mode)
+        hiddenFolders = Self.names(raw["hidden_folders"])
+        readableFolders = Self.names(raw["readable_folders"])
+    }
+
+    private static func names(_ value: JSONValue?) -> [String] {
+        guard case .array(let items) = value else { return [] }
+        return items.compactMap { item in
+            if case .string(let text) = item { return text.string }
+            return nil
+        }
     }
 }

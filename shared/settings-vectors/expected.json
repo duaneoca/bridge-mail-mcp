@@ -8,7 +8,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": false,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "full.json": {
       "note": "Every setting, as setup writes it",
@@ -18,7 +19,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": true,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "custom-toggles.json": {
       "note": "Custom profile with one tool on",
@@ -30,7 +32,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": false,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "reserved-download-attachment.json": {
       "note": "download_attachment is accepted but ignored until the tool ships",
@@ -42,7 +45,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": false,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "paused-organize.json": {
       "note": "Kill switch on",
@@ -52,7 +56,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": false,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "ipv6-ssl.json": {
       "note": "IPv6 loopback and implicit TLS",
@@ -62,7 +67,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": true,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "port-bounds.json": {
       "note": "Highest port",
@@ -72,7 +78,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": true,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "port-one.json": {
       "note": "Lowest port",
@@ -82,7 +89,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": true,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "keychain-service-64.json": {
       "note": "keychain_service at its 64-character limit, every allowed kind of character",
@@ -92,7 +100,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": true,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "blocked-folders.json": {
       "note": "Blocked folders, one non-ASCII and one at the 512-character limit",
@@ -107,7 +116,8 @@
       ],
       "include_subjects": false,
       "has_account": false,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "blocked-folders-200.json": {
       "note": "Exactly 200 blocked folders",
@@ -318,7 +328,8 @@
       ],
       "include_subjects": false,
       "has_account": false,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "subjects-on.json": {
       "note": "Subjects logged",
@@ -328,7 +339,8 @@
       "blocked_folders": [],
       "include_subjects": true,
       "has_account": false,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "about-1000.json": {
       "note": "_about at its 1000-character limit",
@@ -338,7 +350,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": false,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "about-hand-edited.json": {
       "note": "Any _about text is accepted and ignored",
@@ -348,7 +361,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": false,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "bridge-user-320-scalars.json": {
       "note": "Lengths count Unicode code points: 320 two-byte characters",
@@ -358,7 +372,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": true,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "bridge-user-astral.json": {
       "note": "320 characters outside the Basic Multilingual Plane count as 320, not 640",
@@ -368,7 +383,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": true,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "bridge-user-combining.json": {
       "note": "160 letters with combining accents are 320 code points, within the limit",
@@ -378,7 +394,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": true,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "bridge-user-unusual.json": {
       "note": "Bidi, C1, and zero-width characters aren't control characters by the server's rule, so they're allowed. Displays must escape them",
@@ -388,7 +405,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": true,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "escaped-strings.json": {
       "note": "Escapes in values decode before checking",
@@ -398,7 +416,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": true,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "escaped-key.json": {
       "note": "An escaped key decodes before checking",
@@ -408,7 +427,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": false,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "whitespace-crlf-tabs.json": {
       "note": "CRLF line endings, tabs, and spaces around separators",
@@ -418,7 +438,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": false,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "no-trailing-newline.json": {
       "note": "No final newline",
@@ -428,7 +449,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": false,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "size-64kb.json": {
       "note": "Exactly 65536 bytes, the largest allowed",
@@ -438,7 +460,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": false,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "surrogate-pair-escape.json": {
       "note": "A correct pair of escapes is one character",
@@ -448,7 +471,8 @@
       "blocked_folders": [],
       "include_subjects": false,
       "has_account": false,
-      "remote": null
+      "remote": null,
+      "read": null
     },
     "remote-empty.json": {
       "note": "An empty remote section: remote access off, every default",
@@ -465,7 +489,8 @@
         "allowed_subjects": [],
         "max_profile": "read_only",
         "port": 8765
-      }
+      },
+      "read": null
     },
     "remote-full.json": {
       "note": "Every remote setting, switched on",
@@ -485,7 +510,8 @@
         ],
         "max_profile": "organize",
         "port": 1024
-      }
+      },
+      "read": null
     },
     "remote-url-port-path.json": {
       "note": "A port, a dash in the host, and every allowed path character",
@@ -502,7 +528,8 @@
         "allowed_subjects": [],
         "max_profile": "read_only",
         "port": 8765
-      }
+      },
+      "read": null
     },
     "remote-subjects-20.json": {
       "note": "The most subjects allowed",
@@ -540,7 +567,8 @@
         ],
         "max_profile": "read_only",
         "port": 8765
-      }
+      },
+      "read": null
     },
     "remote-subject-unusual.json": {
       "note": "Non-ASCII and bidi characters are allowed in a subject; only control characters aren't",
@@ -559,7 +587,8 @@
         ],
         "max_profile": "read_only",
         "port": 8765
-      }
+      },
+      "read": null
     },
     "remote-punycode-and-slash.json": {
       "note": "A punycode label and a path that is only /",
@@ -576,7 +605,8 @@
         "allowed_subjects": [],
         "max_profile": "read_only",
         "port": 8765
-      }
+      },
+      "read": null
     },
     "remote-enabled-complete.json": {
       "note": "Switched on with everything it needs",
@@ -595,7 +625,334 @@
         ],
         "max_profile": "read_only",
         "port": 8765
+      },
+      "read": null
+    },
+    "read-all-except.json": {
+      "note": "Every folder but two",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false,
+      "remote": null,
+      "read": {
+        "mode": "all_except",
+        "hidden_folders": [
+          "Folders/Personal",
+          "Folders/Family"
+        ],
+        "readable_folders": []
       }
+    },
+    "read-only-empty.json": {
+      "note": "Only mode with no folders: nothing readable, as a repair writes it",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false,
+      "remote": null,
+      "read": {
+        "mode": "only",
+        "hidden_folders": [],
+        "readable_folders": []
+      }
+    },
+    "read-all-keeps-lists.json": {
+      "note": "Every folder, with both lists kept for later",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false,
+      "remote": null,
+      "read": {
+        "mode": "all",
+        "hidden_folders": [
+          "Folders/Personal"
+        ],
+        "readable_folders": [
+          "INBOX",
+          "Folders/Work"
+        ]
+      }
+    },
+    "read-unusual-names.json": {
+      "note": "Folder names with unusual characters, kept exactly",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false,
+      "remote": null,
+      "read": {
+        "mode": "only",
+        "hidden_folders": [],
+        "readable_folders": [
+          "Folders/Re\u00e7us",
+          "Folders/Rec\u0327us",
+          "Labels/\ud83d\udce6",
+          "tab\there",
+          "</script>",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      }
+    },
+    "read-200.json": {
+      "note": "The most folders a list may hold",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false,
+      "remote": null,
+      "read": {
+        "mode": "all_except",
+        "hidden_folders": [
+          "Folders/F0",
+          "Folders/F1",
+          "Folders/F2",
+          "Folders/F3",
+          "Folders/F4",
+          "Folders/F5",
+          "Folders/F6",
+          "Folders/F7",
+          "Folders/F8",
+          "Folders/F9",
+          "Folders/F10",
+          "Folders/F11",
+          "Folders/F12",
+          "Folders/F13",
+          "Folders/F14",
+          "Folders/F15",
+          "Folders/F16",
+          "Folders/F17",
+          "Folders/F18",
+          "Folders/F19",
+          "Folders/F20",
+          "Folders/F21",
+          "Folders/F22",
+          "Folders/F23",
+          "Folders/F24",
+          "Folders/F25",
+          "Folders/F26",
+          "Folders/F27",
+          "Folders/F28",
+          "Folders/F29",
+          "Folders/F30",
+          "Folders/F31",
+          "Folders/F32",
+          "Folders/F33",
+          "Folders/F34",
+          "Folders/F35",
+          "Folders/F36",
+          "Folders/F37",
+          "Folders/F38",
+          "Folders/F39",
+          "Folders/F40",
+          "Folders/F41",
+          "Folders/F42",
+          "Folders/F43",
+          "Folders/F44",
+          "Folders/F45",
+          "Folders/F46",
+          "Folders/F47",
+          "Folders/F48",
+          "Folders/F49",
+          "Folders/F50",
+          "Folders/F51",
+          "Folders/F52",
+          "Folders/F53",
+          "Folders/F54",
+          "Folders/F55",
+          "Folders/F56",
+          "Folders/F57",
+          "Folders/F58",
+          "Folders/F59",
+          "Folders/F60",
+          "Folders/F61",
+          "Folders/F62",
+          "Folders/F63",
+          "Folders/F64",
+          "Folders/F65",
+          "Folders/F66",
+          "Folders/F67",
+          "Folders/F68",
+          "Folders/F69",
+          "Folders/F70",
+          "Folders/F71",
+          "Folders/F72",
+          "Folders/F73",
+          "Folders/F74",
+          "Folders/F75",
+          "Folders/F76",
+          "Folders/F77",
+          "Folders/F78",
+          "Folders/F79",
+          "Folders/F80",
+          "Folders/F81",
+          "Folders/F82",
+          "Folders/F83",
+          "Folders/F84",
+          "Folders/F85",
+          "Folders/F86",
+          "Folders/F87",
+          "Folders/F88",
+          "Folders/F89",
+          "Folders/F90",
+          "Folders/F91",
+          "Folders/F92",
+          "Folders/F93",
+          "Folders/F94",
+          "Folders/F95",
+          "Folders/F96",
+          "Folders/F97",
+          "Folders/F98",
+          "Folders/F99",
+          "Folders/F100",
+          "Folders/F101",
+          "Folders/F102",
+          "Folders/F103",
+          "Folders/F104",
+          "Folders/F105",
+          "Folders/F106",
+          "Folders/F107",
+          "Folders/F108",
+          "Folders/F109",
+          "Folders/F110",
+          "Folders/F111",
+          "Folders/F112",
+          "Folders/F113",
+          "Folders/F114",
+          "Folders/F115",
+          "Folders/F116",
+          "Folders/F117",
+          "Folders/F118",
+          "Folders/F119",
+          "Folders/F120",
+          "Folders/F121",
+          "Folders/F122",
+          "Folders/F123",
+          "Folders/F124",
+          "Folders/F125",
+          "Folders/F126",
+          "Folders/F127",
+          "Folders/F128",
+          "Folders/F129",
+          "Folders/F130",
+          "Folders/F131",
+          "Folders/F132",
+          "Folders/F133",
+          "Folders/F134",
+          "Folders/F135",
+          "Folders/F136",
+          "Folders/F137",
+          "Folders/F138",
+          "Folders/F139",
+          "Folders/F140",
+          "Folders/F141",
+          "Folders/F142",
+          "Folders/F143",
+          "Folders/F144",
+          "Folders/F145",
+          "Folders/F146",
+          "Folders/F147",
+          "Folders/F148",
+          "Folders/F149",
+          "Folders/F150",
+          "Folders/F151",
+          "Folders/F152",
+          "Folders/F153",
+          "Folders/F154",
+          "Folders/F155",
+          "Folders/F156",
+          "Folders/F157",
+          "Folders/F158",
+          "Folders/F159",
+          "Folders/F160",
+          "Folders/F161",
+          "Folders/F162",
+          "Folders/F163",
+          "Folders/F164",
+          "Folders/F165",
+          "Folders/F166",
+          "Folders/F167",
+          "Folders/F168",
+          "Folders/F169",
+          "Folders/F170",
+          "Folders/F171",
+          "Folders/F172",
+          "Folders/F173",
+          "Folders/F174",
+          "Folders/F175",
+          "Folders/F176",
+          "Folders/F177",
+          "Folders/F178",
+          "Folders/F179",
+          "Folders/F180",
+          "Folders/F181",
+          "Folders/F182",
+          "Folders/F183",
+          "Folders/F184",
+          "Folders/F185",
+          "Folders/F186",
+          "Folders/F187",
+          "Folders/F188",
+          "Folders/F189",
+          "Folders/F190",
+          "Folders/F191",
+          "Folders/F192",
+          "Folders/F193",
+          "Folders/F194",
+          "Folders/F195",
+          "Folders/F196",
+          "Folders/F197",
+          "Folders/F198",
+          "Folders/F199"
+        ],
+        "readable_folders": []
+      }
+    },
+    "read-with-remote.json": {
+      "note": "A read section and a remote section: version 3",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false,
+      "remote": {
+        "enabled": false,
+        "public_url": null,
+        "issuer": null,
+        "allowed_subjects": [],
+        "max_profile": "read_only",
+        "port": 8765
+      },
+      "read": {
+        "mode": "only",
+        "hidden_folders": [],
+        "readable_folders": [
+          "INBOX"
+        ]
+      }
+    },
+    "version-3-without-read.json": {
+      "note": "Version 3 without a read section: every folder",
+      "profile": "read_only",
+      "kill_switch": false,
+      "enabled_tools": [],
+      "blocked_folders": [],
+      "include_subjects": false,
+      "has_account": false,
+      "remote": null,
+      "read": null
     }
   },
   "invalid": {
@@ -1549,16 +1906,6 @@
         }
       ]
     },
-    "schema-version-3.json": {
-      "note": "A future format",
-      "kind": "schema",
-      "problems": [
-        {
-          "path": "schema_version",
-          "rule": "enum"
-        }
-      ]
-    },
     "remote-version-1.json": {
       "note": "A remote section needs schema_version 2",
       "kind": "schema",
@@ -2132,6 +2479,194 @@
         {
           "path": "remote.enabled",
           "rule": "incomplete"
+        }
+      ]
+    },
+    "schema-version-4.json": {
+      "note": "A future format",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "schema_version",
+          "rule": "enum"
+        }
+      ]
+    },
+    "read-version-1.json": {
+      "note": "A read section needs version 3",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "schema_version",
+          "rule": "version"
+        }
+      ]
+    },
+    "read-version-2-with-remote.json": {
+      "note": "A read section needs version 3 even beside a remote section",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "schema_version",
+          "rule": "version"
+        }
+      ]
+    },
+    "remote-version-3.json": {
+      "note": "A remote section without a read section needs version 2",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "schema_version",
+          "rule": "version"
+        }
+      ]
+    },
+    "read-version-missing.json": {
+      "note": "A read section and no version",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "",
+          "rule": "missing"
+        },
+        {
+          "path": "schema_version",
+          "rule": "version"
+        }
+      ]
+    },
+    "read-bad-and-version-1.json": {
+      "note": "A broken read section is reported, and so is the version",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "read.mode",
+          "rule": "enum"
+        },
+        {
+          "path": "schema_version",
+          "rule": "version"
+        }
+      ]
+    },
+    "read-mode-missing.json": {
+      "note": "The mode is required",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "read",
+          "rule": "missing"
+        }
+      ]
+    },
+    "read-mode-unknown.json": {
+      "note": "Not a mode",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "read.mode",
+          "rule": "enum"
+        }
+      ]
+    },
+    "read-mode-case.json": {
+      "note": "Modes are lower case",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "read.mode",
+          "rule": "enum"
+        }
+      ]
+    },
+    "read-mode-null.json": {
+      "note": "null isn't a mode",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "read.mode",
+          "rule": "enum"
+        }
+      ]
+    },
+    "read-not-object.json": {
+      "note": "The read section must be an object",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "read",
+          "rule": "type"
+        }
+      ]
+    },
+    "read-unknown-key.json": {
+      "note": "A setting that doesn't exist",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "read",
+          "rule": "unknown_key"
+        }
+      ]
+    },
+    "read-hidden-201.json": {
+      "note": "One folder too many",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "read.hidden_folders",
+          "rule": "max_items"
+        }
+      ]
+    },
+    "read-hidden-duplicate.json": {
+      "note": "The same folder twice",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "read.hidden_folders",
+          "rule": "unique"
+        }
+      ]
+    },
+    "read-hidden-number.json": {
+      "note": "A folder name must be text",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "read.hidden_folders.0",
+          "rule": "type"
+        }
+      ]
+    },
+    "read-hidden-string.json": {
+      "note": "A list, not one name",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "read.hidden_folders",
+          "rule": "type"
+        }
+      ]
+    },
+    "read-readable-empty-name.json": {
+      "note": "An empty folder name",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "read.readable_folders.1",
+          "rule": "length"
+        }
+      ]
+    },
+    "read-readable-513.json": {
+      "note": "A folder name one character too long",
+      "kind": "schema",
+      "problems": [
+        {
+          "path": "read.readable_folders.0",
+          "rule": "length"
         }
       ]
     }

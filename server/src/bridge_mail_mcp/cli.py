@@ -407,6 +407,13 @@ def _pause(path: Path, out: TextIO) -> None:
                 f"port {account.imap_port}). Check it's right.",
                 file=out,
             )
+        if paused.nothing_readable:
+            print(
+                "Which folders the assistant can read couldn't be told from it, so no "
+                "folder is readable now. Choose them on the Permissions tab in the "
+                "bridge-mail-mcp app.",
+                file=out,
+            )
         print(
             "Everything else was reset to the defaults: read-only profile, no tool "
             "switches, no blocked folders, subjects off, remote access off. To restore "

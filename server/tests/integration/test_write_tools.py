@@ -38,7 +38,7 @@ def organize(settings: Settings) -> Settings:
 
 
 def connect(account: Account, pinned: bytes) -> Mailbox:
-    return Mailbox.connect(account, pinned, Secret(seed.PASSWORD))
+    return Mailbox.connect(account, pinned, Secret(seed.PASSWORD), read=None)
 
 
 @pytest.fixture

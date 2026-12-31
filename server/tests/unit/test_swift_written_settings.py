@@ -48,7 +48,15 @@ def test_the_server_accepts_and_would_write_the_same_bytes(path: Path) -> None:
     settings = loaded.settings
     account = settings.account
     remote = settings.remote
+    read = settings.read
     assert intent == {
+        "read": None
+        if read is None
+        else {
+            "mode": read.mode,
+            "hidden_folders": list(read.hidden_folders),
+            "readable_folders": list(read.readable_folders),
+        },
         "remote": None
         if remote is None
         else {
