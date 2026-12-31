@@ -54,6 +54,7 @@ The reviewer answers each question for the diff.
 10. **Logging.** Does anything new write bodies, attachments, or (when disabled) subjects to `activity.db` or `server.log`?
 11. **Dependencies and CI.** Does a new dependency or workflow change add network access, secrets exposure, or unpinned code?
 12. **Remote (M3).** Is every request authenticated before MCP handling? Are issuer, audience, expiry, signature, and subject all checked? Can `remote.max_profile` be exceeded?
+13. **Private folders (M4).** Can any path open, count, list, search, or write to a folder without `policy.can_read` on its LIST entry? Does a private folder ever answer differently from a missing one, or appear by name in a result or the activity log? Can a damaged or repaired settings file, or a settings writer, make a private folder readable?
 
 ## PR description requirements
 

@@ -73,6 +73,9 @@ enum SettingsRules {
     static let remoteProfiles = ["read_only", "organize"]
     /// The schema version of a file with a remote section.
     static let remoteSchemaVersion = 2
+    /// The schema version of a file with a read section.
+    static let readSchemaVersion = 3
+    static let readModes = ["all", "all_except", "only"]
 
     /// How deeply objects and arrays nest, counting the outermost as 1.
     static func nestingDepth(_ document: JSONValue) -> Int {
@@ -138,16 +141,28 @@ enum SettingsRules {
         {
             result.append(problem)
         }
-        if let remote = document["remote"] {
-            if !hasProblems("remote") { result += remoteTextProblems(remote) }
-            let isTwo = SettingsRules.equal(
+        if let remote = document["remote"], !hasProblems("remote") {
+            result += remoteTextProblems(remote)
+        }
+        // A read section needs version 3; a remote section without one needs 2.
+        let needed: (version: Int, section: String)?
+        if document["read"] != nil {
+            needed = (readSchemaVersion, "read")
+        } else if document["remote"] != nil {
+            needed = (remoteSchemaVersion, "remote")
+        } else {
+            needed = nil
+        }
+        if let needed, !hasProblems("schema_version") {
+            let matches = SettingsRules.equal(
                 document["schema_version"] ?? .null,
-                .integer(JSONInteger(negative: false, digits: String(remoteSchemaVersion))))
-            if !hasProblems("schema_version"), !isTwo {
+                .integer(JSONInteger(negative: false, digits: String(needed.version))))
+            if !matches {
                 result.append(
                     SchemaProblem(
                         path: [.key("schema_version")], rule: .version,
-                        text: "should be 2, because the file has a remote section"))
+                        text: "should be \(needed.version), because the file has a "
+                            + "\(needed.section) section"))
             }
         }
         return result
@@ -440,7 +455,7 @@ private struct Checker {
 
     private static let topLevel = [
         "_about", "schema_version", "kill_switch", "profile", "tools", "account", "move",
-        "activity", "remote", "attachments",
+        "activity", "remote", "read", "attachments",
     ]
 
     mutating func root(_ document: JSONValue) {
@@ -455,11 +470,12 @@ private struct Checker {
                 if type(value, "string", path) { length(value, min: 0, max: 1000, path) }
             case "schema_version":
                 _ = type(value, "integer", path)
-                let versions = ["1", "2"].map {
+                let versions = ["1", "2", "3"].map {
                     JSONValue.integer(JSONInteger(negative: false, digits: $0))
                 }
                 if !versions.contains(where: { SettingsRules.equal(value, $0) }) {
-                    add(path, .enumeration, "should be one of 1, 2, but is \(Self.shown(value))")
+                    add(
+                        path, .enumeration, "should be one of 1, 2, 3, but is \(Self.shown(value))")
                 }
             case "kill_switch":
                 _ = type(value, "boolean", path)
@@ -473,6 +489,8 @@ private struct Checker {
                 move(value, path)
             case "remote":
                 remote(value, path)
+            case "read":
+                read(value, path)
             case "activity":
                 section(value, path, ["include_subjects"]) { checker, value, path in
                     _ = checker.type(value, "boolean", path)
@@ -551,16 +569,38 @@ private struct Checker {
 
     private mutating func move(_ value: JSONValue, _ path: [SettingsPathPart]) {
         section(value, path, ["blocked_folders"]) { checker, value, path in
-            guard checker.type(value, "array", path), case .array(let items) = value else { return }
-            if items.count > 200 { checker.add(path, .maxItems, "has more than 200 entries") }
-            if Self.hasRepeat(items) {
-                checker.add(path, .unique, "lists the same entry more than once")
+            checker.folderList(value, path)
+        }
+    }
+
+    /// `$defs/folder_list`: up to 200 different folder names of 1 to 512 characters.
+    private mutating func folderList(_ value: JSONValue, _ path: [SettingsPathPart]) {
+        guard type(value, "array", path), case .array(let items) = value else { return }
+        if items.count > 200 { add(path, .maxItems, "has more than 200 entries") }
+        if Self.hasRepeat(items) {
+            add(path, .unique, "lists the same entry more than once")
+        }
+        for (index, item) in items.enumerated() {
+            let itemPath = path + [.index(index)]
+            if type(item, "string", itemPath) {
+                length(item, min: 1, max: 512, itemPath)
             }
-            for (index, item) in items.enumerated() {
-                let itemPath = path + [.index(index)]
-                if checker.type(item, "string", itemPath) {
-                    checker.length(item, min: 1, max: 512, itemPath)
-                }
+        }
+    }
+
+    private static let readFields = ["mode", "hidden_folders", "readable_folders"]
+
+    private mutating func read(_ value: JSONValue, _ path: [SettingsPathPart]) {
+        guard type(value, "object", path), case .object(let members) = value else { return }
+        unknown(members, allowed: Self.readFields, path)
+        required(members, ["mode"], path)
+        for name in Self.readFields {
+            guard let field = value[name] else { continue }
+            let fieldPath = path + [.key(name)]
+            if name == "mode" {
+                oneOf(field, SettingsRules.readModes, fieldPath)
+            } else {
+                folderList(field, fieldPath)
             }
         }
     }

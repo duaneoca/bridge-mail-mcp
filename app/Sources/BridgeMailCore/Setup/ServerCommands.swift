@@ -121,12 +121,14 @@ public struct ServerCommands: Sendable {
     /// paused one that keeps only its account, after backing it up.
     public func repair() throws -> RepairReport {
         let answer = try call(["repair"], seconds: Self.quickSeconds)
-        guard let kept = answer["kept_account"] as? Bool else { throw Self.unreadable }
+        guard let kept = answer["kept_account"] as? Bool,
+            let nothingReadable = answer["nothing_readable"] as? Bool
+        else { throw Self.unreadable }
         // A name this app wouldn't make is an answer it can't trust, not "no backup".
         let backup = answer["backup"] as? String
         if let backup, !RepairReport.isBackupName(backup) { throw Self.unreadable }
         guard backup != nil || answer["backup"] is NSNull else { throw Self.unreadable }
-        return RepairReport(backup: backup, keptAccount: kept)
+        return RepairReport(backup: backup, keptAccount: kept, nothingReadable: nothingReadable)
     }
 
     // MARK: Running
@@ -204,6 +206,9 @@ public struct RepairReport: Sendable, Equatable {
     public let backup: String?
     /// Whether the account was kept from the invalid file.
     public let keptAccount: Bool
+    /// Whether no folder is readable now, because the invalid file's choice
+    /// of folders couldn't be told.
+    public let nothingReadable: Bool
 
     /// A backup name as the server makes it: no folder, nothing to escape.
     static func isBackupName(_ name: String) -> Bool {

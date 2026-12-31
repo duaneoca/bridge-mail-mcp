@@ -13,9 +13,9 @@
       "maxLength": 1000
     },
     "schema_version": {
-      "description": "1, or 2 when the file has a remote section.",
+      "description": "1; 2 when the file has a remote section; 3 when it has a read section.",
       "type": "integer",
-      "enum": [1, 2]
+      "enum": [1, 2, 3]
     },
     "kill_switch": {
       "type": "boolean"
@@ -67,6 +67,9 @@
     "remote": {
       "$ref": "#/$defs/remote"
     },
+    "read": {
+      "$ref": "#/$defs/read"
+    },
     "attachments": {
       "type": "object",
       "additionalProperties": false,
@@ -81,6 +84,35 @@
     }
   },
   "$defs": {
+    "read": {
+      "description": "Which folders the assistant can read (from 0.4.0). Missing means every folder. Needs schema_version 3. Each mode keeps its own list, so switching modes never turns a private list into an allowed one.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": {
+          "description": "all: every folder. all_except: every folder but hidden_folders and the folders inside them, and never All Mail, Starred, or a label. only: exactly the folders in readable_folders, and never All Mail.",
+          "enum": ["all", "all_except", "only"]
+        },
+        "hidden_folders": {
+          "$ref": "#/$defs/folder_list"
+        },
+        "readable_folders": {
+          "$ref": "#/$defs/folder_list"
+        }
+      }
+    },
+    "folder_list": {
+      "description": "Folder names as Bridge lists them.",
+      "type": "array",
+      "maxItems": 200,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      }
+    },
     "remote": {
       "description": "Remote access (from 0.3.0). Missing means off. Needs schema_version 2.",
       "type": "object",

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from bridge_mail_mcp.context import CallContext
-from bridge_mail_mcp.settings import Settings
+from bridge_mail_mcp.settings import Read, Settings
 
 READ_ONLY_TOOLS: Final = frozenset(
     {"get_permissions", "list_folders", "list_recent", "search", "read_message", "read_thread"}
@@ -307,6 +307,76 @@ def check_move_destination(
         if target[: len(blocked)] == blocked:
             return Refusal("folder_blocked", FOLDER_BLOCKED)
     return None
+
+
+# Folders that show mail from every other folder, so hiding a folder means
+# hiding these too. Matched by IMAP attribute (lower case, as `imap.Folder`
+# keeps flags) and by name, for servers without the attributes.
+_ALL_MAIL_FLAG: Final = "\\all"
+_STARRED_FLAG: Final = "\\flagged"
+ALL_MAIL_NAMES: Final = frozenset({"all mail", "archive/all mail"})
+STARRED_NAMES: Final = frozenset({"starred"})
+# Bridge lists every label under this top-level folder.
+LABELS_ROOT: Final = "labels"
+
+
+def _is_all_mail(normalized: str, flags: frozenset[str]) -> bool:
+    return _ALL_MAIL_FLAG in flags or normalized in ALL_MAIL_NAMES
+
+
+def is_inbox(name: str) -> bool:
+    """INBOX in any case, as IMAP says. ASCII only, so a dotless i never counts."""
+    return name.isascii() and name.upper() == "INBOX"
+
+
+def can_read(read: Read | None, name: str, flags: Iterable[str]) -> bool:
+    """Whether the assistant may open or count this folder (decision 0029).
+
+    The one rule behind every folder the server opens, counts, lists, or moves
+    mail into or out of. `name` and `flags` come from the folder's own LIST
+    entry, never the text the assistant sent; `flags` are lower case, as
+    `imap.Folder` keeps them.
+
+    - No read section, or mode `all`: every folder.
+    - `all_except`: every folder but the hidden ones and the folders inside
+      them, compared as `normalize_folder_name` folds them, so different
+      spellings of a hidden name are hidden too. All Mail, Starred, and every
+      label are hidden as well, because they also show mail from the hidden
+      folders.
+    - `only`: exactly the folders listed, compared as text (INBOX in any
+      case, as IMAP says), so folders inside them, new folders, and renamed
+      ones stay private. All Mail is never readable.
+    """
+    if read is None or read.mode == "all":
+        return True
+    lowered = frozenset(flag.casefold() for flag in flags)
+    normalized = normalize_folder_name(name)
+    if _is_all_mail(normalized, lowered):
+        return False
+    if read.mode == "only":
+        return any(
+            name == chosen or (is_inbox(name) and is_inbox(chosen))
+            for chosen in read.readable_folders
+        )
+    return not _hidden_by_all_except(read, normalized, lowered)
+
+
+def _hidden_by_all_except(read: Read, normalized: str, flags: frozenset[str]) -> bool:
+    if _STARRED_FLAG in flags or normalized in STARRED_NAMES:
+        return True
+    parts = _segments(normalized)
+    if parts[0] == LABELS_ROOT:
+        return True
+    for hidden in read.hidden_folders:
+        hidden_parts = _segments(normalize_folder_name(hidden))
+        if parts[: len(hidden_parts)] == hidden_parts:
+            return True
+    return False
+
+
+def private_folders(read: Read | None) -> bool:
+    """Whether some folders are kept from the assistant."""
+    return read is not None and read.mode != "all"
 
 
 def is_always_blocked_name(folder: str) -> bool:

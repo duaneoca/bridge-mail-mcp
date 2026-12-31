@@ -208,6 +208,7 @@ def _show(loaded: LoadedSettings, path: Path, out: TextIO) -> None:
         print("Paused: every tool refuses.", file=out)
     else:
         print(f"Allowed tools: {', '.join(allowed)}", file=out)
+    print(f"Folders the assistant can read: {_readable_summary(loaded.settings)}", file=out)
     remote = loaded.settings.remote
     if remote is None or not remote.enabled:
         print("Remote access: off.", file=out)
@@ -218,6 +219,22 @@ def _show(loaded: LoadedSettings, path: Path, out: TextIO) -> None:
             file=out,
         )
     print(json.dumps(to_document(loaded.settings), indent=2), file=out)
+
+
+def _readable_summary(settings: Settings) -> str:
+    read = settings.read
+    if read is None or read.mode == "all":
+        return "all."
+    if read.mode == "all_except":
+        count = len(read.hidden_folders)
+        return (
+            f"all but {count} chosen {'folder' if count == 1 else 'folders'}, "
+            "and never All Mail, Starred, or a label."
+        )
+    if not read.readable_folders:
+        return "none."
+    count = len(read.readable_folders)
+    return f"only {count} chosen {'folder' if count == 1 else 'folders'}."
 
 
 def _set_tool(name: str, on: bool) -> Callable[[Settings], Settings]:
@@ -405,6 +422,13 @@ def _pause(path: Path, out: TextIO) -> None:
             print(
                 f"Kept the account section from it ({account.bridge_user}, "
                 f"port {account.imap_port}). Check it's right.",
+                file=out,
+            )
+        if paused.nothing_readable:
+            print(
+                "Which folders the assistant can read couldn't be told from it, so no "
+                "folder is readable now. Choose them on the Permissions tab in the "
+                "bridge-mail-mcp app.",
                 file=out,
             )
         print(

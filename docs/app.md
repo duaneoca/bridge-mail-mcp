@@ -78,7 +78,8 @@ If the settings file is missing, save your account on the [Setup](#setup) tab, w
 
 1. Saves a copy of the file in the data folder, named `settings.json.invalid-` and the time.
 2. Replaces the file with one that keeps your Bridge account and is paused, so every tool still refuses.
-3. Puts every other setting back to its default: the Read only profile, no tool switches, no blocked folders, subjects off, and remote access off.
+3. Keeps which folders the assistant can read, so [private folders](configuration.md#read) stay private. If the file is too damaged to tell, no folder is readable until you choose them again, and Repair says so.
+4. Puts every other setting back to its default: the Read only profile, no tool switches, no blocked folders, subjects off, and remote access off.
 
 Set your choices again, then turn **Pause** off. It does the same as `bridge-mail-mcp pause`. Builds made from source can't run Repair, so they show that command instead.
 

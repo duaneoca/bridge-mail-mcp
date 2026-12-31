@@ -31,6 +31,7 @@ _RULES = [
     ("control character", "control_character"),
     ("should be an https:// address", "url"),
     ("because the file has a remote section", "version"),
+    ("because the file has a read section", "version"),
     ("can't be true until", "incomplete"),
     ("should be ", "type"),
 ]
@@ -109,6 +110,16 @@ def test_valid_vector(name: str) -> None:
             "max_profile": remote.max_profile,
             "port": remote.port,
         } == want["remote"]
+    read = settings.read
+    if want["read"] is None:
+        assert read is None
+    else:
+        assert read is not None
+        assert {
+            "mode": read.mode,
+            "hidden_folders": list(read.hidden_folders),
+            "readable_folders": list(read.readable_folders),
+        } == want["read"]
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED["invalid"]))

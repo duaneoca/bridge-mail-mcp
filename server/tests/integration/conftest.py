@@ -52,7 +52,7 @@ def settings(account: Account) -> Settings:
 def call(settings: Settings, account: Account, pinned: bytes, seeded: seed.Seeded) -> Call:
     return Call(
         settings,
-        lambda: Mailbox.connect(account, pinned, Secret(seed.PASSWORD)),
+        lambda: Mailbox.connect(account, pinned, Secret(seed.PASSWORD), read=settings.read),
         lambda: settings,
         context=LOCAL_STDIO,
     )
@@ -60,5 +60,5 @@ def call(settings: Settings, account: Account, pinned: bytes, seeded: seed.Seede
 
 @pytest.fixture
 def mailbox(account: Account, pinned: bytes, seeded: seed.Seeded) -> Iterator[Mailbox]:
-    with Mailbox.connect(account, pinned, Secret(seed.PASSWORD)) as connected:
+    with Mailbox.connect(account, pinned, Secret(seed.PASSWORD), read=None) as connected:
         yield connected

@@ -32,7 +32,15 @@ from bridge_mail_mcp.context import LOCAL_STDIO
 from bridge_mail_mcp.http import app as web
 from bridge_mail_mcp.http import serve
 from bridge_mail_mcp.keychain import Secret
-from bridge_mail_mcp.settings import Account, Remote, RemoteProfile, Settings, SettingsStore, save
+from bridge_mail_mcp.settings import (
+    Account,
+    Read,
+    Remote,
+    RemoteProfile,
+    Settings,
+    SettingsStore,
+    save,
+)
 from tests.integration import helpers, seed
 from tests.unit.test_auth import AUDIENCE, ISSUER, SUBJECT, Provider, claims, token
 
@@ -146,6 +154,8 @@ async def running(
     bridge: tuple[Account, bytes],
     transport: str = "stdio",
     max_profile: RemoteProfile = "organize",
+    *,
+    read: Read | None = None,
 ) -> AsyncIterator[Run]:
     account, pinned = bridge
     home = tmp_path / "home"
@@ -153,7 +163,9 @@ async def running(
     paths.ensure_data_dir()
     save(
         paths.settings_path(),
-        Settings(profile="organize", account=account, remote=remote_settings(max_profile)),
+        Settings(
+            profile="organize", account=account, remote=remote_settings(max_profile), read=read
+        ),
     )
     tls.save_pin(paths.bridge_cert_path(), pinned)
     monkeypatch.setattr(keychain, "read_password", lambda _s, _a: Secret(seed.PASSWORD))

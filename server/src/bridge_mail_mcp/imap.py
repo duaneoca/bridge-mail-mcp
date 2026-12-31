@@ -9,6 +9,11 @@ Hard rules 1, 3, and 8:
   checked against the pin before LOGIN sends the password.
 - Reading opens folders with EXAMINE (read-only) and fetches bodies with
   BODY.PEEK, so reading never changes the mailbox.
+- Every folder opened, counted, listed, or written to passes one check,
+  `policy.can_read`, against that folder's own entry in Bridge's LIST, so the
+  folders the user keeps private are never opened (decision 0029). A private
+  folder and one that doesn't exist get the same answer. Saving a draft needs
+  no read access, so `drafts_folder` alone sees every folder.
 - Only three methods change anything, each with one IMAP command:
   `store_flags` (UID STORE of seen or flagged only), `move` (UID MOVE, never
   copy and delete), and `append_draft` (APPEND to the drafts folder). Which
@@ -39,7 +44,7 @@ from imapclient.util import to_unicode
 
 from bridge_mail_mcp import fixes, policy, tls
 from bridge_mail_mcp.keychain import Secret
-from bridge_mail_mcp.settings import Account
+from bridge_mail_mcp.settings import Account, Read
 
 READ_TIMEOUT: Final = 60.0
 # The longest one tool call may use its connection to Bridge. READ_TIMEOUT
@@ -287,15 +292,30 @@ class Mailbox:
     """A logged-in, read-only session with Bridge. Use as a context manager."""
 
     def __init__(
-        self, client: imapclient.IMAPClient, deadline: _CallDeadline | None = None
+        self,
+        client: imapclient.IMAPClient,
+        deadline: _CallDeadline | None = None,
+        *,
+        read: Read | None,
     ) -> None:
         self._client = client
         self._exists = 0
         self._deadline = deadline
+        # Which folders may be opened. Required, so no caller forgets it.
+        self._read = read
+        # Bridge's LIST, read once per call and again after `follow`.
+        self._listed: list[Folder] | None = None
+        # The LIST entry of the folder now open.
+        self._open_folder: Folder | None = None
 
     @classmethod
-    def connect(cls, account: Account, pinned: bytes, password: Secret) -> Self:
-        """Connect, check the pin, then log in. Raises TlsError or ImapError."""
+    def connect(
+        cls, account: Account, pinned: bytes, password: Secret, *, read: Read | None
+    ) -> Self:
+        """Connect, check the pin, then log in. Raises TlsError or ImapError.
+
+        `read` is the settings' read section: which folders may be opened.
+        """
         sock = tls.open_verified(
             account.imap_host, account.imap_port, account.imap_security, pinned
         )
@@ -315,7 +335,7 @@ class Mailbox:
                 deadline.cancel()
             sock.close()
             raise
-        mailbox = cls(client, deadline)
+        mailbox = cls(client, deadline, read=read)
         try:
             mailbox._login(account.bridge_user, password)
         except BaseException:
@@ -383,7 +403,55 @@ class Mailbox:
 
     # Folders
 
+    def follow(self, read: Read | None) -> None:
+        """Use settings read again just before a change: later opens and writes follow them."""
+        self._read = read
+        self._listed = None
+
     def folders(self) -> list[Folder]:
+        """The folders the assistant may read, as Bridge lists them."""
+        return [folder for folder in self._all_folders() if self._can_read(folder)]
+
+    def drafts_folder(self) -> Folder | None:
+        """The folder drafts are saved in, readable or not: saving reads nothing."""
+        folders = [folder for folder in self._all_folders() if folder.selectable]
+        by_role = next((folder for folder in folders if folder.special_use == "\\Drafts"), None)
+        by_name = next((folder for folder in folders if _is_drafts_name(folder.name)), None)
+        return by_role or by_name
+
+    def _can_read(self, folder: Folder) -> bool:
+        return policy.can_read(self._read, folder.name, folder.flags)
+
+    def _readable(self, name: str) -> Folder:
+        """The LIST entry for `name`, if the assistant may read it.
+
+        INBOX matches in any case, as IMAP says it should. A private folder
+        raises the same error as one that doesn't exist, so its name isn't
+        confirmed.
+        """
+        folders = self._all_folders()
+        entry = next((folder for folder in folders if folder.name == name), None)
+        if entry is None and policy.is_inbox(name):
+            entry = next((folder for folder in folders if policy.is_inbox(folder.name)), None)
+        if entry is None or not self._can_read(entry):
+            raise FolderNotFoundError(FOLDER_NOT_FOUND)
+        return entry
+
+    def ensure_readable(self, folder: str) -> None:
+        """Refuse, as for a missing folder, if the assistant may not read `folder`."""
+        self._readable(folder)
+
+    def _still_readable(self, folder: Folder | None) -> None:
+        """Before a write: the folder must still be readable under the newest settings."""
+        if folder is None or self._readable(folder.name) != folder:
+            raise FolderNotFoundError(FOLDER_NOT_FOUND)
+
+    def _all_folders(self) -> list[Folder]:
+        if self._listed is None:
+            self._listed = self._list()
+        return self._listed
+
+    def _list(self) -> list[Folder]:
         with self._errors():
             listed = self._client.list_folders()
         result = []
@@ -401,8 +469,9 @@ class Mailbox:
         return result
 
     def counts(self, folder: str) -> FolderCounts:
+        entry = self._readable(folder)
         with self._errors():
-            status = self._client.folder_status(folder, [b"MESSAGES", b"UNSEEN"])
+            status = self._client.folder_status(entry.name, [b"MESSAGES", b"UNSEEN"])
         return FolderCounts(
             messages=_int_or_none(status.get(b"MESSAGES")),
             unseen=_int_or_none(status.get(b"UNSEEN")),
@@ -413,10 +482,12 @@ class Mailbox:
         return self._open(folder, readonly=True)
 
     def _open(self, folder: str, *, readonly: bool) -> int:
+        entry = self._readable(folder)
+        self._open_folder = None
         missing = False
         with self._errors():
             try:
-                status = self._client.select_folder(folder, readonly=readonly)
+                status = self._client.select_folder(entry.name, readonly=readonly)
             except imaplib.IMAP4.abort:
                 raise  # a dropped connection, not a missing folder
             except imap_errors.IMAPClientError:
@@ -427,6 +498,7 @@ class Mailbox:
         if validity is None:
             raise ImapError("Bridge didn't say which version of the folder this is")
         self._exists = _int_or_none(status.get(b"EXISTS")) or 0
+        self._open_folder = entry
         return validity
 
     def examine_at(self, folder: str, uidvalidity: int) -> None:
@@ -549,6 +621,7 @@ class Mailbox:
         to_add, to_remove = _allowed_flags(add), _allowed_flags(remove)
         if not uids:
             return
+        self._still_readable(self._open_folder)
         with self._errors():
             if to_add:
                 self._client.add_flags(list(uids), to_add, silent=True)
@@ -563,6 +636,8 @@ class Mailbox:
         """
         if not uids:
             return
+        self._still_readable(self._open_folder)
+        self._still_readable(destination)
         with self._errors():
             self._client.move(list(uids), destination.name)
 

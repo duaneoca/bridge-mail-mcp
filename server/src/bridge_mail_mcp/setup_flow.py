@@ -23,6 +23,7 @@ from bridge_mail_mcp import fixes, imap, keychain, paths, tls
 from bridge_mail_mcp.settings import (
     DEFAULT_KEYCHAIN_SERVICE,
     DEFAULT_SETTINGS,
+    NOTHING_READABLE,
     Account,
     ImapSecurity,
     LoadedSettings,
@@ -398,7 +399,8 @@ def _check_login(account: Account, pinned: bytes) -> CheckResult:
     name = "Bridge accepts the login"
     try:
         password = keychain.read_password(account.keychain_service, account.bridge_user)
-        imap.Mailbox.connect(account, pinned, password).close()
+        # Only logs in and out, so no folder needs to be readable.
+        imap.Mailbox.connect(account, pinned, password, read=NOTHING_READABLE).close()
     except (keychain.KeychainError, tls.TlsError, imap.ImapError) as exc:
         return CheckResult("login", name, False, str(exc))
     return CheckResult("login", name, True)

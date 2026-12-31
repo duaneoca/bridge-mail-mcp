@@ -37,7 +37,7 @@ You can also edit the file in a plain text editor. If you use TextEdit, turn off
 
 bridge-mail-mcp **fails closed**. If the settings file is missing, can't be read, or has any mistake in it, **every tool refuses**, so the assistant gets no mail at all, and the server logs the reason. Nothing in a broken file is trusted, not even settings that look correct. The assistant is told the settings have a problem, and `uv run bridge-mail-mcp settings show` lists what's wrong, with the line number or setting name for each problem. See [troubleshooting](troubleshooting.md#bridge-mail-mcps-settings-file-has-a-problem-so-every-tool-refuses-until-its-fixed) for how to read it.
 
-The settings commands and the menu bar app won't edit a broken file, so they can't make it worse. The exception is `pause`: it saves a copy of the broken file (named `settings.json.invalid-` plus the date and time) and then replaces it with a new, paused, read-only file. It keeps your `account` section if that section on its own is correct, so you don't have to run setup again. It resets everything else to the defaults (read-only profile, no tool switches, no blocked folders, subjects off, remote access off and its settings removed) and tells you so. Copy any settings you want back from the saved copy, or set them again with the `settings` commands, then run `resume`. `pause` works with a broken file as long as the settings folder can be written to. If it can't save the copy, it changes nothing and tells you why.
+The settings commands and the menu bar app won't edit a broken file, so they can't make it worse. The exception is `pause`: it saves a copy of the broken file (named `settings.json.invalid-` plus the date and time) and then replaces it with a new, paused, read-only file. It keeps your `account` section if that section on its own is correct, so you don't have to run setup again. It keeps your [`read`](#read) section the same way, so private folders stay private. If the `read` section is broken, or `pause` can't tell whether the file had one (for example, the section's name is misspelled, or `schema_version` isn't `1` or `2`), no folder is readable until you choose them again, and `pause` says so. It resets everything else to the defaults (read-only profile, no tool switches, no blocked folders, subjects off, remote access off and its settings removed) and tells you so. Copy any settings you want back from the saved copy, or set them again with the `settings` commands, then run `resume`. `pause` works with a broken file as long as the settings folder can be written to. If it can't save the copy, it changes nothing and tells you why.
 
 The file must be strict JSON: no duplicate settings, no `\u` escapes for half of a character pair (`\ud800` to `\udfff` on their own; a correct pair such as `\ud83d\udceb` is fine), `true` and `false` rather than `1` and `0`, whole numbers without quotes or a decimal point (`1143`, not `"1143"` or `1143.0`), and no settings that aren't listed on this page.
 
@@ -76,7 +76,7 @@ In the [menu bar app](app.md), choose **Pause** or **Resume** from the menu.
 | Setting | Default | What it does |
 |---|---|---|
 | `_about` | a note pointing to this page | A note for people reading the file. bridge-mail-mcp ignores it, so you can change it, as long as it stays text of up to 1,000 characters. JSON doesn't allow comments, so this is where the file explains itself. The `settings` commands and `pause` rewrite it each time they save. |
-| `schema_version` | `1` | Version of the settings format: `1`, or `2` when the file has a `remote` section. A `remote` section in a version `1` file is a mistake. The `settings` commands set it for you. |
+| `schema_version` | `1` | Version of the settings format: `1`; `2` when the file has a `remote` section; `3` when it has a `read` section, with or without `remote`. A section in a file whose version is too low is a mistake. Versions before 0.4.0 refuse a version `3` file, so an older server never ignores your private folders. The app and the `settings` commands set it for you. |
 | `kill_switch` | `false` | `true` pauses every tool. |
 | `profile` | `"read_only"` | `read_only`, `organize`, or `custom`. See [profiles](#profiles). |
 
@@ -111,7 +111,7 @@ The Bridge password is never in this file. It is in your Mac's Keychain. To chan
 |---|---|---|
 | `move.blocked_folders` | `[]` | Extra folders the assistant may not move mail into, matched by name, ignoring case. Folders inside a blocked folder are blocked too. Up to 200 folders, each up to 512 characters. The menu bar app calls this list **Don't move mail into these folders**. |
 
-This setting only stops moves. The assistant can still read mail in a blocked folder.
+This setting only stops moves. The assistant can still read mail in a blocked folder. To keep mail from the assistant, use [`read`](#read).
 
 Trash and Spam are always blocked, whether or not they're listed. You can't unblock them. So are folders named Junk, Bin, Deleted, Deleted Items, Deleted Messages, Junk Email, or Junk E-mail, including any folder with one of those names anywhere in its path, such as `Folders/Trash` or `Trash/Old`. Case doesn't matter.
 
@@ -126,6 +126,46 @@ Trash and Spam are always blocked, whether or not they're listed. You can't unbl
 | Setting | Default | What it does |
 |---|---|---|
 | `attachments.download_dir` | `"~/Downloads/BridgeMailMCP"` | Not used yet. Reserved for the attachment download tool. |
+
+### `read`
+
+From release 0.4.0 ([decision 0029](internal/decisions/0029-private-folders.md)). Which folders the assistant can read. Without this section, it can read every folder. Local and remote callers get the same folders. The menu bar app's **Permissions** tab sets it from release 0.4.0. `settings show` says which folders are readable, by count, without naming them.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `read.mode` | none, required | `all`: every folder. `all_except`: every folder but the ones in `hidden_folders`. `only`: just the folders in `readable_folders`. |
+| `read.hidden_folders` | `[]` | The folders `all_except` keeps private, as Bridge names them, such as `Folders/Personal`. Matched ignoring case, like `move.blocked_folders`. Up to 200 folders, each up to 512 characters. |
+| `read.readable_folders` | `[]` | The folders `only` lets the assistant read, as Bridge names them. Matched exactly, except that `INBOX` matches in any case. Same limits. |
+
+Each mode uses its own list, so switching between them never turns a list of private folders into a list of allowed ones. A list the mode doesn't use is kept for later.
+
+**All except the ones chosen** (`all_except`) is easier when only a few folders are private:
+
+- Folders inside a hidden folder are hidden too, so hiding `Folders/Personal` hides `Folders/Personal/Taxes`.
+- New folders are readable.
+- All Mail, Starred, and every label are always hidden in this mode, because they also show mail from the hidden folders. So the assistant can't add labels either.
+- A renamed folder becomes readable under its new name.
+
+**Only the ones chosen** (`only`) is safer, because anything you didn't choose stays private:
+
+- Names must match exactly, so folders inside a chosen one, new folders, and renamed ones stay private.
+- All Mail is never readable in this mode, even if listed, because it holds every message.
+- Starred and labels show messages from other folders, including private ones. Choose them only if that's what you want.
+- An empty list means no folder is readable.
+
+In both restricted modes:
+
+- A private folder gets the same answer as one that doesn't exist: "Folder not found". The assistant isn't told its name.
+- `list_folders` leaves private folders out, and `get_permissions` says only that some folders are private.
+- A conversation read with `read_thread` leaves out messages in private folders, and says it may be incomplete.
+- Moving mail into or out of a private folder is refused, and so are replies and forwards of private mail.
+- The assistant can still save a new draft when Drafts is private, because saving reads nothing.
+
+Sent, Drafts, and Trash can hold mail from any of your addresses. If you use `only` to keep the assistant to one address's folders, think about whether to include them.
+
+If the settings file is deleted, a new one has no `read` section, so every folder is readable again. Set it again after creating a new file.
+
+This setting limits what this server does. An AI that can also use other tools on your Mac, such as a shell, isn't limited by it. See the [threat model](threat-model.md).
 
 ### `remote`
 

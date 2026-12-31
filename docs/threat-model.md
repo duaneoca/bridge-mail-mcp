@@ -14,7 +14,7 @@ The assistant can only use the tools bridge-mail-mcp offers, and only the ones y
 
 At worst, under the `organize` profile, the assistant can:
 
-- Read any message in any folder
+- Read any message in any folder you haven't made private (see [`read`](configuration.md#read))
 - Write drafts, including misleading ones, which sit in Drafts until you send or delete them
 - Move messages to the wrong folder
 - Mark messages read, unread, flagged, or unflagged
@@ -26,6 +26,7 @@ Every change is visible in Proton Mail and can be undone. Reading can't be undon
 - **Send mail.** There is no send tool.
 - **Delete mail.** There is no delete tool. The server never marks a message deleted and never erases deleted messages.
 - **Move mail to Trash or Spam.** The server refuses these moves. It recognizes those folders both by the role Bridge gives them and by name, and you can't unblock them.
+- **Read private folders.** From 0.4.0 you can keep folders from the assistant. Every folder the server opens, counts, lists, or moves mail into or out of is checked against your choice first, and a private folder gets the same answer as one that doesn't exist. Folders that also show mail from elsewhere, such as All Mail, are hidden with them.
 - **Change its own permissions.** Your settings live in a file. No tool can edit it.
 - **Keep working when you pause it.** With `bridge-mail-mcp pause` or **Pause** in the menu bar app, every tool refuses on the next call.
 

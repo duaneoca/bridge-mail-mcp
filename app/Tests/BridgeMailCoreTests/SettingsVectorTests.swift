@@ -19,6 +19,13 @@ enum Vectors {
         var include_subjects: Bool
         var has_account: Bool
         var remote: Remote?
+        var read: Read?
+    }
+
+    struct Read: Decodable, Sendable, Equatable {
+        var mode: String
+        var hidden_folders: [String]
+        var readable_folders: [String]
     }
 
     struct Remote: Decodable, Sendable, Equatable {
@@ -108,6 +115,16 @@ struct SettingsVectorTests {
             #expect(remote.maxProfile.rawValue == wanted.max_profile)
             #expect(remote.port == wanted.port)
         }
+        #expect((settings.read == nil) == (want.read == nil))
+        if let read = settings.read, let wanted = want.read {
+            #expect(read.mode.rawValue == wanted.mode)
+            // Compared as code points, as above.
+            #expect(
+                read.hiddenFolders.map(JSONText.init) == wanted.hidden_folders.map(JSONText.init))
+            #expect(
+                read.readableFolders.map(JSONText.init)
+                    == wanted.readable_folders.map(JSONText.init))
+        }
     }
 
     @Test(arguments: Vectors.names("invalid"))
@@ -187,10 +204,20 @@ struct CrossCheckOutput {
         section.port = 65535
         remote.remote = section
 
+        var nothingReadable = Settings()
+        nothingReadable.read = ReadSettings(mode: .only)
+
+        var allExcept = remote
+        var section3 = ReadSettings(mode: .allExcept)
+        section3.hiddenFolders = ["Folders/Personal", "Folders/Re\u{E7}us", "</script>"]
+        section3.readableFolders = ["INBOX", "Labels/\u{1F4E6}"]
+        allExcept.read = section3
+
         return [
             ("default", Settings()), ("paused-organize", paused), ("custom-all", custom),
             ("account", account), ("unusual-text", unusual), ("remote-empty", emptyRemote),
-            ("remote-full", remote),
+            ("remote-full", remote), ("read-nothing", nothingReadable),
+            ("read-and-remote", allExcept),
         ]
     }
 
@@ -214,8 +241,15 @@ struct CrossCheckOutput {
                 "max_profile": value.maxProfile.rawValue, "port": value.port,
             ]
         }
+        var read: Any = NSNull()
+        if let value = settings.read {
+            read = [
+                "mode": value.mode.rawValue, "hidden_folders": value.hiddenFolders,
+                "readable_folders": value.readableFolders,
+            ]
+        }
         return [
-            "remote": remote,
+            "remote": remote, "read": read,
             "kill_switch": settings.killSwitch, "profile": settings.profile.rawValue,
             "enabled_tools": settings.enabledTools.map(\.rawValue).sorted(),
             "account": account, "blocked_folders": settings.blockedFolders,

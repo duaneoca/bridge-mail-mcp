@@ -87,7 +87,7 @@ def test_setup_never_reads_the_password() -> None:
         assert "read_password" not in inspect.getsource(step)
     assert "reveal" not in sources()["setup_flow.py"]
     login = inspect.getsource(setup_flow._check_login)
-    assert "imap.Mailbox.connect(account, pinned, password)" in login
+    assert "imap.Mailbox.connect(account, pinned, password, read=NOTHING_READABLE)" in login
     assert "say(" not in login
     assert sources()["setup_flow.py"].count("read_password") == 1
 

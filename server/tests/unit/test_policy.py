@@ -10,15 +10,17 @@ from bridge_mail_mcp.policy import (
     SHIPPED_TOOLS,
     Refusal,
     allowed_tools,
+    can_read,
     check_call,
     check_flag_change,
     check_move_destination,
     clamp_limit,
     is_always_blocked_name,
     normalize_flags,
+    private_folders,
     required_permissions,
 )
-from bridge_mail_mcp.settings import DEFAULT_SETTINGS, Settings
+from bridge_mail_mcp.settings import DEFAULT_SETTINGS, Read, Settings
 
 READ_ONLY = DEFAULT_SETTINGS
 ORGANIZE = replace(DEFAULT_SETTINGS, profile="organize")
@@ -317,3 +319,92 @@ def test_every_refusal_code_is_a_fixed_word() -> None:
         assert isinstance(code, ast.Constant), ast.unparse(call)
         assert isinstance(code.value, str), ast.unparse(call)
         assert re.fullmatch(r"[a-z][a-z_]{0,39}", code.value), code.value
+
+
+# Private folders (decision 0029)
+
+_EXCEPT = Read(mode="all_except", hidden_folders=("Folders/Personal", "Archive"))
+_ONLY = Read(mode="only", readable_folders=("INBOX", "Folders/Work", "Labels/Receipts", "Starred"))
+
+
+@pytest.mark.parametrize(
+    ("name", "flags"),
+    [
+        ("INBOX", ()),
+        ("Folders/Personal", ()),
+        ("All Mail", ("\\all",)),
+        ("Labels/Receipts", ()),
+        ("Starred", ("\\flagged",)),
+    ],
+)
+def test_without_a_read_section_every_folder_is_readable(name: str, flags: tuple[str, ...]) -> None:
+    assert can_read(None, name, flags)
+    assert can_read(Read(mode="all", hidden_folders=("Folders/Personal",)), name, flags)
+
+
+@pytest.mark.parametrize(
+    ("name", "flags", "readable"),
+    [
+        ("INBOX", (), True),
+        ("Folders/Work", (), True),
+        ("Folders/Personal", (), False),
+        ("Folders/Personal/Taxes", (), False),
+        ("folders/personal", (), False),
+        (" FOLDERS/PERSONAL/ ", (), False),
+        ("Folders.Personal", (), False),
+        ("Folders/Personalities", (), True),
+        ("Archive", ("\\archive",), False),
+        ("All Mail", (), False),
+        ("Everything", ("\\All",), False),
+        ("Starred", (), False),
+        ("Favourites", ("\\Flagged",), False),
+        ("Labels", ("\\noselect",), False),
+        ("Labels/Receipts", (), False),
+        ("labels/anything", (), False),
+        ("Sent", ("\\sent",), True),
+        ("Drafts", ("\\drafts",), True),
+    ],
+)
+def test_all_except(name: str, flags: tuple[str, ...], readable: bool) -> None:
+    assert can_read(_EXCEPT, name, flags) is readable
+
+
+@pytest.mark.parametrize(
+    ("name", "flags", "readable"),
+    [
+        ("INBOX", (), True),
+        ("Inbox", (), True),
+        ("Folders/Work", (), True),
+        ("Folders/Work/Old", (), False),
+        ("folders/work", (), False),
+        ("Folders/Work/", (), False),
+        ("Folders/Private", (), False),
+        ("Labels/Receipts", (), True),
+        ("Starred", ("\\flagged",), True),
+        ("All Mail", ("\\all",), False),
+        ("Sent", ("\\sent",), False),
+        ("Drafts", ("\\drafts",), False),
+    ],
+)
+def test_only(name: str, flags: tuple[str, ...], readable: bool) -> None:
+    assert can_read(_ONLY, name, flags) is readable
+
+
+def test_all_mail_is_never_readable_when_folders_are_private() -> None:
+    chosen = Read(mode="only", readable_folders=("All Mail", "Archive/All Mail"))
+    assert not can_read(chosen, "All Mail", ())
+    assert not can_read(chosen, "Archive/All Mail", ())
+
+
+def test_nothing_readable() -> None:
+    nothing = Read(mode="only")
+    assert not can_read(nothing, "INBOX", ())
+    assert private_folders(nothing)
+    assert not private_folders(None)
+    assert not private_folders(Read(mode="all", readable_folders=("INBOX",)))
+
+
+def test_inbox_matches_in_ascii_case_only() -> None:
+    only = Read(mode="only", readable_folders=("INBOX",))
+    assert can_read(only, "inbox", ())
+    assert not can_read(only, "\u0131nbox", ())  # dotless i upper-cases to I

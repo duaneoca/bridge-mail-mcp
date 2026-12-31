@@ -527,7 +527,7 @@ def test_repair_of_a_valid_file_only_pauses(monkeypatch: pytest.MonkeyPatch) -> 
     save(paths.settings_path(), replace(load(paths.settings_path()).settings, profile="organize"))
     status, answer, _ = run(monkeypatch, "repair")
     assert status == cli.EXIT_OK
-    assert answer == {"ok": True, "backup": None, "kept_account": False}
+    assert answer == {"ok": True, "backup": None, "kept_account": False, "nothing_readable": False}
     loaded = load(paths.settings_path())
     assert loaded.settings.kill_switch is True
     assert loaded.settings.profile == "organize"

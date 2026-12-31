@@ -9,6 +9,7 @@ import socket
 import ssl
 import threading
 import time
+from collections.abc import Callable
 
 import pytest
 from imapclient import exceptions as imap_errors
@@ -17,7 +18,7 @@ from imapclient.imapclient import literal
 from bridge_mail_mcp import imap, tls
 from bridge_mail_mcp.imap import Mailbox
 from bridge_mail_mcp.keychain import Secret
-from bridge_mail_mcp.settings import Account
+from bridge_mail_mcp.settings import Account, Read
 from tests.fakebridge import BridgeCertificate, FakeBridge
 
 PASSWORD = "fake-bridge-pw"  # gitleaks:allow - synthetic test value
@@ -32,7 +33,9 @@ def test_logs_in_over_the_pinned_connection(
     bridge_cert: BridgeCertificate, mode: str, security: str
 ) -> None:
     with FakeBridge(bridge_cert, mode, imap=True) as bridge:  # type: ignore[arg-type]
-        with Mailbox.connect(account(bridge.port, security), bridge_cert.der, Secret(PASSWORD)):
+        with Mailbox.connect(
+            account(bridge.port, security), bridge_cert.der, Secret(PASSWORD), read=None
+        ):
             pass
         commands = [line.split()[1] for line in bridge.after_tls]
     assert b"LOGIN" in commands
@@ -49,7 +52,7 @@ def test_login_is_never_sent_when_the_pin_doesnt_match(
         FakeBridge(bridge_cert, mode, imap=True) as bridge,  # type: ignore[arg-type]
         pytest.raises(tls.PinMismatchError),
     ):
-        Mailbox.connect(account(bridge.port, security), other_cert.der, Secret(PASSWORD))
+        Mailbox.connect(account(bridge.port, security), other_cert.der, Secret(PASSWORD), read=None)
     assert bridge.after_tls == []
     assert all(PASSWORD.encode() not in line for line in bridge.received)
 
@@ -61,8 +64,11 @@ def test_a_bridge_that_never_finishes_answering_is_stopped(
     # call's own time limit ends it.
     monkeypatch.setattr(imap, "CALL_TIMEOUT", 0.5)
     started = time.monotonic()
-    with FakeBridge(bridge_cert, "ssl", imap=True, stall_on=b"EXAMINE") as bridge:
-        mailbox = Mailbox.connect(account(bridge.port, "ssl"), bridge_cert.der, Secret(PASSWORD))
+    # Opening a folder starts with LIST, to check the folder may be read.
+    with FakeBridge(bridge_cert, "ssl", imap=True, stall_on=b"LIST") as bridge:
+        mailbox = Mailbox.connect(
+            account(bridge.port, "ssl"), bridge_cert.der, Secret(PASSWORD), read=None
+        )
         with mailbox, pytest.raises(imap.ConnectionLostError) as raised:
             mailbox.examine("INBOX")
     assert str(raised.value) == imap.CALL_TOO_LONG
@@ -77,7 +83,7 @@ def test_the_time_limit_covers_logging_in(
         FakeBridge(bridge_cert, "ssl", imap=True, stall_on=b"LOGIN") as bridge,
         pytest.raises(imap.ConnectionLostError, match="within 2 minutes") as raised,
     ):
-        Mailbox.connect(account(bridge.port, "ssl"), bridge_cert.der, Secret(PASSWORD))
+        Mailbox.connect(account(bridge.port, "ssl"), bridge_cert.der, Secret(PASSWORD), read=None)
     assert PASSWORD not in str(raised.value)
 
 
@@ -87,7 +93,9 @@ def test_the_time_limit_ends_with_the_call(
     # A call that finishes in time is unaffected, and closing it stops the timer.
     monkeypatch.setattr(imap, "CALL_TIMEOUT", 0.3)
     with FakeBridge(bridge_cert, "ssl", imap=True) as bridge:
-        mailbox = Mailbox.connect(account(bridge.port, "ssl"), bridge_cert.der, Secret(PASSWORD))
+        mailbox = Mailbox.connect(
+            account(bridge.port, "ssl"), bridge_cert.der, Secret(PASSWORD), read=None
+        )
         mailbox.close()
         time.sleep(0.5)
         assert not mailbox._expired()
@@ -121,7 +129,7 @@ def test_a_timer_that_cant_start_leaves_no_socket_open(
         FakeBridge(bridge_cert, "ssl", imap=True) as bridge,
         pytest.raises(imap.ConnectionLostError, match="Lost the connection"),
     ):
-        Mailbox.connect(account(bridge.port, "ssl"), bridge_cert.der, Secret(PASSWORD))
+        Mailbox.connect(account(bridge.port, "ssl"), bridge_cert.der, Secret(PASSWORD), read=None)
     assert closed == [True]
 
 
@@ -148,7 +156,7 @@ def test_a_login_cut_off_is_never_called_a_rejected_password(
     request.addfinalizer(theirs.close)
     deadline = imap._CallDeadline(ours, 60)
     deadline.expired.set()
-    mailbox = Mailbox(Client(), deadline)
+    mailbox = Mailbox(Client(), deadline, read=None)
     with pytest.raises(imap.ConnectionLostError, match="within 2 minutes"):
         mailbox._login("user@example.test", Secret(PASSWORD))
     deadline.cancel()
@@ -169,7 +177,7 @@ def test_close_stops_the_timer_even_if_logout_is_interrupted(
     request.addfinalizer(theirs.close)
     deadline = imap._CallDeadline(ours, 60)
     with pytest.raises(KeyboardInterrupt):
-        Mailbox(Client(), deadline).close()
+        Mailbox(Client(), deadline, read=None).close()
     deadline._expire()
     assert not deadline.expired.is_set()
 
@@ -219,7 +227,7 @@ def test_rejected_login_keeps_no_server_reply(bridge_cert: BridgeCertificate) ->
         FakeBridge(bridge_cert, "ssl", imap=True, accept_login=False) as bridge,
         pytest.raises(imap.LoginRejectedError, match="Bridge rejected") as raised,
     ):
-        Mailbox.connect(account(bridge.port, "ssl"), bridge_cert.der, Secret(PASSWORD))
+        Mailbox.connect(account(bridge.port, "ssl"), bridge_cert.der, Secret(PASSWORD), read=None)
     assert raised.value.__context__ is None
     assert PASSWORD not in str(raised.value)
 
@@ -280,7 +288,7 @@ def test_connection_failure_after_tls_closes_the_socket(
 
     monkeypatch.setattr(imap, "_PinnedIMAP4", broken)
     with pytest.raises(imap.ImapError, match="Lost the connection"):
-        Mailbox.connect(account(1143, "ssl"), b"pin", Secret(PASSWORD))
+        Mailbox.connect(account(1143, "ssl"), b"pin", Secret(PASSWORD), read=None)
     assert closed == [True]
 
 
@@ -317,7 +325,7 @@ def test_criteria() -> None:
 
 def test_header_search_is_one_or_chain(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[list[object]] = []
-    mailbox = Mailbox(client=None)
+    mailbox = Mailbox(client=None, read=None)
 
     def record(criteria: list[object]) -> list[int]:
         sent.append(criteria)
@@ -361,7 +369,7 @@ def test_small_helpers() -> None:
 
 
 def test_too_many_summaries_at_once() -> None:
-    mailbox = Mailbox(client=None)
+    mailbox = Mailbox(client=None, read=None)
     assert mailbox.summaries([]) == {}
     with pytest.raises(ValueError, match="too many"):
         mailbox.summaries(list(range(imap.MAX_HEADER_FETCH + 1)))
@@ -415,7 +423,7 @@ def wrapped_login_error(cause: BaseException) -> imap_errors.LoginError:
 def test_login_failures_are_told_apart(
     error: BaseException, kind: type[imap.ImapError], message: str
 ) -> None:
-    mailbox = Mailbox(client=LoginClient(error))
+    mailbox = Mailbox(client=LoginClient(error), read=None)
     with pytest.raises(kind, match=message) as raised:
         mailbox._login("user@example.test", Secret(PASSWORD))
     assert raised.value.__context__ is None
@@ -423,11 +431,19 @@ def test_login_failures_are_told_apart(
     assert PASSWORD not in str(raised.value)
 
 
+def listed(*names: str) -> list[tuple[tuple[bytes, ...], bytes, str]]:
+    """Folders as imapclient's list_folders returns them."""
+    return [((b"\\HasNoChildren",), b"/", name) for name in names]
+
+
 class SelectClient:
     def __init__(self, error: BaseException | None = None, exists: int = 0) -> None:
         self.error = error
         self.exists = exists
         self.searched: list[list[object]] = []
+
+    def list_folders(self) -> list[tuple[tuple[bytes, ...], bytes, str]]:
+        return listed("INBOX", "All Mail", "Nope")
 
     def select_folder(self, _folder: str, readonly: bool) -> dict[bytes, int]:
         assert readonly
@@ -441,22 +457,22 @@ class SelectClient:
 
 
 def test_a_dropped_connection_is_not_a_missing_folder() -> None:
-    mailbox = Mailbox(client=SelectClient(imaplib.IMAP4.abort("EOF")))
+    mailbox = Mailbox(client=SelectClient(imaplib.IMAP4.abort("EOF")), read=None)
     with pytest.raises(imap.ConnectionLostError):
         mailbox.examine("INBOX")
-    missing = Mailbox(client=SelectClient(imaplib.IMAP4.error("NO no such folder")))
+    missing = Mailbox(client=SelectClient(imaplib.IMAP4.error("NO no such folder")), read=None)
     with pytest.raises(imap.FolderNotFoundError):
         missing.examine("Nope")
 
 
 def test_newest_uids_search_by_position() -> None:
     client = SelectClient(exists=150_000)
-    mailbox = Mailbox(client=client)
+    mailbox = Mailbox(client=client, read=None)
     mailbox.examine("All Mail")
     assert mailbox.newest_uids(20) == [11, 12]
     assert client.searched == [["149981:150000"]]
     assert mailbox.newest_uids(0) == []
-    empty = Mailbox(client=SelectClient(exists=0))
+    empty = Mailbox(client=SelectClient(exists=0), read=None)
     empty.examine("INBOX")
     assert empty.newest_uids(20) == []
 
@@ -503,7 +519,9 @@ def test_pinned_client_turns_off_imaplib_tracing(
 ) -> None:
     with (
         FakeBridge(bridge_cert, "ssl", imap=True) as bridge,
-        Mailbox.connect(account(bridge.port, "ssl"), bridge_cert.der, Secret(PASSWORD)) as box,
+        Mailbox.connect(
+            account(bridge.port, "ssl"), bridge_cert.der, Secret(PASSWORD), read=None
+        ) as box,
     ):
         client = box._client
         assert client._imap.debug == 0
@@ -520,8 +538,16 @@ def test_username_is_sent_quoted() -> None:
 
 
 class WriteClient:
+    """Records every command after a folder is opened."""
+
     def __init__(self) -> None:
         self.calls: list[tuple[str, tuple[object, ...]]] = []
+
+    def list_folders(self) -> list[tuple[tuple[bytes, ...], bytes, str]]:
+        return listed("INBOX", "Archive", "Folders/Café", "Folders/Private")
+
+    def select_folder(self, _folder: str, readonly: bool) -> dict[bytes, int]:
+        return {b"UIDVALIDITY": 7, b"EXISTS": 1}
 
     def __getattr__(self, name: str) -> object:
         def record(*args: object, **kwargs: object) -> None:
@@ -533,7 +559,7 @@ class WriteClient:
 @pytest.mark.parametrize("bad", ["\\Deleted", "\\Draft", "$Junk", "\\seen"])
 def test_store_refuses_any_other_flag_before_sending(bad: str) -> None:
     client = WriteClient()
-    mailbox = Mailbox(client=client)
+    mailbox = Mailbox(client=client, read=None)
     with pytest.raises(ValueError, match="only seen and flagged"):
         mailbox.store_flags([1], [bad], [])
     with pytest.raises(ValueError, match="only seen and flagged"):
@@ -541,9 +567,15 @@ def test_store_refuses_any_other_flag_before_sending(bad: str) -> None:
     assert client.calls == []
 
 
+def opened(client: WriteClient, read: Read | None = None) -> Mailbox:
+    mailbox = Mailbox(client=client, read=read)
+    mailbox.select_at("INBOX", 7)
+    return mailbox
+
+
 def test_store_sends_seen_and_flagged() -> None:
     client = WriteClient()
-    mailbox = Mailbox(client=client)
+    mailbox = opened(client)
     mailbox.store_flags([3, 4], ["\\Seen"], ["\\Flagged"])
     assert client.calls == [
         ("add_flags", ([3, 4], [b"\\Seen"], ("silent", True))),
@@ -556,13 +588,13 @@ def test_store_sends_seen_and_flagged() -> None:
 
 def test_move_sends_the_listed_name() -> None:
     client = WriteClient()
-    Mailbox(client=client).move([7], imap.Folder("Folders/Café", "/", (), None))
+    opened(client).move([7], imap.Folder("Folders/Café", "/", ("\\hasnochildren",), None))
     assert client.calls == [("move", ([7], "Folders/Café"))]
 
 
 def test_drafts_only_go_to_the_drafts_folder() -> None:
     client = WriteClient()
-    mailbox = Mailbox(client=client)
+    mailbox = Mailbox(client=client, read=None)
     with pytest.raises(ValueError, match="drafts folder"):
         mailbox.append_draft(imap.Folder("INBOX", "/", (), None), b"x")
     assert client.calls == []
@@ -580,7 +612,7 @@ def test_select_at_opens_for_writing_and_checks_validity() -> None:
             opened.append(readonly)
             return {b"UIDVALIDITY": 7, b"EXISTS": 1}
 
-    mailbox = Mailbox(client=Client())
+    mailbox = Mailbox(client=Client(), read=None)
     mailbox.select_at("INBOX", 7)
     with pytest.raises(imap.StaleReferenceError):
         mailbox.select_at("INBOX", 8)
@@ -589,7 +621,150 @@ def test_select_at_opens_for_writing_and_checks_validity() -> None:
 
 def test_existing_searches_by_uid() -> None:
     client = SelectClient()
-    mailbox = Mailbox(client=client)
+    mailbox = Mailbox(client=client, read=None)
     assert mailbox.existing([]) == []
     assert mailbox.existing([5, 3, 5]) == [11, 12]
     assert client.searched == [["UID", "3,5"]]
+
+
+# Private folders (decision 0029)
+
+
+class FolderClient:
+    """Bridge's folders as a Proton account lists them, recording what is opened."""
+
+    def __init__(self) -> None:
+        self.opened: list[str] = []
+        self.counted: list[str] = []
+        self.written: list[str] = []
+
+    def list_folders(self) -> list[tuple[tuple[bytes, ...], bytes, str]]:
+        return [
+            ((b"\\HasNoChildren",), b"/", "INBOX"),
+            ((b"\\HasNoChildren", b"\\Drafts"), b"/", "Drafts"),
+            ((b"\\HasNoChildren", b"\\Sent"), b"/", "Sent"),
+            ((b"\\HasNoChildren", b"\\All"), b"/", "All Mail"),
+            ((b"\\HasNoChildren", b"\\Flagged"), b"/", "Starred"),
+            ((b"\\Noselect", b"\\HasChildren"), b"/", "Folders"),
+            ((b"\\HasChildren",), b"/", "Folders/Work"),
+            ((b"\\HasNoChildren",), b"/", "Folders/Work/Old"),
+            ((b"\\HasNoChildren",), b"/", "Folders/Private"),
+            ((b"\\Noselect", b"\\HasChildren"), b"/", "Labels"),
+            ((b"\\HasNoChildren",), b"/", "Labels/Receipts"),
+        ]
+
+    def select_folder(self, folder: str, readonly: bool) -> dict[bytes, int]:
+        self.opened.append(folder)
+        return {b"UIDVALIDITY": 7, b"EXISTS": 1}
+
+    def folder_status(self, folder: str, _items: object) -> dict[bytes, int]:
+        self.counted.append(folder)
+        return {b"MESSAGES": 1, b"UNSEEN": 0}
+
+    def add_flags(self, *_args: object, **_kwargs: object) -> None:
+        self.written.append("store")
+
+    def move(self, *_args: object) -> None:
+        self.written.append("move")
+
+    def append(self, folder: str, *_args: object, **_kwargs: object) -> None:
+        self.written.append(f"append {folder}")
+
+
+EXCEPT_PRIVATE = Read(mode="all_except", hidden_folders=("Folders/Work",))
+ONLY_WORK = Read(mode="only", readable_folders=("Folders/Work", "inbox"))
+
+
+def test_folders_lists_only_readable_ones() -> None:
+    def names(read: Read | None) -> list[str]:
+        return [folder.name for folder in Mailbox(client=FolderClient(), read=read).folders()]
+
+    assert "Folders/Work/Old" in names(None)
+    assert names(EXCEPT_PRIVATE) == ["INBOX", "Drafts", "Sent", "Folders", "Folders/Private"]
+    assert names(ONLY_WORK) == ["INBOX", "Folders/Work"]
+
+
+@pytest.mark.parametrize(
+    ("read", "private"),
+    [
+        (EXCEPT_PRIVATE, ["Folders/Work", "Folders/Work/Old", "All Mail", "Starred"]),
+        (EXCEPT_PRIVATE, ["Labels/Receipts", "folders/work", "FOLDERS/WORK/OLD"]),
+        (ONLY_WORK, ["Folders/Work/Old", "Folders/Private", "Sent", "Drafts", "All Mail"]),
+        (ONLY_WORK, ["folders/work", "Folders/Work/"]),
+    ],
+)
+def test_a_private_folder_is_never_opened_or_counted(read: Read, private: list[str]) -> None:
+    client = FolderClient()
+    mailbox = Mailbox(client=client, read=read)
+    actions: list[tuple[Callable[..., object], tuple[int, ...]]] = [
+        (mailbox.examine, ()),
+        (mailbox.examine_at, (7,)),
+        (mailbox.select_at, (7,)),
+        (mailbox.counts, ()),
+        (mailbox.ensure_readable, ()),
+    ]
+    for name in private:
+        for action, more in actions:
+            with pytest.raises(imap.FolderNotFoundError) as raised:
+                action(name, *more)
+            # The same answer as a folder that doesn't exist.
+            assert str(raised.value) == imap.FOLDER_NOT_FOUND
+    assert client.opened == []
+    assert client.counted == []
+
+
+def test_readable_folders_open_by_their_listed_name() -> None:
+    client = FolderClient()
+    mailbox = Mailbox(client=client, read=ONLY_WORK)
+    mailbox.examine("Inbox")
+    mailbox.counts("Folders/Work")
+    assert client.opened == ["INBOX"]
+    assert client.counted == ["Folders/Work"]
+
+
+def test_drafts_are_found_even_when_private() -> None:
+    client = FolderClient()
+    mailbox = Mailbox(client=client, read=ONLY_WORK)
+    drafts = mailbox.drafts_folder()
+    assert drafts is not None
+    assert drafts.name == "Drafts"
+    assert "Drafts" not in [folder.name for folder in mailbox.folders()]
+    mailbox.append_draft(drafts, b"x")
+    assert client.written == ["append Drafts"]
+    with pytest.raises(imap.FolderNotFoundError):
+        mailbox.examine("Drafts")
+
+
+def test_a_write_follows_settings_changed_after_the_folder_opened() -> None:
+    client = FolderClient()
+    mailbox = Mailbox(client=client, read=None)
+    mailbox.select_at("Folders/Work", 7)
+    destination = next(f for f in mailbox.folders() if f.name == "Folders/Private")
+    mailbox.follow(EXCEPT_PRIVATE)
+    with pytest.raises(imap.FolderNotFoundError):
+        mailbox.store_flags([1], ["\\Seen"], [])
+    with pytest.raises(imap.FolderNotFoundError):
+        mailbox.move([1], destination)
+    assert client.written == []
+
+
+def test_a_move_into_a_folder_made_private_is_refused() -> None:
+    client = FolderClient()
+    mailbox = Mailbox(client=client, read=None)
+    mailbox.select_at("INBOX", 7)
+    destination = next(f for f in mailbox.folders() if f.name == "Folders/Private")
+    mailbox.follow(Read(mode="all_except", hidden_folders=("Folders/Private",)))
+    with pytest.raises(imap.FolderNotFoundError):
+        mailbox.move([1], destination)
+    mailbox.follow(None)
+    mailbox.move([1], destination)
+    assert client.written == ["move"]
+
+
+def test_nothing_readable_opens_nothing() -> None:
+    client = FolderClient()
+    mailbox = Mailbox(client=client, read=Read(mode="only"))
+    assert mailbox.folders() == []
+    with pytest.raises(imap.FolderNotFoundError):
+        mailbox.examine("INBOX")
+    assert client.opened == []

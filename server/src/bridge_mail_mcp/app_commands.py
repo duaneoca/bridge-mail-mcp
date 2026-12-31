@@ -143,6 +143,7 @@ def repair_settings(settings_path: Path) -> dict[str, object]:
         "ok": True,
         "backup": None if paused.backup is None else paused.backup.name,
         "kept_account": paused.kept_account is not None,
+        "nothing_readable": paused.nothing_readable,
     }
 
 

@@ -1,0 +1,15 @@
+{
+  "schema_version": 3,
+  "kill_switch": false,
+  "profile": "read_only",
+  "read": {
+    "mode": "all",
+    "hidden_folders": [
+      "Folders/Personal"
+    ],
+    "readable_folders": [
+      "INBOX",
+      "Folders/Work"
+    ]
+  }
+}

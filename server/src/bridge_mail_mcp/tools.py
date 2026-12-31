@@ -43,6 +43,12 @@ NOT_CONNECTED: Final = (
     "bridge-mail-mcp doesn't have a Bridge account yet. "
     "The user can add it on the Setup tab in the bridge-mail-mcp app."
 )
+# Said whenever some folders are private, without naming any: the thread
+# isn't searched in them, and All Mail, which holds every message, is always
+# private then (decision 0029).
+THREAD_PRIVATE_NOTE: Final = (
+    "Some folders are private, so the conversation may have more messages than these."
+)
 THREAD_TOO_LARGE: Final = (
     "Not read: the conversation is larger than one read_thread call can hold. "
     "Use read_message for this message."
@@ -138,7 +144,7 @@ def bridge_opener(settings: Settings, pin_path: Path) -> Opener:
         try:
             pinned = tls.load_pin(pin_path)
             password = keychain.read_password(account.keychain_service, account.bridge_user)
-            return Mailbox.connect(account, pinned, password)
+            return Mailbox.connect(account, pinned, password, read=settings.read)
         except (tls.TlsError, keychain.KeychainError, imap.ImapError) as exc:
             raise ToolError(str(exc)) from exc
 
@@ -438,11 +444,17 @@ def _require(call: Call, tool: str, args: Mapping[str, Any]) -> None:
         raise RefusedError(refusal)
 
 
-def _still_allowed(call: Call, tool: str, args: Mapping[str, Any]) -> None:
-    """Read the settings again just before a change is sent; refuse if they changed."""
-    refusal = policy.check_call(call.current_settings(), tool, args, call.context)
+def _still_allowed(call: Call, tool: str, args: Mapping[str, Any], mailbox: Mailbox) -> None:
+    """Read the settings again just before a change is sent; refuse if they changed.
+
+    The mailbox then follows the new settings too, so a folder made private
+    meanwhile is refused before the change is sent.
+    """
+    current = call.current_settings()
+    refusal = policy.check_call(current, tool, args, call.context)
     if refusal is not None:
         raise RefusedError(refusal, "Nothing was changed: ")
+    mailbox.follow(current.read)
 
 
 def _draft_text(build: Callable[[], Any]) -> Any:
@@ -538,10 +550,16 @@ def get_permissions(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
     check_arguments("get_permissions", args)
     _require(call, "get_permissions", args)
     settings = call.settings
+    # A blocked folder the user also made private isn't named. Its flags are
+    # unknown here, so it is checked by name alone.
+    blocked = [
+        name for name in settings.blocked_folders if policy.can_read(settings.read, name, ())
+    ]
     result: dict[str, Any] = {
         "profile": settings.profile,
         "allowed_tools": sorted(policy.allowed_tools(settings, call.context)),
-        "blocked_folders": ["Trash", "Spam", *settings.blocked_folders],
+        "blocked_folders": ["Trash", "Spam", *blocked],
+        "private_folders": policy.private_folders(settings.read),
     }
     if call.context.remote and settings.remote is not None:
         # The extra limit on this caller, so the assistant can explain it.
@@ -665,7 +683,8 @@ def read_thread(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
                 continue
             budget -= len(raw)
             messages.append(_message_json(member_ref, raw, cut_short, max_chars))
-        notes = []
+        private = policy.private_folders(call.settings.read)
+        notes = [THREAD_PRIVATE_NOTE] if private else []
         if mark:
             # Only messages whose content is returned are marked.
             returned = [_ref(item["ref"]) for item in messages if "error" not in item]
@@ -726,7 +745,10 @@ def create_draft(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
             )
         )
         folder = _drafts_folder(mailbox)
-        _still_allowed(call, "create_draft", args)
+        _still_allowed(call, "create_draft", args, mailbox)
+        if source is not None:
+            # The draft quotes the original: refuse if it was made private meanwhile.
+            _run(mailbox.ensure_readable, source.folder)
         _run(mailbox.append_draft, folder, draft.data)
     call.audit.folder = folder.name
     call.audit.message_count = 1
@@ -773,7 +795,7 @@ def move_message(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
             raise ToolError(MOVE_NOT_SUPPORTED)
         _run(mailbox.select_at, source.folder, source.uidvalidity)
         present = _run(mailbox.existing, [ref.uid for ref in refs])
-        _still_allowed(call, "move_message", args)
+        _still_allowed(call, "move_message", args, mailbox)
         _run(mailbox.move, present, destination)
     _count_changes(call.audit, present, refs)
     return _changed("moved", present, refs) | {"destination": destination.name}
@@ -794,7 +816,7 @@ def set_flags(call: Call, args: Mapping[str, Any]) -> dict[str, Any]:
         _run(mailbox.select_at, source.folder, source.uidvalidity)
         call.audit.folder = source.folder
         present = _run(mailbox.existing, [ref.uid for ref in refs])
-        _still_allowed(call, "set_flags", args)
+        _still_allowed(call, "set_flags", args, mailbox)
         _run(mailbox.store_flags, present, add, remove)
     _count_changes(call.audit, present, refs)
     return _changed("updated", present, refs)
@@ -948,13 +970,7 @@ def _listed_folder(folders: list[imap.Folder], name: str) -> imap.Folder:
 
 
 def _drafts_folder(mailbox: Mailbox) -> imap.Folder:
-    folders = [folder for folder in _run(mailbox.folders) if folder.selectable]
-    by_role = next((folder for folder in folders if folder.special_use == "\\Drafts"), None)
-    by_name = next(
-        (folder for folder in folders if policy.normalize_folder_name(folder.name) == "drafts"),
-        None,
-    )
-    found = by_role or by_name
+    found = _run(mailbox.drafts_folder)
     if found is None:
         raise ToolError(NO_DRAFTS_FOLDER)
     return found
@@ -979,9 +995,12 @@ def _mark_read(
     """
     if not refs:
         return set(), None
-    refusal = policy.check_call(call.current_settings(), tool, args, call.context)
+    current = call.current_settings()
+    refusal = policy.check_call(current, tool, args, call.context)
     if refusal is not None:
         return set(), f"Nothing was marked as read: {refusal.message}"
+    # A folder made private while the messages were read isn't marked.
+    mailbox.follow(current.read)
     marked: set[Ref] = set()
     groups: dict[tuple[str, int], list[Ref]] = {}
     for ref in refs:
